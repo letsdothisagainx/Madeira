@@ -97,7 +97,7 @@ churn = bytearray(pressure)
 provider = b'_madeira_private_commit_budget\0'
 assert len(provider) <= len(callback)
 churn[stroff + strlen:stroff + strlen + len(callback)] = provider.ljust(len(callback), b'\0')
-markers = b'[swap-churn-budget-v1]\0policy=cs2-whole-private-v1\0'
+markers = b'[swap-churn-budget-v1]\0policy=cs2-fresh-private-v2\0'
 try:
     module.inspect(bytes(churn), require_churn_backing=True)
 except ValueError:
@@ -106,6 +106,12 @@ else:
     raise AssertionError('churn provider without compiled consumer accepted')
 churn.extend(markers)
 module.inspect(bytes(churn), require_churn_backing=True)
+try:
+    module.inspect(bytes(churn).replace(b'cs2-fresh-private-v2',b'cs2-whole-private-v1'), require_churn_backing=True)
+except ValueError:
+    pass
+else:
+    raise AssertionError('old unexercised whole-view policy accepted as fresh-subcommit candidate')
 try:
     module.inspect(image() + markers, require_churn_backing=True)
 except ValueError:

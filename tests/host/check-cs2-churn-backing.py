@@ -39,7 +39,9 @@ enum {IOS_SW_BACKED,IOS_SW_SMALL,IOS_SW_BAND,IOS_SW_FEXJIT,IOS_SW_PROT,IOS_SW_VI
 struct file_view {void *base;size_t size;unsigned protect,ios_flags;uint64_t ios_evidence_owner,ios_evidence_id;};
 static int ios_swap_fd=1,ios_swap_v2=1,ios_swap_wide=1,ios_swap_broad=0;
 static unsigned ios_swap_n;static size_t ios_swap_min=256u<<10;
-static size_t host_page_size=MD_CHURN_PAGE;
+static size_t host_page_size=MD_CHURN_PAGE,host_page_mask=MD_CHURN_PAGE-1;
+static int ios_alloc_ec_code;
+#define FORCE_EXEC_AT(p) 0
 static uint64_t ios_swap_churn_skips, now=1, map_calls, query_calls;
 static uintptr_t user_space_limit=UINTPTR_MAX-16384, current_owner=1;
 static uint64_t current_lease=34, native_available=UINT64_C(1024)<<20, native_floor=UINT64_C(192)<<20;
@@ -53,16 +55,16 @@ static int ios_swap_is_fexjit(uintptr_t a,size_t n){return a<0x80000000u && a+n>
 static int ios_jit_anon_alias_overlaps(const void*a,size_t n,uintptr_t*b,uintptr_t*e){(void)a;(void)n;(void)b;(void)e;return fixture_alias;}
 static int is_view_valloc(const struct file_view*v){return !(v->protect&(SEC_FILE|SEC_RESERVE|SEC_COMMIT));}
 static int get_unix_prot(unsigned p){return p;}
-static int ios_swap_map(void*a,size_t n,int p){(void)a;(void)n;(void)p;++map_calls;return IOS_SW_BACKED;}
+static int ios_swap_map(void*a,size_t n,int p){(void)p;md_churn_replaced((uintptr_t)a,n,now);++map_calls;return IOS_SW_BACKED;}
 static void ios_swap_note(int why,size_t n){(void)n;last_reason=why;}
 static uint64_t ios_swap_now_ns(void){return now;}
 int ios_cs2_current_private_owner(uintptr_t p){return fixture_is_cs2 && p==current_owner;}
 int ios_native_current_process_identity(uintptr_t*o,uint64_t*l,unsigned*p){*o=current_owner;*l=current_lease;*p=1;return 1;}
-''' + function('static void ios_churn_unmap_note(') + '\n' + function('static int ios_swap_why(') + '\n' + function('static void ios_swap_commit(') + r'''
+''' + source[source.index('enum ios_swap_fresh_commit {'):source.index('static void ios_swap_commit(')] + function('static void ios_churn_unmap_note(') + '\n' + function('static int ios_swap_why(') + '\n' + function('static void ios_swap_commit(') + r'''
 static uint64_t generation;
 static struct file_view commit(uintptr_t base,size_t bytes){
  struct file_view v={(void*)base,bytes,VPROT_READ|VPROT_WRITE|VPROT_COMMITTED,0,current_owner,++generation};
- ios_swap_commit(v.base,v.size,v.protect,&v);return v;
+ ios_swap_commit(v.base,v.size,v.protect,&v,IOS_SWAP_FRESH_VIEW);return v;
 }
 static void reset(void){
  memset(md_churn_classes,0,sizeof(md_churn_classes));memset(md_churn_views,0,sizeof(md_churn_views));
@@ -98,7 +100,7 @@ int main(void){
  md_churn_unmapped((uintptr_t)v.base,n/2,++now);
  assert(MD_CHURN_GET(held)==n/2 && !md_churn_charged_range((uintptr_t)v.base,n/2,v.ios_evidence_id));
  assert(md_churn_charged_range((uintptr_t)v.base+n/2,n/2,v.ios_evidence_id));
- assert(!md_churn_begin(1,34,++generation,(uintptr_t)v.base,n/2,now));
+ assert(!md_churn_begin(1,34,++generation,(uintptr_t)v.base,n/2,now,0));
  md_churn_unmapped((uintptr_t)v.base+n/2,n/2,++now);assert(!MD_CHURN_GET(held));
  md_churn_unmapped((uintptr_t)v.base,n,++now);assert(!MD_CHURN_GET(held));
  puts("PASS learned turnover; actual commit skips the file-map adapter; generation, partial split, duplicate unmap and decommit/quarantine accounting");
@@ -134,19 +136,19 @@ int main(void){
  reset();warm(n);fixture_is_cs2=0;commit(0x2000000,n);assert(map_calls==9 && !MD_CHURN_GET(held));
  fixture_is_cs2=1;
  struct file_view sub={(void*)0x3000000,2*n,35,0,1,++generation};
- ios_swap_commit(sub.base,n,35,&sub);assert(!MD_CHURN_GET(held));
+ ios_swap_commit(sub.base,n,35,&sub,IOS_SWAP_FRESH_VIEW);assert(!MD_CHURN_GET(held));
  unsigned excluded[]={VPROT_EXEC,VPROT_GUARD,VPROT_WRITECOPY,VPROT_WRITEWATCH,SEC_FILE,SEC_IMAGE,VPROT_ARM64EC,VPROT_SYSTEM};
  for(unsigned i=0;i<sizeof(excluded)/sizeof(*excluded);++i){
   struct file_view x={(void*)0x4000000,n,35|excluded[i],0,1,++generation};
-  ios_swap_commit(x.base,n,x.protect,&x);assert(!MD_CHURN_GET(held));
+  ios_swap_commit(x.base,n,x.protect,&x,IOS_SWAP_FRESH_VIEW);assert(!MD_CHURN_GET(held));
  }
- struct file_view j={(void*)0x7c000000u,n,35,0,1,++generation};ios_swap_commit(j.base,n,35,&j);assert(!MD_CHURN_GET(held));
- puts("PASS CS2 owner/lease isolation; Steam, reservation subcommits, executable, guarded, watched, section/image, native/system and JIT exclusions");
+ struct file_view j={(void*)0x7c000000u,n,35,0,1,++generation};ios_swap_commit(j.base,n,35,&j,IOS_SWAP_FRESH_VIEW);assert(!MD_CHURN_GET(held));
+ puts("PASS CS2 owner/lease isolation; Steam, invalid whole-view tokens, executable, guarded, watched, section/image, native/system and JIT exclusions");
 
  reset();for(unsigned i=0;i<12;++i){commit(0x1000000,n);now+=MD_CHURN_YOUNG_NS;md_churn_unmapped(0x1000000,n,now);}
  assert(!MD_CHURN_GET(bypasses) && !query_calls);
  reset();warm(n);v=commit(0x1000000,n);current_lease=35;
- assert(!md_churn_begin(1,35,++generation,(uintptr_t)v.base,n,now));assert(MD_CHURN_GET(held)==n);
+ assert(!md_churn_begin(1,35,++generation,(uintptr_t)v.base,n,now,0));assert(MD_CHURN_GET(held)==n);
  md_churn_unmapped((uintptr_t)v.base,n,++now);commit(0x1000000,n);assert(!MD_CHURN_GET(held));
  puts("PASS long-lived classes remain file-backed; unretired/quarantined old lifetime cannot transfer credit to a recycled owner/address");
 
@@ -200,12 +202,12 @@ with tempfile.TemporaryDirectory(prefix='madeira-churn-normal-') as tmp:
     p=Path(tmp);(p/'test.c').write_text(code);(p/'budget.c').write_text(budget)
     baseline=(root/'tests/fixtures/run26-swap-commit-baseline.c').read_text()
     assert hashlib.sha256(baseline.encode()).hexdigest()=='826e71695636df28579662241ed9e5d406c18353f07b8181719841c52ce338d0'
-    before=code.split('static uint64_t generation;',1)[0].replace(function('static void ios_swap_commit('),baseline,1)
+    before=code.split('static uint64_t generation;',1)[0].replace(function('static void ios_swap_commit('),baseline.replace('struct file_view *view )','struct file_view *view, enum ios_swap_fresh_commit fresh )'),1)
     before+=r'''
 int main(void){
  for(unsigned i=0;i<9;++i){
   struct file_view v={(void*)0x1000000,512u<<10,35,0,1,i+1};
-  ios_swap_commit(v.base,v.size,35,&v);now+=1000000;md_churn_unmapped((uintptr_t)v.base,v.size,now);
+  ios_swap_commit(v.base,v.size,35,&v,IOS_SWAP_FRESH_VIEW);now+=1000000;md_churn_unmapped((uintptr_t)v.base,v.size,now);
  }
  assert(map_calls==9 && !MD_CHURN_GET(bypasses));
  puts("BASELINE actual ae1a6498 decision: 9/9 repeated private commits choose file mapping; no learned bypass");return 0;
@@ -213,7 +215,7 @@ int main(void){
 '''
     (p/'baseline.c').write_text(before)
     subprocess.run([os.getenv('CC','cc'),'-std=c11','-D_POSIX_C_SOURCE=200809L','-O2','-Wall','-Wextra','-Werror',
-                    '-Wno-unused-function','-Wno-unused-variable','-I'+str(root/'build/ntdll-unix'),str(p/'baseline.c'),str(p/'budget.c'),
+                    '-Wno-unused-function','-Wno-unused-variable','-Wno-unused-parameter','-I'+str(root/'build/ntdll-unix'),str(p/'baseline.c'),str(p/'budget.c'),
                     '-o',str(p/'baseline')],check=True)
     subprocess.run([str(p/'baseline')],check=True)
     subprocess.run([os.getenv('CC','cc'),'-std=c11','-D_POSIX_C_SOURCE=200809L','-O2','-Wall','-Wextra','-Werror','-pthread',
@@ -227,7 +229,7 @@ assert source.count('ios_churn_unmap_note(start,')==4
 assert 'md_churn_charged_range' in function('static void ios_verify_commit_zero(')
 assert 'churn-anonymous-zero' in function('static NTSTATUS decommit_pages_evidence_impl(')
 decision=function('static void ios_swap_commit(')
-assert 'view->base == base && view->size == size' in decision
+assert 'IOS_SWAP_FRESH_SUBCOMMIT' in decision and 'view->size - size' in decision
 assert 'madeira_private_commit_budget(&available,&floor)' in decision
 assert 'mmap(' not in decision and 'memcpy(' not in decision and 'mprotect(' not in decision
 print('PASS actual production eligibility/decision and safe native-unmap hooks; no iPhone paging or FPS improvement inferred')

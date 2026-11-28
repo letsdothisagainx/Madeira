@@ -24050,6 +24050,7 @@ static int ios_swap_map( void *base, size_t size, int unix_prot )
         ios_swap_give( off, len );
         return IOS_SW_MAPFAIL;
     }
+    md_churn_replaced((uintptr_t)hs,len,ios_swap_now_ns());
     ios_swap_private_pager_advice(hs,len);
     ios_swap_ext[ios_swap_n].evidence_id = ++ios_ev_extent_id;
     __atomic_add_fetch(&ios_ev_vm_generation,1,__ATOMIC_RELEASE);
@@ -24381,9 +24382,9 @@ void ios_swap_stats_line( void )
     dprintf( 2, "[swap-decommit-remap-v1] remaps=%llu synchronous-fallbacks=%llu\n",
              __atomic_load_n( &ios_swap_decommit_remaps, __ATOMIC_RELAXED ),
              __atomic_load_n( &ios_swap_decommit_fallbacks, __ATOMIC_RELAXED ) );
-    dprintf(2,"[swap-churn-budget-v1] policy=cs2-whole-private-v1 cap=%llu held=%llu peak=%llu "
+    dprintf(2,"[swap-churn-budget-v1] policy=cs2-fresh-private-v2 cap=%llu held=%llu peak=%llu "
               "tracked=%llu retired=%llu hot=%llu bypasses=%llu bypass-bytes=%llu "
-              "cap-denied=%llu pressure-denied=%llu tracking-denied=%llu queries=%llu query-ns=%llu budget-unavailable=%llu active=%llu learning-evicted=%llu\n",
+              "cap-denied=%llu pressure-denied=%llu tracking-denied=%llu queries=%llu query-ns=%llu budget-unavailable=%llu active=%llu learning-evicted=%llu decisions=%llu eligible=%llu excluded=%llu subcommits=%llu last-owner=0x%llx last-lease=%llu last-decision-ns=%llu\n",
         (unsigned long long)MD_CHURN_CAP,(unsigned long long)MD_CHURN_GET(held),
         (unsigned long long)MD_CHURN_GET(peak),(unsigned long long)MD_CHURN_GET(tracked),
         (unsigned long long)MD_CHURN_GET(retired),(unsigned long long)MD_CHURN_GET(hot),
@@ -24391,7 +24392,11 @@ void ios_swap_stats_line( void )
         (unsigned long long)MD_CHURN_GET(cap_denied),(unsigned long long)MD_CHURN_GET(pressure_denied),
         (unsigned long long)MD_CHURN_GET(tracking_denied),(unsigned long long)MD_CHURN_GET(queries),
         (unsigned long long)MD_CHURN_GET(query_ns),(unsigned long long)MD_CHURN_GET(budget_unavailable),
-        (unsigned long long)MD_CHURN_GET(active),(unsigned long long)MD_CHURN_GET(learning_evicted));
+        (unsigned long long)MD_CHURN_GET(active),(unsigned long long)MD_CHURN_GET(learning_evicted),
+        (unsigned long long)MD_CHURN_GET(decisions),(unsigned long long)MD_CHURN_GET(eligible),
+        (unsigned long long)MD_CHURN_GET(excluded),(unsigned long long)MD_CHURN_GET(subcommits),
+        (unsigned long long)MD_CHURN_GET(owner),(unsigned long long)MD_CHURN_GET(lease),
+        (unsigned long long)MD_CHURN_GET(decision_ns));
     /* ml1221: the census (bytes by reason) with every stats line, ~10 s, not only
      * after its own 30 s: Ori and the Will of the Wisps was jetsammed at 26 s and never printed one. */
     ios_swap_tick( 1 );
@@ -24477,29 +24482,49 @@ static void ios_swap_note( int why, size_t size )
 }
 /* A fresh commit (MEM_COMMIT, with or without MEM_RESERVE) of [base, base+size).
  * classic runs the original rule unchanged. */
-static void ios_swap_commit( void *base, size_t size, unsigned int vprot, struct file_view *view )
+enum ios_swap_fresh_commit { IOS_SWAP_NOT_FRESH, IOS_SWAP_FRESH_VIEW, IOS_SWAP_FRESH_SUBCOMMIT };
+static void ios_swap_commit( void *base, size_t size, unsigned int vprot, struct file_view *view,
+                             enum ios_swap_fresh_commit fresh )
 {
     int why;
     struct md_churn_view *churn = NULL;
     if (ios_swap_fd < 0) return;
     if (!ios_swap_v2) { if (ios_swap_eligible( base, size, vprot, view )) ios_swap_back( base, size, vprot ); return; }
-    if ((ios_swap_wide || ios_swap_broad) && ios_swap_n && ios_swap_overlaps( base, size )) { ios_swap_note( IOS_SW_PRESENT, size ); return; }
+    MD_CHURN_ADD(decisions,1);
+    if ((ios_swap_wide || ios_swap_broad) && ios_swap_n && ios_swap_overlaps( base, size ))
+    { MD_CHURN_ADD(excluded,1); ios_swap_note( IOS_SW_PRESENT, size ); return; }
     why = ios_swap_why( base, size, vprot, view );
-    /* This is a backing choice for an already valid fresh anonymous commit,
-     * not a new mapping or a migration. Only whole private views qualify;
-     * reservation subcommits and every existing backing remain unchanged. */
-    if (why == IOS_SW_BACKED && ios_swap_wide && host_page_size == MD_CHURN_PAGE && (vprot & VPROT_COMMITTED) &&
-        size >= MD_CHURN_MIN && size <= MD_CHURN_MAX &&
-        view->base == base && view->size == size && size <= (uintptr_t)user_space_limit &&
-        (uintptr_t)base <= (uintptr_t)user_space_limit - size && !(view->ios_flags & IOS_VIEW_QUARANTINED) &&
+    /* Freshness is established BEFORE set_protection by the commit caller,
+     * not inferred from protection flags (get_vprot_flags omits COMMITTED).
+     * Keep only a bounded host-aligned prefix anonymous; the remaining fresh
+     * bytes take exactly the ordinary file path. No live bytes are migrated. */
+    if (why == IOS_SW_BACKED && ios_swap_wide && host_page_size == MD_CHURN_PAGE &&
+        (fresh == IOS_SWAP_FRESH_VIEW || fresh == IOS_SWAP_FRESH_SUBCOMMIT) &&
+        (fresh != IOS_SWAP_FRESH_VIEW || (view->base == base && view->size == size && size <= MD_CHURN_MAX)) &&
+        size >= MD_CHURN_MIN && !((uintptr_t)base & host_page_mask) && !(size & host_page_mask) &&
+        (uintptr_t)base >= (uintptr_t)view->base && size <= view->size &&
+        (uintptr_t)base - (uintptr_t)view->base <= view->size - size &&
+        size <= (uintptr_t)user_space_limit && (uintptr_t)base <= (uintptr_t)user_space_limit - size &&
+        !((vprot | view->protect) & (VPROT_EXEC | VPROT_WRITECOPY | VPROT_GUARD | VPROT_WRITEWATCH | VPROT_ARM64EC)) &&
+        !(view->ios_flags & IOS_VIEW_QUARANTINED) && !ios_alloc_ec_code && !FORCE_EXEC_AT(base) &&
         !ios_jit_anon_alias_overlaps(base,size,NULL,NULL) &&
         ios_cs2_current_private_owner(view->ios_evidence_owner))
     {
         extern int ios_native_current_process_identity(uintptr_t *,uint64_t *,unsigned *);
         extern int madeira_private_commit_budget(uint64_t *,uint64_t *) __attribute__((weak));
         uintptr_t owner; uint64_t lease; unsigned pid;
-        if (ios_native_current_process_identity(&owner,&lease,&pid))
-            churn = md_churn_begin(owner,lease,view->ios_evidence_id,(uintptr_t)base,size,ios_swap_now_ns());
+        size_t selected = size < MD_CHURN_MAX ? size : MD_CHURN_MAX;
+        if (ios_native_current_process_identity(&owner,&lease,&pid) && owner == view->ios_evidence_owner && lease)
+        {
+            MD_CHURN_ADD(eligible,1);
+            MD_CHURN_ADD(subcommits,fresh == IOS_SWAP_FRESH_SUBCOMMIT);
+            __atomic_store_n(&md_churn_stats.owner,owner,__ATOMIC_RELAXED);
+            __atomic_store_n(&md_churn_stats.lease,lease,__ATOMIC_RELAXED);
+            __atomic_store_n(&md_churn_stats.decision_ns,ios_swap_now_ns(),__ATOMIC_RELAXED);
+            churn = md_churn_begin(owner,lease,view->ios_evidence_id,(uintptr_t)base,selected,ios_swap_now_ns(),
+                                   fresh == IOS_SWAP_FRESH_SUBCOMMIT);
+        }
+        else MD_CHURN_ADD(excluded,1);
         if (md_churn_needs_budget(churn) && madeira_private_commit_budget)
         {
             uint64_t available=0,floor=0,t0=ios_swap_now_ns();
@@ -24507,12 +24532,38 @@ static void ios_swap_commit( void *base, size_t size, unsigned int vprot, struct
             MD_CHURN_ADD(queries,1); MD_CHURN_ADD(query_ns,ios_swap_now_ns()-t0);
             if (!valid) MD_CHURN_ADD(budget_unavailable,1);
             if (valid && md_churn_admit(churn,available,floor))
-            { ios_swap_note(IOS_SW_CHURN,size); return; }
+            {
+                ios_swap_note(IOS_SW_CHURN,selected);
+                if (selected < size)
+                    ios_swap_note(ios_swap_map((char *)base+selected,size-selected,
+                                              get_unix_prot(vprot | VPROT_COMMITTED)),size-selected);
+                return;
+            }
         }
+        else if (churn && !madeira_private_commit_budget) MD_CHURN_ADD(budget_unavailable,1);
     }
+    else MD_CHURN_ADD(excluded,1);
     if (why == IOS_SW_BACKED) why = ios_swap_map( base, size, get_unix_prot( vprot | VPROT_COMMITTED ) );   /* ml1082 */
     if (churn && why == IOS_SW_BACKED) churn->learned = 1;
     ios_swap_note( why, size );
+}
+/* virtual_mutex held. Read only guest-page metadata BEFORE protection/commit
+ * mutation. Failure or even one previously committed guest page cannot authorize
+ * replacing populated data with file holes or the new fresh-range choice. */
+static NTSTATUS ios_commit_existing_view( struct file_view *view, void *base, size_t size, ULONG protect )
+{
+    const char *pg;
+    int any_committed = 0;
+    NTSTATUS status;
+    unsigned int sv;
+    for (pg = base; pg < (const char *)base + size; pg += page_size)
+        if (get_page_vprot(pg) & VPROT_COMMITTED) { any_committed = 1; break; }
+    if ((status = set_protection(view,base,size,protect))) return status;
+    ios_swap_init();
+    if (any_committed) ios_swap_note(IOS_SW_RECOMMIT,size);
+    else if (!get_vprot_flags(protect,&sv,0))
+        ios_swap_commit(base,size,sv,view,IOS_SWAP_FRESH_SUBCOMMIT);
+    return STATUS_SUCCESS;
 }
 /* wide: a fresh WRITABLE reservation, mapped from the file PROT_NONE (what
  * map_view left there), so later commits are protection changes of file
@@ -31187,7 +31238,7 @@ static NTSTATUS allocate_virtual_memory( void **ret, SIZE_T *size_ptr, ULONG typ
                  * whole new reservation, committed or not, so commits inside it are mprotects */
                 if (FORCE_EXEC_AT( base ) || (attributes & MEM_EXTENDED_PARAMETER_EC_CODE) || !ios_swap_whole_resv( view, vprot ))
                 {
-                    if (type & MEM_COMMIT) ios_swap_commit( base, size, vprot, view );
+                    if (type & MEM_COMMIT) ios_swap_commit( base, size, vprot, view, IOS_SWAP_FRESH_VIEW );
                     else if (!(attributes & MEM_EXTENDED_PARAMETER_EC_CODE)) ios_swap_reserve( base, size, vprot, view );
                 }
 
@@ -31276,18 +31327,10 @@ static NTSTATUS allocate_virtual_memory( void **ret, SIZE_T *size_ptr, ULONG typ
     else  /* commit the pages */
     {
         int was_committed = (get_page_vprot( base ) & VPROT_COMMITTED) != 0;
-        int any_committed = 0;   /* ml1077: only FRESH commits may be file-backed (a hole reads as zero) */
-        { const char *pg; for (pg = base; pg < (const char *)base + size; pg += page_size) if (get_page_vprot( pg ) & VPROT_COMMITTED) { any_committed = 1; break; } }
         if (!(view = find_view( base, size ))) status = STATUS_NOT_MAPPED_VIEW;
         else if (view->protect & SEC_FILE) status = STATUS_ALREADY_COMMITTED;
         else if (view->protect & VPROT_FREE_PLACEHOLDER) status = STATUS_CONFLICTING_ADDRESSES;
-        else if (!(status = set_protection( view, base, size, protect )))
-        {
-            unsigned int sv = 0;
-            ios_swap_init();
-            if (any_committed) ios_swap_note( IOS_SW_RECOMMIT, size );   /* census only; never backed */
-            else if (!get_vprot_flags( protect, &sv, 0 )) ios_swap_commit( base, size, sv, view );
-        }
+        else status = ios_commit_existing_view( view, base, size, protect );
         if (!status && view && (view->protect & SEC_RESERVE))
         {
             SERVER_START_REQ( add_mapping_committed_range )

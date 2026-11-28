@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: LGPL-2.1-or-later
  * Allocation policy, not a sampler: virtual_mutex serializes every operation.
- * Learn from completed whole private-view lifetimes; never migrate live bytes.
+ * Fresh reservation subcommits use an immediate bounded candidate; whole views
+ * retain their prior lifetime learning. Never migrate live bytes.
  * The live bitmap keeps the full anonymous cost charged through decommit and
  * partial view splits, until successful native unmapping proves it is gone.
  */
@@ -24,14 +25,14 @@ struct md_churn_class {
 struct md_churn_view {
     uintptr_t base;
     uint64_t bytes, generation, born, pages[4];
-    unsigned class_index, charged, learned;
+    unsigned class_index, charged, learned, direct;
 };
 static struct md_churn_class md_churn_classes[MD_CHURN_CLASSES];
 static struct md_churn_view md_churn_views[MD_CHURN_VIEWS];
 struct md_churn_counters {
     uint64_t tracked, hot, bypasses, bytes, held, peak, cap_denied,
              pressure_denied, tracking_denied, retired, query_ns, queries, budget_unavailable,
-             active, learning_evicted;
+             active, learning_evicted, decisions, eligible, excluded, subcommits, owner, lease, decision_ns;
 };
 static struct md_churn_counters md_churn_stats;
 #define MD_CHURN_ADD(field,n) __atomic_add_fetch(&md_churn_stats.field,(uint64_t)(n),__ATOMIC_RELAXED)
@@ -39,16 +40,18 @@ static struct md_churn_counters md_churn_stats;
 
 static int md_churn_hot(const struct md_churn_view *v)
 {
+    if (v->direct) return 1;
     const struct md_churn_class *c = &md_churn_classes[v->class_index];
     return c->young >= 8 && c->young >= (c->allocations + 1) / 2;
 }
 
-/* Called once for an eligible fresh, whole, host-aligned private commit.
+/* Called for the selected host-aligned fresh private prefix. Whole views
+ * learn lifetimes; direct subcommits use no size-class prerequisite.
  * Uncharged old learning records may rotate; charged records never do. A full
  * charged table or overlapping lifetime fails closed to the file policy.
  */
 static struct md_churn_view *md_churn_begin(uintptr_t owner, uint64_t lease,
-    uint64_t generation, uintptr_t base, uint64_t bytes, uint64_t now)
+    uint64_t generation, uintptr_t base, uint64_t bytes, uint64_t now, int direct)
 {
     unsigned i, ci = MD_CHURN_CLASSES, free_ci = MD_CHURN_CLASSES, vi = MD_CHURN_VIEWS, evict = MD_CHURN_VIEWS;
     struct md_churn_view *v;
@@ -58,10 +61,11 @@ static struct md_churn_view *md_churn_begin(uintptr_t owner, uint64_t lease,
     for (i = 0; i < MD_CHURN_VIEWS; ++i) {
         v = &md_churn_views[i];
         if (!v->bytes) { if (vi == MD_CHURN_VIEWS) vi = i; continue; }
-        if (base < v->base + v->bytes && v->base < base + bytes) return NULL;
+        if (base < v->base + v->bytes && v->base < base + bytes) { MD_CHURN_ADD(tracking_denied,1); return NULL; }
         if (!v->charged && (evict == MD_CHURN_VIEWS || v->born < md_churn_views[evict].born)) evict = i;
     }
-    for (i = 0; i < MD_CHURN_CLASSES; ++i) {
+    if (direct) ci = 0;
+    for (i = 0; !direct && i < MD_CHURN_CLASSES; ++i) {
         struct md_churn_class *c = &md_churn_classes[i];
         if (!c->owner) { if (free_ci == MD_CHURN_CLASSES) free_ci = i; continue; }
         if (c->owner == owner && c->lease == lease && c->bytes == bytes) { ci = i; break; }
@@ -77,17 +81,17 @@ static struct md_churn_view *md_churn_begin(uintptr_t owner, uint64_t lease,
         vi = evict; MD_CHURN_ADD(learning_evicted,1);
     } else MD_CHURN_ADD(active,1);
     struct md_churn_class *c = &md_churn_classes[ci];
-    c->owner = owner; c->lease = lease; c->bytes = bytes;
-    ++c->allocations;
+    if (!direct) { c->owner = owner; c->lease = lease; c->bytes = bytes; ++c->allocations; }
     v = &md_churn_views[vi];
     memset(v,0,sizeof(*v));
-    v->base = base; v->bytes = bytes; v->generation = generation; v->born = now; v->class_index = ci;
+    v->base = base; v->bytes = bytes; v->generation = generation; v->born = now; v->class_index = ci; v->direct = direct;
     for (i = 0; i < bytes / MD_CHURN_PAGE; ++i) v->pages[i / 64] |= UINT64_C(1) << (i % 64);
     MD_CHURN_ADD(tracked,1);
     return v;
 }
 
-/* No native memory query for cold classes or an exhausted aggregate budget. */
+/* Fresh subcommits need no lifetime learning; whole-view classes still do.
+ * No native query for a cold whole-view class or exhausted aggregate budget. */
 static int md_churn_needs_budget(struct md_churn_view *v)
 {
     if (!v || !md_churn_hot(v)) return 0;
@@ -120,7 +124,7 @@ static int md_churn_admit(struct md_churn_view *v, uint64_t available, uint64_t 
  * the receipt. Partial releases clear only whole host pages actually removed.
  * Failed native operations and process quarantine never call this function.
  */
-static void md_churn_unmapped(uintptr_t base, uint64_t bytes, uint64_t now)
+static void md_churn_removed(uintptr_t base, uint64_t bytes, uint64_t now, int charged_only)
 {
     unsigned i, p;
     if (!bytes || base > UINTPTR_MAX - bytes) return;
@@ -128,7 +132,7 @@ static void md_churn_unmapped(uintptr_t base, uint64_t bytes, uint64_t now)
         struct md_churn_view *v = &md_churn_views[i];
         uintptr_t lo, hi;
         uint64_t removed = 0;
-        if (!v->bytes || base >= v->base + v->bytes || v->base >= base + bytes) continue;
+        if (!v->bytes || (charged_only && !v->charged) || base >= v->base + v->bytes || v->base >= base + bytes) continue;
         lo = base > v->base ? base : v->base;
         hi = base + bytes < v->base + v->bytes ? base + bytes : v->base + v->bytes;
         lo = (lo + MD_CHURN_PAGE - 1) & ~(uintptr_t)(MD_CHURN_PAGE - 1);
@@ -139,13 +143,24 @@ static void md_churn_unmapped(uintptr_t base, uint64_t bytes, uint64_t now)
         }
         if (v->charged && removed) __atomic_sub_fetch(&md_churn_stats.held,removed,__ATOMIC_RELAXED);
         if (!(v->pages[0] | v->pages[1] | v->pages[2] | v->pages[3])) {
-            if (v->learned && now >= v->born && now - v->born < MD_CHURN_YOUNG_NS)
+            if (!v->direct && v->learned && now >= v->born && now - v->born < MD_CHURN_YOUNG_NS)
                 ++md_churn_classes[v->class_index].young;
             MD_CHURN_ADD(retired,1);
             __atomic_sub_fetch(&md_churn_stats.active,1,__ATOMIC_RELAXED);
             memset(v,0,sizeof(*v));
         }
     }
+}
+
+static void md_churn_unmapped(uintptr_t base, uint64_t bytes, uint64_t now)
+{
+    md_churn_removed(base,bytes,now,0);
+}
+/* Only a successful MAP_FIXED file replacement is another authoritative
+ * receipt. Uncharged learning observations for the new file map stay live. */
+static void md_churn_replaced(uintptr_t base, uint64_t bytes, uint64_t now)
+{
+    if (MD_CHURN_GET(held)) md_churn_removed(base,bytes,now,1);
 }
 
 /* Avoid adding the old payload-reading zero probe to a bypassed commit or

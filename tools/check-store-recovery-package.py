@@ -58,7 +58,7 @@ def inspect(data, require_pressure_boundary=False, require_recovery_scope=False,
                    for name, kind, section, address in symbols):
             raise ValueError('Run14 native pressure request is not defined in the linked image')
     if require_churn_backing:
-        if b'[swap-churn-budget-v1]' not in data or b'policy=cs2-whole-private-v1' not in data:
+        if b'[swap-churn-budget-v1]' not in data or b'policy=cs2-fresh-private-v2' not in data:
             raise ValueError('bounded CS2 churn backing consumer missing from native image')
         if not any(name == '_madeira_private_commit_budget' and
                    kind & 0xe == 0xe and not kind & 0xe0 and section and address
