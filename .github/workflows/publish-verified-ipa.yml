@@ -13,7 +13,7 @@ permissions:
   contents: write
 
 concurrency:
-  group: publish-ipa-fb64f16a
+  group: publish-ipa-bc11083b
   cancel-in-progress: false
 
 jobs:
@@ -22,12 +22,12 @@ jobs:
     timeout-minutes: 10
     env:
       GH_TOKEN: ${{ github.token }}
-      SOURCE_REVISION: fb64f16a573aa1858984570d54ed2e1b531c23d4
-      SOURCE_RUN: '46183028897'
-      CHECKS_RUN: '46183055300'
-      SOURCE_UUID: B6765EB4-F3EA-3FEF-B30D-4796ACE92DE8
-      SOURCE_IPA_SHA256: cdb268933956ccc941c6dd72ebe1bb49cc066c0ab2ea6d7500319c45875bf41a
-      RELEASE_TAG: ipa-fb64f16a
+      SOURCE_REVISION: bc11083bc0b14c726c8ec94206e081da9e5815ea
+      SOURCE_RUN: '46190552290'
+      CHECKS_RUN: '46190555125'
+      SOURCE_UUID: B970C64C-3BF3-3080-B043-CD2D9E1558D3
+      SOURCE_IPA_SHA256: e26439890200cdde8f6ee48c42a6cc5e15a1009f803396ed41923eb7113d4e83
+      RELEASE_TAG: ipa-bc11083b
     steps:
       - name: Require the exact successful build and artifact
         run: |
@@ -61,7 +61,7 @@ jobs:
           PY
       - uses: actions/checkout@v4
         with:
-          ref: fb64f16a573aa1858984570d54ed2e1b531c23d4
+          ref: bc11083bc0b14c726c8ec94206e081da9e5815ea
           persist-credentials: false
       - uses: actions/checkout@v4
         with:
@@ -96,32 +96,34 @@ jobs:
       - name: Publish the same IPA as a stable prerelease asset
         run: |
           cat > "$RUNNER_TEMP/ipa-release-notes.txt" <<'NOTES'
-          Madeira fb64f16a - bounded CS2 private-allocation churn candidate.
+          Madeira bc11083b - bounded fresh CS2 reservation-commit candidate.
 
-          App source: fb64f16a573aa1858984570d54ed2e1b531c23d4
-          Native UUID: B6765EB4-F3EA-3FEF-B30D-4796ACE92DE8
-          IPA SHA256: cdb268933956ccc941c6dd72ebe1bb49cc066c0ab2ea6d7500319c45875bf41a
-          IPA build: https://github.com/letsdothisagainx/Madeira/actions/runs/46183028897
-          Normal Linux/macOS/iPhone SDK checks: https://github.com/letsdothisagainx/Madeira/actions/runs/46183055300
-          Matching symbols: Madeira-native-symbols:46183028897
+          App source: bc11083bc0b14c726c8ec94206e081da9e5815ea
+          Native UUID: B970C64C-3BF3-3080-B043-CD2D9E1558D3
+          IPA SHA256: e26439890200cdde8f6ee48c42a6cc5e15a1009f803396ed41923eb7113d4e83
+          IPA build: https://github.com/letsdothisagainx/Madeira/actions/runs/46190552290
+          Normal Linux/macOS/iPhone SDK checks: https://github.com/letsdothisagainx/Madeira/actions/runs/46190555125
+          Matching symbols: Madeira-native-symbols:46190552290
 
-          Normal runtime change: CS2 wide-mode backing now learns completed short-lived whole private allocation classes. After eight young lifetimes, eligible fresh 256-KiB to 4-MiB allocations can keep their original anonymous zero backing instead of mapping shared-file storage. All deliberate anonymous commitment is bounded by one 32-MiB aggregate cap across lifetimes, with fresh headroom after pending graphics credits and twice the unchanged admission floor. No existing live mapping is migrated. Genuine successful native unmapping returns the allowance; decommit, quarantine, thread exit and learning-history rotation do not fabricate release.
+          Normal runtime change: eligible fresh writable private subcommits inside validated CS2 reservations can immediately keep up to 4 MiB of existing anonymous backing per commit, within the existing 32-MiB aggregate cap. The actual commit caller now records that all requested guest pages were previously uncommitted, performs the normal protection/commit operation, and only after success authorizes this choice. It does not invent a COMMITTED protection bit or wait for eight young whole-allocation lifetimes. Larger requests send their exact remaining bytes through the normal shared-file producer.
 
-          The hypothesis is reduced external-map, first-touch and retirement work and less competing pager/writeback pressure. It is a device-validation candidate, not confirmed responsive gameplay or an established diagnosis of the expensive kernel operation. Anonymous backing can increase footprint; destination-only texture shortages are not claimed fixed. Physical-controller validation remains pending because no upstream activity was recorded.
+          The unchanged fresh native budget query subtracts pending graphics credits and conservatively retains twice the existing admission floor plus all outstanding/new commitment. Existing file-backed or populated ranges, executable/JIT/alias/image/section/guard/watch/quarantined or foreign lifetimes do not qualify. Real successful native unmapping or replacement refunds only pages actually removed; decommit, exit, timeout and quarantine do not fabricate release. No live guest bytes are migrated, read or warmed by the policy.
 
-          Normal checks passed: actual old/new allocation decisions, aggregate cap and fresh budget, pending graphics credits, partial release and maximum bitmap boundaries, process/lease/alias exclusions, learning saturation without dropping charged records, 4000 overlapping lifetimes, upload bytes/fences, preserved recovery/TSO/input/export contracts and final packaged provider/consumer/source verification. No deliberate crash, protected-memory/page-revocation experiment, fault injection or captured-instruction execution was used.
+          This is a source-verified, bounded candidate to reduce external mapping/first-touch/retirement and pager competition. iPhone benefit, the exact expensive kernel operation, sustained remote gameplay, visual correctness and controller delivery remain unverified. Anonymous backing can increase footprint within the cap; later destination-only memory shortages are not claimed fixed. Run27's old bypass never executed, and its initialization/admission failures after timeout remain separate from the earlier stall.
 
-          Preserved: bundle com.willfaust.madeora, installation, Wine prefix, game/account/configuration data, Steam/JIT setup, TSO/STLR fallback, recovery/QoS and the 1152-MiB pool with its 768/384 partition. Install over the existing app with the established signing workflow; do not uninstall or delete data.
+          Normal checks cover the actual production caller/protection decoder and tested baseline decision, immediate first-subcommit reachability, 128-MiB request with exactly 4 MiB charged and 124 MiB ordinarily file-backed, cap/headroom, committed/mixed data and mapping exclusions, partial/duplicate/failed release accounting, actual unmap-area receipt integration, generation/address reuse, learning independence and preserved whole-view behavior. Upload/fence, native budget, retirement, source/cache and linked-package gates are retained. No deliberate crash, fault injection, protected-page experiment or captured instruction execution was used.
 
-          Device comparison: join the same remote map, select a team, play through a round and return/change maps, then tap Export Run. Check that swap-churn-budget-v1 shows exercised bypasses and no more than 33554432 held/peak commitment bytes; compare complete main-thread user/kernel intervals, pacing/Present gaps, scoped paging counters, footprint, texture errors and real controller activity. Fewer mappings or a successful IPA build alone does not establish playable gameplay.
+          Preserved: bundle com.willfaust.madeora, installation, Wine prefix, Steam/account/game/configuration data and JIT entitlement setup; TSO/STLR, recovery/QoS, launch/input safeguards and 1152-MiB pool split 768/384. Install over the existing app with the established signing workflow; do not uninstall or delete data.
 
-          Details: https://github.com/letsdothisagainx/Madeira/blob/fb64f16a573aa1858984570d54ed2e1b531c23d4/docs/cs2-run26-bounded-private-churn.md
-          Normal workflow: Run CS2, encounter the problem, tap Export Run, share one ZIP. Download Madeira.ipa below; SHA256SUMS verifies it.
+          Repeat the same remote-map sequence, select a team, play a round and return/change maps, then tap Export Run. Confirm cs2-fresh-private-v2 with eligible subcommits, actual bypasses and held/peak <=33554432; compare complete main-thread CPU intervals, sustained pacing/Present gaps, footprint/headroom, visuals and the exact disconnect outcome. An exercised branch or successful IPA is not gameplay acceptance.
+
+          Details: https://github.com/letsdothisagainx/Madeira/blob/bc11083bc0b14c726c8ec94206e081da9e5815ea/docs/cs2-run27-fresh-subcommit-candidate.md
+          Normal workflow: Run CS2, encounter the problem, tap Export Run, share one ZIP.
           NOTES
           if gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            gh release edit "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --title 'Madeira fb64f16a - bounded private-allocation churn candidate' --notes-file "$RUNNER_TEMP/ipa-release-notes.txt"
+            gh release edit "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --title 'Madeira bc11083b - bounded fresh reservation-commit candidate' --notes-file "$RUNNER_TEMP/ipa-release-notes.txt"
           else
-            gh release create "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --title 'Madeira fb64f16a - bounded private-allocation churn candidate' --notes-file "$RUNNER_TEMP/ipa-release-notes.txt" --draft --prerelease
+            gh release create "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --title 'Madeira bc11083b - bounded fresh reservation-commit candidate' --notes-file "$RUNNER_TEMP/ipa-release-notes.txt" --draft --prerelease
           fi
           gh release upload "$RELEASE_TAG" release-output/Madeira.ipa release-output/SHA256SUMS release-output/recovery-package.json release-output/run-evidence-package.json --repo "$GITHUB_REPOSITORY" --clobber
           gh release edit "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --draft=false --prerelease --latest=false

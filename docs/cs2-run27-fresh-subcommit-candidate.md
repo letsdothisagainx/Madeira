@@ -122,3 +122,17 @@ round and return/change maps, then Export Run. First confirm subcommits, queries
 and actual bypasses with held/peak <=33,554,432. Compare complete main CPU intervals,
 pacing/Present gaps, loading, footprint/headroom, visuals and actual disconnect
 reason. A passed host fixture or exercised policy alone is not playable gameplay.
+
+## Built candidate identity
+
+Source `bc11083bc0b14c726c8ec94206e081da9e5815ea`; successful
+[IPA build and ABI/package gate](https://github.com/letsdothisagainx/Madeira/actions/runs/46190552290)
+and [normal Linux/macOS/iPhone SDK checks](https://github.com/letsdothisagainx/Madeira/actions/runs/46190555125).
+Native UUID `B970C64C-3BF3-3080-B043-CD2D9E1558D3`; raw IPA SHA256
+`e26439890200cdde8f6ee48c42a6cc5e15a1009f803396ed41923eb7113d4e83`.
+Virtual-source digest `52192492b98ce4be4da285aeb8f30565f8f514aa3868adc8037584fa2a40c611`.
+Matching symbols `Madeira-native-symbols:46190552290`, artifact `15282441065`,
+archive SHA256 `611e602ef3abea198e6238ccb2b1d19eaa849f70cf3c5956a89c9236e0e1d2cb`.
+These establish implementation, compilation and packaging, not iPhone performance
+or gameplay acceptance. Publication machinery is a separate commit from the
+source compiled into the IPA.
