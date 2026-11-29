@@ -33,7 +33,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Fetch matching headers without executing vendor binaries
-        run: git submodule update --init --depth 1 dxmt FEX
+        run: git submodule update --init --depth 1 dxmt FEX wine
       - name: Type-check the actual observer against the iPhone SDK
         if: runner.os == 'macOS'
         run: tools/build/check-run-evidence-ios.sh
