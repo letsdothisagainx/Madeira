@@ -291,6 +291,7 @@ assert retire.index('ios_thread_finish_fex()') < retire.index('pthread_mutex_loc
 # Reuse the real lease implementation for the VAD tests; only VM operations
 # and the tree's backing mappings are synthetic. Wine's own RB tree executes.
 vad_code = lease_code[:lease_code.index('int main(void) {')]
+vad_code += 'static uint64_t ios_ev_vm_generation,ios_ev_allocation_id;\n'
 vad_code += f'#include "{root / "wine/include/wine/rbtree.h"}"\n'
 vad_code += r'''
 /* Keep Wine's null iteration sentinel portable under Clang's UBSan while
@@ -451,12 +452,15 @@ static void init_image(struct image_fixture *image) {
     image->nt.OptionalHeader.NumberOfRvaAndSizes = 16;
     image->nt.OptionalHeader.DataDirectory[0] = (IMAGE_DATA_DIRECTORY){ 0x1000, 0x300 };
     IMAGE_EXPORT_DIRECTORY *dir = (void *)(image->bytes + 0x1000);
-    dir->NumberOfNames = dir->NumberOfFunctions = 2;
+    dir->NumberOfNames = dir->NumberOfFunctions = 3;
     dir->AddressOfNames = 0x1100; dir->AddressOfNameOrdinals = 0x1140; dir->AddressOfFunctions = 0x1180;
     DWORD *names = (void *)(image->bytes + 0x1100), *functions = (void *)(image->bytes + 0x1180);
     WORD *ordinals = (void *)(image->bytes + 0x1140);
     names[0] = 0x1200; names[1] = 0x1220; ordinals[0] = 0; ordinals[1] = 1;
     functions[0] = 0x4000; functions[1] = 0x4008;
+    names[2]=0x1240;ordinals[2]=2;functions[2]=0x4010;
+    strcpy(image->bytes+0x1240,"MadeiraFEXAliasABIV1");
+    *(uint64_t *)(image->bytes+0x4010)=MADEIRA_FEX_ALIAS_ABI_V1;
     strcpy(image->bytes + 0x1200, "ios_fex_band_base"); strcpy(image->bytes + 0x1220, "ios_fex_band_end");
     image->section[0].VirtualAddress = 0x4000; image->section[0].Misc.VirtualSize = 0x1000;
     image->section[0].Characteristics = IMAGE_SCN_MEM_READ | IMAGE_SCN_MEM_WRITE;
@@ -512,6 +516,9 @@ int main(void) {
     current_peb = a;
     assert(prepare(&image) == STATUS_SUCCESS);
     unsigned long long lease = ios_thread_process_lease(a, 0);
+    assert(ios_fex_alias_image_capable(a,image.bytes,lease));
+    assert(!ios_fex_alias_image_capable(a,image.bytes,lease+1));
+    assert(!ios_fex_alias_image_capable(b,image.bytes,lease));
     assert(lease && *first(&image) == ios_fex_arena_base_unix && *last(&image) == ios_fex_arena_end_unix - 1);
     assert(ios_fex_owners[0].owner == a && ios_fex_owners[0].image == image.bytes && ios_fex_owners[0].lease == lease);
     assert(prepare(&image) == STATUS_SUCCESS); /* same already-published band is idempotent */
@@ -528,7 +535,7 @@ int main(void) {
     assert(!ios_fex_private_export(bad.bytes, sizeof(bad.bytes), &bad.nt, bad.section, "ios_fex_band_base"));
     init_image(&bad); ((DWORD *)(bad.bytes + 0x1180))[0] = 0x1200; /* PE forwarder */
     assert(!ios_fex_private_export(bad.bytes, sizeof(bad.bytes), &bad.nt, bad.section, "ios_fex_band_base"));
-    init_image(&bad); ((WORD *)(bad.bytes + 0x1140))[0] = 2;
+    init_image(&bad); ((WORD *)(bad.bytes + 0x1140))[0] = 3;
     assert(!ios_fex_private_export(bad.bytes, sizeof(bad.bytes), &bad.nt, bad.section, "ios_fex_band_base"));
     init_image(&bad); ((IMAGE_EXPORT_DIRECTORY *)(bad.bytes + 0x1000))->AddressOfNames = sizeof(bad.bytes) - 1;
     assert(!ios_fex_private_export(bad.bytes, sizeof(bad.bytes), &bad.nt, bad.section, "ios_fex_band_base"));

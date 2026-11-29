@@ -43,10 +43,11 @@ def fex_fixture(backend='arm64ec'):
     names=[b'ios_fex_band_base',b'ios_fex_band_end']
     targets=[0x2000,0x2008]
     if backend=='arm64ec':
-        names += [b'BTCpu64FlushInstructionCache',b'BTCpu64NotifyMemoryDirty',b'BTCpu64IosAddAliasMapping',b'IosSubfloorProtocolV1',b'IosInvalidationHeapABIV1']
-        targets += [0x3000,0x3004,0x3008,0x2010,0x2018]
+        names += [b'BTCpu64FlushInstructionCache',b'BTCpu64NotifyMemoryDirty',b'BTCpu64IosAddAliasMapping',b'IosSubfloorProtocolV1',b'IosInvalidationHeapABIV1',b'MadeiraFEXAliasABIV1']
+        targets += [0x3000,0x3004,0x3008,0x2010,0x2018,0x2020]
         put('<Q',raw(0x2010),0x4d53460100000001)
         put('<Q',raw(0x2018),0x4d49480100000001)
+        put('<Q',raw(0x2020),0x4d414c0102a00020)
         put('<II',opt+112+80,0x1300,208)
         put('<I',raw(0x1300),208);put('<Q',raw(0x1300)+200,0x180001400)
         put('<III',raw(0x1400),1,0x1420,1);put('<II',raw(0x1420),0x3001,0x1000)
@@ -156,6 +157,10 @@ def run():
             if reason is not None:assert reason in str(error),(label,str(error))
             count+=1
         else:raise AssertionError('accepted invalid '+label)
+    alias=b'MadeiraFEXAliasABIV1';alias_slot=meta['slots'][alias];alias_raw=meta['raw'](0x2020)
+    bad(lambda b:b.__setitem__(meta['strings'][alias],ord('x')),'old alias table without receipt capability')
+    bad(lambda b:struct.pack_into('<Q',b,alias_raw,0x4d414c0101000020),'old 256-entry alias capacity')
+    bad(lambda b:struct.pack_into('<I',b,alias_slot,0x3000),'code instead of private alias DATA')
     cap=meta['slots'][b'IosSubfloorProtocolV1'];cap_raw=meta['raw'](0x2010);data_section=meta['sections']['.data'];text_section=meta['sections']['.text']
     bad(lambda b:b.__setitem__(meta['strings'][b'IosSubfloorProtocolV1'],ord('x')),'missing DATA export')
     bad(lambda b:struct.pack_into('<Q',b,cap_raw,0),'old/mismatched capability')

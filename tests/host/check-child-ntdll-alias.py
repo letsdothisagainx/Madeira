@@ -59,12 +59,14 @@ code = r'''
 /* FEX CPU-image classification is tested separately; these synthetic aliases are not FEX DLLs. */
 #include <assert.h>
 #include <stdint.h>
+#include "fex_alias_contract.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
 typedef int NTSTATUS;
 #define STATUS_SUCCESS 0
+#define STATUS_INSUFFICIENT_RESOURCES ((NTSTATUS)0xc000009a)
 #define STATUS_INVALID_PARAMETER ((NTSTATUS)0xC000000D)
 #define STATUS_NOT_SUPPORTED ((NTSTATUS)0xC00000BB)
 #define ERR(...) do { } while (0)
@@ -79,7 +81,9 @@ void ios_push_subfloor_window( unsigned long long a, unsigned long long b, unsig
 static void ios_resolve_fex_exports( void ) { }
 /* This fixture has no fixed image/subfloor contract. The complete protocol
  * admission/refusal paths execute in check-directx-fixed-image.py. */
-static unsigned long long ios_thread_process_lease(void *owner,int create) {(void)owner;(void)create;return 1;}
+static unsigned long long fixture_lease=1;
+static unsigned fixture_protocol=0;
+static unsigned long long ios_thread_process_lease(void *owner,int create) {(void)owner;(void)create;return fixture_lease;}
 static int ios_subfloor_extended_owner(void *owner,unsigned long long lease) {(void)owner;(void)lease;return 0;}
 static void abort_process(int status) {(void)status;assert(!"unexpected fixed-image guard");abort();}
 '''
@@ -93,11 +97,15 @@ start = native.index('static void (*ios_jit_alias_pushback_cb)')
 end = native.index('\n}', native.index('static void ios_alias_cb_drop( void *peb )', start)) + 2
 code += native[start:end] + '\n'   # the callback, its owner, the per-process callbacks and their lookups
 code += 'static int ios_subfloor_callback_capable(void *owner,ios_alias_cb_t callback) {(void)owner;(void)callback;return 0;}\n'
+code += 'static unsigned long long ios_thread_process_quiescent_lease(void *owner) {(void)owner;return 0;}\n'
+code += 'static int ios_fex_alias_image_capable(void *owner,void *image,unsigned long long lease) {(void)owner;(void)image;return fixture_protocol && lease==fixture_lease;}\n'
+code += function(native, 'static unsigned ios_alias_callback_protocol(void *owner,ios_alias_cb_t callback,unsigned long long expected_lease)')
+code += function(native, 'static void ios_alias_push(')
 code += function(native, 'void ios_jit_add_mapping(void *pe_base, void *jit_base, size_t size)')
 code += between(native, 'struct ios_push_jit_aliases_args {', '\n};')
 code += function(native, 'static int ios_jit_owned_copy( void *pe_base, void *peb )')
 code += function(native, 'static int ios_jit_alias_drain_wants( int i, void *own )')
-code += function(native, 'NTSTATUS unixcall_ios_push_jit_aliases(void *args)')
+code += function(native, 'static NTSTATUS ios_push_jit_aliases_locked(void *args)').replace('static NTSTATUS ios_push_jit_aliases_locked','NTSTATUS unixcall_ios_push_jit_aliases')
 code += 'static void reclaim_drop( void *peb )\n{\n' + drop.group(0) + '}\n'
 code += r'''
 /* ---- model of one emulator's alias table (IosJitAlias.cpp) ---- */
@@ -132,6 +140,9 @@ static void cb_child( unsigned long long p, unsigned long long j, unsigned long 
 static struct fex fex_svc;
 static void cb_svc( unsigned long long p, unsigned long long j, unsigned long long s ) { fex_add( &fex_svc, p, j, s ); }
 
+static uint64_t fixture_receipt=MADEIRA_FEX_ALIAS_RECEIPT | (UINT64_C(1)<<32) | ((uint64_t)MADEIRA_FEX_ALIAS_CAPACITY<<16) | 1;
+static unsigned checked_calls;
+static uint64_t cb_checked(unsigned long long a,unsigned long long b,unsigned long long c){(void)a;(void)b;(void)c;++checked_calls;return fixture_receipt;}
 #define MAIN_PEB  ((void *)0x71ffff0000ull)
 #define CHILD_PEB ((void *)0x10999c000ull)
 #define NT_PE     0x71ffcd0000ull
@@ -271,6 +282,31 @@ int main( int argc, char **argv )
     cur_peb = MAIN_PEB;
     ios_jit_add_mapping( (void *)NT_PE, (void *)NT_MAIN, NT_SIZE );
     assert( ios_jit_mappings[0].generation > old_generation );
+    if(pp) {
+        union {ios_alias_cb_t legacy; uint64_t(*checked)(unsigned long long,unsigned long long,unsigned long long);} checked;
+        checked.checked=cb_checked;fixture_protocol=1;cur_peb=MAIN_PEB;
+        int cpu=ios_jit_mapping_count++;
+        ios_jit_mappings[cpu]=(struct ios_jit_mapping){.pe_base=(void*)0x4300000000ull,.jit_base=(void*)(uintptr_t)cb_checked,
+            .size=0x1000,.generation=ios_jit_new_generation(),.is_fex=1,.map_peb=MAIN_PEB};
+        assert(ios_alias_callback_protocol(MAIN_PEB,checked.legacy,fixture_lease));
+        ios_jit_mappings[cpu].unmapped=1;assert(!ios_alias_callback_protocol(MAIN_PEB,checked.legacy,fixture_lease));
+        ios_jit_mappings[cpu].unmapped=0;
+        assert(!ios_alias_callback_protocol(CHILD_PEB,checked.legacy,fixture_lease));
+        assert(!ios_alias_callback_protocol(MAIN_PEB,checked.legacy,fixture_lease+1));
+        assert(ios_alias_cb_set(MAIN_PEB,checked.legacy));
+        ios_alias_push(MAIN_PEB,checked.legacy,NT_PE,NT_MAIN,NT_SIZE);
+        struct ios_alias_registration *reg=NULL;
+        for(unsigned k=0;k<IOS_ALIAS_REG_MAX;k++)if(ios_alias_cbs[k].peb==MAIN_PEB)reg=&ios_alias_cbs[k];
+        assert(reg&&reg->accepted==1&&reg->refused==0&&reg->occupancy==1);
+        fixture_receipt=MADEIRA_FEX_ALIAS_RECEIPT | (UINT64_C(5)<<32) | ((uint64_t)MADEIRA_FEX_ALIAS_CAPACITY<<16) | MADEIRA_FEX_ALIAS_CAPACITY;
+        ios_alias_push(MAIN_PEB,checked.legacy,NT_PE,NT_MAIN,NT_SIZE);assert(reg->accepted==1&&reg->refused==1);
+        fixture_receipt=0;ios_alias_push(MAIN_PEB,checked.legacy,NT_PE,NT_MAIN,NT_SIZE);assert(reg->refused==2);
+        ++fixture_lease;assert(!ios_alias_cb_for(MAIN_PEB));
+        ios_alias_push(MAIN_PEB,checked.legacy,NT_PE,NT_MAIN,NT_SIZE);assert(reg->pushes==3&&checked_calls==3);
+        assert(ios_alias_cb_set(MAIN_PEB,checked.legacy)&&ios_alias_cb_for(MAIN_PEB)==checked.legacy);
+        assert(reg->pushes==0&&reg->lease==fixture_lease);
+        puts("PASS checked native receipt acceptance/refusal/invalid result and recycled-owner lease isolation");
+    }
     printf( "PASS (%s): child gets its own ntdll copy, main unchanged; mapping reuse gets a fresh generation\n",
             pp ? "per-process pushes" : "the last registrant gets the pushes" );
     return 0;
@@ -284,7 +320,7 @@ with tempfile.TemporaryDirectory(prefix='madeira-child-ntdll-alias-') as directo
     executable = folder / 'check'
     cc = os.environ.get('CC', 'cc')
     flags = [cc, '-std=gnu11', '-Wall', '-Wextra', '-Wno-unused-function', '-Wno-unused-parameter',
-             '-Werror', '-g', str(source), '-o', str(executable)]
+             '-Werror', '-I'+str(root/'build/ntdll-unix'), '-g', str(source), '-o', str(executable)]
     sanitize = ['-fsanitize=address,undefined', '-fno-sanitize-recover=all']
     if subprocess.run(flags[:1] + sanitize + flags[1:], capture_output=True).returncode == 0:
         print('built with AddressSanitizer/UBSan')
@@ -306,7 +342,7 @@ with tempfile.TemporaryDirectory(prefix='madeira-child-ntdll-alias-') as directo
         assert '[alias-push] peb=0x71ffff0000 registered' not in err, err
         assert err.count('callback dropped before its pool copy is reclaimed') == 1, err
         left = re.findall(r'\[alias-push\] peb=(0x[0-9a-f]+): (\d+) mapping\(s\) pushed, (\d+) of other processes '
-                          r'left out to keep 96 table entries free', err)
+                          r'left out to keep foreign prefill target 160', err)
         if mode == 'pp':
             assert len(left) == 1 and left[0][0] == '0x10eea8000' and int(left[0][1]) == 256 - 96 \
                 and int(left[0][2]) > 0, err

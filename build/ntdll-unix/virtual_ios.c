@@ -164,7 +164,9 @@ WINE_DECLARE_DEBUG_CHANNEL(virtual_ranges);
  * pseudo-process child's x64/EC set in one table. 64 overflowed at exactly
  * the 65th image (Thumper under desktop, 2026-07-06): concrt140 copied but
  * never registered → raw-VA DllMain call → unfixable exec-fault loop. */
+#include "fex_alias_contract.h"
 #define IOS_JIT_MAX_MAPPINGS 512
+_Static_assert(IOS_JIT_MAX_MAPPINGS==MADEIRA_FEX_ALIAS_PRODUCER_CAPACITY,"native/FEX alias contract");
 #define IOS_JIT_MAX_CODE_RANGES 96
 #include "pe_x64_write_span.h"
 #define IOS_JIT_MAX_X64_WRITE_RANGES 32
@@ -5370,7 +5372,7 @@ static void *ios_jit_alias_pushback_peb = NULL;
 /* madeira-bcd: PER-PROCESS alias pushes (env MADEIRA_ALIAS_PER_PROCESS, default
  * on; 0 restores the single last-registrant callback above).
  *
- * Each x64 pseudo-process has its own 256-entry IosAliasEntries table. Two
+ * Each x64 pseudo-process has its own IosAliasEntries table (historically 256). Two
  * things filled the wrong ones (GTA V Enhanced, build 372, 2026-10-04 08:08 log):
  * an image mapped after a later process registered went to THAT process's table
  * (Launcher's d3d11/dxgi/oleaut32 to the RockstarService start helper's), and
@@ -5388,12 +5390,21 @@ static void *ios_jit_alias_pushback_peb = NULL;
  * the image for its own drain, and only an image mapped with no PEB at all
  * goes to the last registrant as before. The drain pushes the registering
  * process's own and unattributed mappings first and other processes' only
- * while the table keeps IOS_ALIAS_DRAIN_RESERVE entries free. */
+ * only up to the fixed startup prefill target. */
 #define IOS_ALIAS_REG_MAX       32    /* emulators with a callback of their own */
-#define IOS_FEX_ALIAS_MAX       256   /* kMaxEntries in FEX's IosJitAlias.cpp */
-#define IOS_ALIAS_DRAIN_RESERVE 96
+#define IOS_FEX_ALIAS_MAX       MADEIRA_FEX_ALIAS_CAPACITY
+/* Keep the old TOTAL opportunistic prefill target. Growing the required
+ * mapping contract must not fill the new slots with unrelated startup images. */
+#define IOS_ALIAS_PREFILL_TARGET MADEIRA_FEX_ALIAS_PREFILL
 typedef void (*ios_alias_cb_t)(unsigned long long, unsigned long long, unsigned long long);
-static struct { void *peb; ios_alias_cb_t cb; } ios_alias_cbs[IOS_ALIAS_REG_MAX];
+static struct ios_alias_registration {
+    void *peb; ios_alias_cb_t cb;
+    unsigned long long lease;
+    unsigned protocol;
+    uint64_t pushes,accepted,refused,unverified,last_pe,last_jit,last_size,last_receipt,failed_pe,failed_jit;
+    unsigned occupancy;
+} ios_alias_cbs[IOS_ALIAS_REG_MAX];
+static unsigned ios_alias_callback_protocol(void *, ios_alias_cb_t, unsigned long long);
 
 static int ios_alias_per_process_enabled(void)
 {
@@ -5409,6 +5420,7 @@ static int ios_alias_per_process_enabled(void)
 }
 
 static int ios_fex_subfloor_image_capable(void *, void *, unsigned long long);
+static int ios_fex_alias_image_capable(void *, void *, unsigned long long);
 static int ios_subfloor_callback_capable( void *owner, ios_alias_cb_t callback );
 
 static ios_alias_cb_t ios_alias_cb_for( void *peb )
@@ -5418,15 +5430,18 @@ static ios_alias_cb_t ios_alias_cb_for( void *peb )
     if (!peb || !ios_alias_per_process_enabled()) return NULL;
     /* acquire: ios_alias_cb_set writes the callback before the PEB */
     for (i = 0; i < IOS_ALIAS_REG_MAX; i++)
-        if (__atomic_load_n( &ios_alias_cbs[i].peb, __ATOMIC_ACQUIRE ) == peb) return ios_alias_cbs[i].cb;
+        if (__atomic_load_n( &ios_alias_cbs[i].peb, __ATOMIC_ACQUIRE ) == peb &&
+            __atomic_load_n(&ios_alias_cbs[i].lease,__ATOMIC_RELAXED) == ios_thread_process_lease(peb,0))
+            return __atomic_load_n(&ios_alias_cbs[i].cb,__ATOMIC_RELAXED);
     return NULL;
 }
 
-static void ios_alias_cb_set( void *peb, ios_alias_cb_t cb )
+static int ios_alias_cb_set( void *peb, ios_alias_cb_t cb )
 {
     int i, slot = -1;
 
-    if (!peb) return;
+    unsigned long long lease = ios_thread_process_lease(peb,0);
+    if (!peb || !cb || !lease) return 0;
     for (i = 0; i < IOS_ALIAS_REG_MAX; i++)
     {
         if (ios_alias_cbs[i].peb == peb) { slot = i; break; }
@@ -5434,13 +5449,26 @@ static void ios_alias_cb_set( void *peb, ios_alias_cb_t cb )
     }
     if (slot < 0)
     {
-        dprintf(2, "[alias-push] peb=%p: no free per-process callback slot (%d), "
-                "its images go to the last registrant\n", peb, IOS_ALIAS_REG_MAX);
-        return;
+        return 0; /* Never redirect a known process into another backend. */
     }
-    ios_alias_cbs[slot].cb = cb;
+    __atomic_store_n(&ios_alias_cbs[slot].peb,NULL,__ATOMIC_RELEASE);
+    __atomic_store_n(&ios_alias_cbs[slot].lease,lease,__ATOMIC_RELAXED);
+    __atomic_store_n(&ios_alias_cbs[slot].protocol,ios_alias_callback_protocol(peb,cb,lease),__ATOMIC_RELAXED);
+    __atomic_store_n(&ios_alias_cbs[slot].cb,cb,__ATOMIC_RELAXED);
+    __atomic_store_n(&ios_alias_cbs[slot].pushes,0,__ATOMIC_RELAXED);
+    __atomic_store_n(&ios_alias_cbs[slot].accepted,0,__ATOMIC_RELAXED);
+    __atomic_store_n(&ios_alias_cbs[slot].refused,0,__ATOMIC_RELAXED);
+    __atomic_store_n(&ios_alias_cbs[slot].unverified,0,__ATOMIC_RELAXED);
+    __atomic_store_n(&ios_alias_cbs[slot].last_pe,0,__ATOMIC_RELAXED);
+    __atomic_store_n(&ios_alias_cbs[slot].last_jit,0,__ATOMIC_RELAXED);
+    __atomic_store_n(&ios_alias_cbs[slot].last_size,0,__ATOMIC_RELAXED);
+    __atomic_store_n(&ios_alias_cbs[slot].last_receipt,0,__ATOMIC_RELAXED);
+    __atomic_store_n(&ios_alias_cbs[slot].occupancy,0,__ATOMIC_RELAXED);
+    __atomic_store_n(&ios_alias_cbs[slot].failed_pe,0,__ATOMIC_RELAXED);
+    __atomic_store_n(&ios_alias_cbs[slot].failed_jit,0,__ATOMIC_RELAXED);
     __sync_synchronize();
-    ios_alias_cbs[slot].peb = peb;
+    __atomic_store_n(&ios_alias_cbs[slot].peb,peb,__ATOMIC_RELEASE);
+    return 1;
 }
 
 static void ios_alias_cb_drop( void *peb )
@@ -5451,10 +5479,79 @@ static void ios_alias_cb_drop( void *peb )
     for (i = 0; i < IOS_ALIAS_REG_MAX; i++)
         if (ios_alias_cbs[i].peb == peb)
         {
-            ios_alias_cbs[i].peb = NULL;
-            __sync_synchronize();
-            ios_alias_cbs[i].cb = NULL;
+            __atomic_store_n(&ios_alias_cbs[i].peb,NULL,__ATOMIC_RELEASE);
+            __atomic_store_n(&ios_alias_cbs[i].cb,NULL,__ATOMIC_RELEASE);
         }
+}
+
+/* VM lifetime lock serializes the initial drain and later registrations.
+ * Only the positively cached DATA capability authorizes reading x0 as a
+ * receipt. The pointer itself is still the PE side's redirected native entry. */
+static void ios_alias_push(void *owner,ios_alias_cb_t cb,uint64_t pe,uint64_t jit,uint64_t bytes)
+{
+    unsigned i,status=0,occupancy=0;
+    for(i=0;i<IOS_ALIAS_REG_MAX;i++)
+    {
+        struct ios_alias_registration *r=&ios_alias_cbs[i];
+        if(__atomic_load_n(&r->peb,__ATOMIC_ACQUIRE)!=owner || r->cb!=cb ||
+           r->lease!=ios_thread_process_lease(owner,0)) continue;
+        __atomic_add_fetch(&r->pushes,1,__ATOMIC_RELAXED);
+        __atomic_store_n(&r->last_pe,pe,__ATOMIC_RELAXED);
+        __atomic_store_n(&r->last_jit,jit,__ATOMIC_RELAXED);
+        __atomic_store_n(&r->last_size,bytes,__ATOMIC_RELAXED);
+        if(r->protocol==1)
+        {
+            union { ios_alias_cb_t legacy; uint64_t (*checked)(unsigned long long,unsigned long long,unsigned long long); } entry = { cb };
+            uint64_t result=entry.checked(pe,jit,bytes);
+            int valid=madeira_alias_receipt(result,&status,&occupancy);
+            __atomic_store_n(&r->last_receipt,result,__ATOMIC_RELAXED);
+            if(valid)__atomic_store_n(&r->occupancy,occupancy,__ATOMIC_RELAXED);
+            if(valid && status>=1 && status<=3) __atomic_add_fetch(&r->accepted,1,__ATOMIC_RELAXED);
+            else {
+                __atomic_add_fetch(&r->refused,1,__ATOMIC_RELAXED);
+                __atomic_store_n(&r->failed_pe,pe,__ATOMIC_RELAXED);
+                __atomic_store_n(&r->failed_jit,jit,__ATOMIC_RELAXED);
+            }
+        }
+        else { cb(pe,jit,bytes); __atomic_add_fetch(&r->unverified,1,__ATOMIC_RELAXED); }
+        return;
+    }
+    /* Legacy/no-PEB mode retains its original callback semantics. A known
+     * per-process owner whose registration vanished is never sent elsewhere. */
+    if(!owner || !ios_alias_per_process_enabled()) cb(pe,jit,bytes);
+}
+
+/* Existing low-frequency census, outside the nested FEX callback. Values are
+ * host-session per-registration counters; identity changes reset the record. */
+static void ios_alias_stats_line(void)
+{
+    static uint64_t reported[IOS_ALIAS_REG_MAX], reported_lease[IOS_ALIAS_REG_MAX];
+    static void *reported_owner[IOS_ALIAS_REG_MAX];
+    unsigned i;
+    for(i=0;i<IOS_ALIAS_REG_MAX;i++)
+    {
+        struct ios_alias_registration *r=&ios_alias_cbs[i];
+        void *owner=__atomic_load_n(&r->peb,__ATOMIC_ACQUIRE);
+        uint64_t lease=__atomic_load_n(&r->lease,__ATOMIC_RELAXED);
+        uint64_t n=__atomic_load_n(&r->pushes,__ATOMIC_RELAXED);
+        if(!owner || !n || (reported[i]==n && reported_lease[i]==lease && reported_owner[i]==owner))continue;
+        if(__atomic_load_n(&r->peb,__ATOMIC_ACQUIRE)!=owner || __atomic_load_n(&r->lease,__ATOMIC_RELAXED)!=lease)continue;
+        reported[i]=n;reported_lease[i]=lease;reported_owner[i]=owner;
+        dprintf(2,"[alias-registration-v1] owner=%p lease=%llu protocol=%u capacity=%u occupancy-known=%u occupancy=%u "
+                  "pushes=%llu accepted=%llu refused=%llu unverified=%llu pe=0x%llx jit=0x%llx bytes=%llu receipt=0x%llx failed-pe=0x%llx failed-jit=0x%llx scope=per-registration-last-observation\n",
+                owner,__atomic_load_n(&r->lease,__ATOMIC_RELAXED),__atomic_load_n(&r->protocol,__ATOMIC_RELAXED),
+                IOS_FEX_ALIAS_MAX,__atomic_load_n(&r->protocol,__ATOMIC_RELAXED)==1,
+                __atomic_load_n(&r->occupancy,__ATOMIC_RELAXED),
+                (unsigned long long)n,(unsigned long long)__atomic_load_n(&r->accepted,__ATOMIC_RELAXED),
+                (unsigned long long)__atomic_load_n(&r->refused,__ATOMIC_RELAXED),
+                (unsigned long long)__atomic_load_n(&r->unverified,__ATOMIC_RELAXED),
+                (unsigned long long)__atomic_load_n(&r->last_pe,__ATOMIC_RELAXED),
+                (unsigned long long)__atomic_load_n(&r->last_jit,__ATOMIC_RELAXED),
+                (unsigned long long)__atomic_load_n(&r->last_size,__ATOMIC_RELAXED),
+                (unsigned long long)__atomic_load_n(&r->last_receipt,__ATOMIC_RELAXED),
+                (unsigned long long)__atomic_load_n(&r->failed_pe,__ATOMIC_RELAXED),
+                (unsigned long long)__atomic_load_n(&r->failed_jit,__ATOMIC_RELAXED));
+    }
 }
 
 /* FEX's ARM64EC module is built as libarm64ecfex.dll and shipped as
@@ -5671,8 +5768,7 @@ void ios_jit_add_mapping(void *pe_base, void *jit_base, size_t size)
      * mapping to it too. Early mappings (added before xtajit64 loads) are
      * picked up by the iteration in unix_ios_push_jit_aliases. */
     if ((own_cb = ios_alias_cb_for( ios_jit_current_peb() )))
-        own_cb((unsigned long long)(uintptr_t)pe_base, (unsigned long long)(uintptr_t)jit_base,
-               (unsigned long long)size);
+        ios_alias_push(ios_jit_current_peb(),own_cb,(uintptr_t)pe_base,(uintptr_t)jit_base,size);
     /* madeira-bcd: per-process, a known process whose emulator has not
      * registered yet keeps its image to itself -- its drain pushes it (map_peb
      * == self). Handing it to the last registrant left a dead entry there once
@@ -5687,8 +5783,7 @@ void ios_jit_add_mapping(void *pe_base, void *jit_base, size_t size)
         void (*cb)(unsigned long long, unsigned long long, unsigned long long) =
             __atomic_load_n(&ios_jit_alias_pushback_cb, __ATOMIC_ACQUIRE);
         if (cb)
-            cb((unsigned long long)(uintptr_t)pe_base, (unsigned long long)(uintptr_t)jit_base,
-               (unsigned long long)size);
+            ios_alias_push(ios_jit_alias_pushback_peb,cb,(uintptr_t)pe_base,(uintptr_t)jit_base,size);
     }
 }
 
@@ -5859,6 +5954,32 @@ static int ios_subfloor_callback_capable( void *owner, ios_alias_cb_t callback )
          * mapping was still RW, before CRT/JIT publication. Do not reparse
          * headers that this process may since have made inaccessible. */
         return ios_fex_subfloor_image_capable(owner,m->pe_base,lease) &&
+            __atomic_load_n(&m->generation,__ATOMIC_ACQUIRE) == generation && !m->unmapped &&
+            ios_thread_process_lease(owner,0) == lease;
+    }
+    return 0;
+}
+
+static unsigned ios_alias_callback_protocol(void *owner,ios_alias_cb_t callback,unsigned long long expected_lease)
+{
+    unsigned long long lease;
+    uintptr_t pc = (uintptr_t)callback;
+    int i;
+
+    if (!owner || !callback || !(lease = ios_thread_process_lease(owner,0)) || lease!=expected_lease ||
+        ios_thread_process_quiescent_lease(owner) == lease) return 0;
+    for (i = 0; i < ios_jit_mapping_count; i++)
+    {
+        const struct ios_jit_mapping *m = &ios_jit_mappings[i];
+        unsigned long long generation = __atomic_load_n(&m->generation,__ATOMIC_ACQUIRE);
+        uintptr_t rx=(uintptr_t)m->jit_base;
+        if (!generation || m->unmapped || !m->size || !m->is_fex ||
+            (m->owner_peb ? m->owner_peb != owner : m->map_peb != owner) ||
+            pc < rx || pc-rx >= m->size) continue;
+        /* The private image's bounded export check ran while its validated
+         * mapping was still RW, before CRT/JIT publication. Do not reparse
+         * headers that this process may since have made inaccessible. */
+        return ios_fex_alias_image_capable(owner,m->pe_base,lease) &&
             __atomic_load_n(&m->generation,__ATOMIC_ACQUIRE) == generation && !m->unmapped &&
             ios_thread_process_lease(owner,0) == lease;
     }
@@ -6151,6 +6272,7 @@ static int ios_jit_owned_copy( void *pe_base, void *peb )
     if (!pe_base || !peb) return -1;
     for (i = 0; i < ios_jit_mapping_count; i++)
         if (ios_jit_mappings[i].pe_base == pe_base && ios_jit_mappings[i].size &&
+            !ios_jit_mappings[i].unmapped && __atomic_load_n(&ios_jit_mappings[i].generation,__ATOMIC_ACQUIRE) &&
             ios_jit_mappings[i].owner_peb == peb)
             return i;
     return -1;
@@ -6160,13 +6282,15 @@ static int ios_jit_owned_copy( void *pe_base, void *peb )
 static int ios_jit_alias_drain_wants( int i, void *own )
 {
     void *owner = ios_jit_mappings[i].owner_peb;
+    if(!ios_jit_mappings[i].pe_base || !ios_jit_mappings[i].size || ios_jit_mappings[i].unmapped ||
+       !__atomic_load_n(&ios_jit_mappings[i].generation,__ATOMIC_ACQUIRE)) return 0;
 
     if (owner)
         return own && owner == own && ios_jit_mappings[i].pe_base && ios_jit_mappings[i].size;
     return ios_jit_owned_copy( ios_jit_mappings[i].pe_base, own ) < 0;
 }
 
-NTSTATUS unixcall_ios_push_jit_aliases(void *args)
+static NTSTATUS ios_push_jit_aliases_locked(void *args)
 {
     /* ml613: the ml549 stash that used to live here read a->rip_from_hostpc, a
      * field the PE-side struct never declared — an out-of-bounds read. Deleted;
@@ -6192,9 +6316,10 @@ NTSTATUS unixcall_ios_push_jit_aliases(void *args)
             return STATUS_NOT_SUPPORTED;
         }
     }
+    if (ios_alias_per_process_enabled() && !ios_alias_cb_set(self,params->callback))
+        return STATUS_INSUFFICIENT_RESOURCES;
     ios_jit_alias_pushback_peb = self;
     __atomic_store_n(&ios_jit_alias_pushback_cb, params->callback, __ATOMIC_RELEASE);
-    if (ios_alias_per_process_enabled()) ios_alias_cb_set( self, params->callback );
 
     /* ml951: any sub-floor window registered before xtajit64 loaded has not been
      * pushed yet — the per-registration push above needs this callback. Catch up,
@@ -6215,8 +6340,8 @@ NTSTATUS unixcall_ios_push_jit_aliases(void *args)
      * of the two is pushed: the registering process's own copy if it has one,
      * else the parent entry (ios_jit_alias_drain_wants).
      * madeira-bcd: pass 0 pushes this process's own and unattributed mappings,
-     * pass 1 other processes' while the table keeps IOS_ALIAS_DRAIN_RESERVE
-     * free (see ios_alias_per_process_enabled); one pass when that is off. */
+     * pass 1 other processes' up to the unchanged 160-image prefill target
+     * (see ios_alias_per_process_enabled); one pass when that is off. */
     for (pass = 0; pass < 2; pass++)
     for (i = 0; i < ios_jit_mapping_count; i++)
     {
@@ -6227,7 +6352,7 @@ NTSTATUS unixcall_ios_push_jit_aliases(void *args)
 
             if (mine != !pass) continue;
             if (pass && ios_jit_alias_drain_wants( i, self ) &&
-                pushed >= IOS_FEX_ALIAS_MAX - IOS_ALIAS_DRAIN_RESERVE)
+                (unsigned)pushed >= IOS_ALIAS_PREFILL_TARGET)
             {
                 others_left++;
                 continue;
@@ -6236,9 +6361,8 @@ NTSTATUS unixcall_ios_push_jit_aliases(void *args)
         else if (pass) break;
         if (!ios_jit_alias_drain_wants( i, self )) continue;
         if (ios_jit_mappings[i].owner_peb) own_pushed++;
-        params->callback((unsigned long long)(uintptr_t)ios_jit_mappings[i].pe_base,
-                         (unsigned long long)(uintptr_t)ios_jit_mappings[i].jit_base,
-                         (unsigned long long)ios_jit_mappings[i].size);
+        ios_alias_push(self,params->callback,(uintptr_t)ios_jit_mappings[i].pe_base,
+                       (uintptr_t)ios_jit_mappings[i].jit_base,ios_jit_mappings[i].size);
         pushed++;
     }
     if (own_pushed)
@@ -6246,8 +6370,8 @@ NTSTATUS unixcall_ios_push_jit_aliases(void *args)
                 "process's own copy instead of the parent's\n", self, own_pushed);
     if (others_left)
         dprintf(2, "[alias-push] peb=%p: %d mapping(s) pushed, %d of other processes left out to keep "
-                "%d table entries free (MADEIRA_ALIAS_PER_PROCESS)\n", self, pushed, others_left,
-                IOS_ALIAS_DRAIN_RESERVE);
+                "foreign prefill target %u (MADEIRA_ALIAS_PER_PROCESS)\n", self, pushed, others_left,
+                IOS_ALIAS_PREFILL_TARGET);
     /* ml613: the guaranteed init path — resolve both FEX exports here, where the
      * emulator module is certainly mapped, instead of from a diagnostic probe
      * (ml612's mistake) or from a dying thread inside pthread_exit (needlessly
@@ -6256,6 +6380,18 @@ NTSTATUS unixcall_ios_push_jit_aliases(void *args)
     ERR("unixcall_ios_push_jit_aliases: registered callback + drained %d mappings\n",
         ios_jit_mapping_count);
     return STATUS_SUCCESS;
+}
+
+/* Serialize the startup snapshot and late ios_jit_add_mapping publication.
+ * Both use virtual_mutex; callbacks only update private fixed-size metadata. */
+NTSTATUS unixcall_ios_push_jit_aliases(void *args)
+{
+    sigset_t sigset;
+    NTSTATUS status;
+    server_enter_uninterrupted_section(&virtual_mutex,&sigset);
+    status=ios_push_jit_aliases_locked(args);
+    server_leave_uninterrupted_section(&virtual_mutex,&sigset);
+    return status;
 }
 
 /* ml630: returns 1 on success, 0 if no slot could be claimed. A caller that maps
@@ -21608,9 +21744,12 @@ int ios_jit_copy_module_for_child(void *module_addr, void *child_peb)
      * last (readers' match key) behind a barrier. */
     {
         int slot = -1, si;
-        /* This publisher runs outside virtual_mutex. Match reclamation and
-         * native self-write snapshots while publishing the slot/count only;
-         * no VM operation, allocation or guest callback runs under this lock. */
+        sigset_t alias_sigset;
+        /* Same VM -> pool order as ordinary image publication. Drop the pool
+         * lock before the pure metadata callback; the registration drain and
+         * this child-copy publication cannot interleave. No copying/VM operation
+         * is moved into this short publication scope. */
+        server_enter_uninterrupted_section(&virtual_mutex,&alias_sigset);
         pthread_mutex_lock(&ios_pool_lock);
         for (si = 0; si < ios_jit_mapping_count; si++)
             if (!ios_jit_mappings[si].pe_base) { slot = si; break; }
@@ -21618,6 +21757,7 @@ int ios_jit_copy_module_for_child(void *module_addr, void *child_peb)
         if (slot >= IOS_JIT_MAX_MAPPINGS)
         {
             pthread_mutex_unlock(&ios_pool_lock);
+            server_leave_uninterrupted_section(&virtual_mutex,&alias_sigset);
             /* The unpublished range remains in this child's ledger for
              * ordinary owner cleanup; never overwrite a live table entry. */
             dprintf(2,"[child-ntdll] mapping table filled during copy; publication refused\n");
@@ -21650,6 +21790,11 @@ int ios_jit_copy_module_for_child(void *module_addr, void *child_peb)
         __atomic_store_n( &ios_jit_mappings[slot].generation, ios_jit_new_generation(), __ATOMIC_RELEASE );
         if (slot == ios_jit_mapping_count) ios_jit_mapping_count++;
         pthread_mutex_unlock(&ios_pool_lock);
+        {
+            ios_alias_cb_t cb=ios_alias_cb_for(child_peb);
+            if(cb)ios_alias_push(child_peb,cb,(uintptr_t)m->pe_base,(uintptr_t)rx_dest,m->size);
+        }
+        server_leave_uninterrupted_section(&virtual_mutex,&alias_sigset);
     }
 
     dprintf(2, "[child-ntdll] copied %p+0x%lx -> %p (pool+0x%lx) owner_peb=%p\n",
@@ -24364,6 +24509,7 @@ static int ios_swap_overlaps( const void *base, size_t size )
 int ios_swap_overlaps_probe( const void *base, size_t size ) { return ios_swap_overlaps( base, size ); }
 void ios_swap_stats_line( void )
 {
+    ios_alias_stats_line();
     unsigned long long disk;
     if (ios_swap_fd < 0) return;
     disk = ios_swap_disk_used();

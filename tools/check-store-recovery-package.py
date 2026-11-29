@@ -185,7 +185,8 @@ def main():
         info = plistlib.loads(ipa.read('Payload/Madeira.app/Info.plist'))
         if info.get('MadeiraNativeBuildProvenance', {}).get('packageSourceRevision') != args.revision:
             raise ValueError('package source revision mismatch')
-        result = inspect(ipa.read('Payload/Madeira.app/Madeira.debug.dylib'), args.require_pressure_boundary,
+        native = ipa.read('Payload/Madeira.app/Madeira.debug.dylib')
+        result = inspect(native, args.require_pressure_boundary,
                          args.require_recovery_scope, args.require_cs2_churn_backing)
         result['cs2ChurnBackingRequired'] = args.require_cs2_churn_backing
         if args.require_cs2_tso_profile:
@@ -197,6 +198,9 @@ def main():
             import runpy
             contract = runpy.run_path(str(Path(__file__).with_name('check-io-abi-package.py')))
             contract['fex_cpu'](cpu, 'arm64ec')
+            if b'[alias-registration-v1]' not in native:
+                raise ValueError('checked alias registration consumer missing from native image')
+            result.update(aliasRegistrationProtocol=1,aliasCapacity=672,foreignPrefillLimit=160)
             for marker in (b'[cs2-tso-profile-v1]', b'policy=stlr-fallback-v1',
                            b'code-cache=disabled context=fresh phase=before-create-context'):
                 if marker not in cpu:

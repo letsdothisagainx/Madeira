@@ -1,3 +1,4 @@
+#include "fex_alias_contract.h"
 /* Native FEX reservations belong to the private CPU image/process lease.
  * Included after create_view/delete_view; all *_locked helpers require VM lock. */
 #define IOS_FEX_OWNERS 64
@@ -5,7 +6,7 @@ static struct ios_fex_owner_record
 {
     void *owner, *image;
     unsigned long long lease;
-    unsigned subfloor_protocol;
+    unsigned subfloor_protocol, alias_protocol;
 } ios_fex_owners[IOS_FEX_OWNERS];
 extern unsigned long long ios_thread_process_lease(void *, int);
 extern unsigned long long ios_thread_process_quiescent_lease(void *);
@@ -59,16 +60,16 @@ static NTSTATUS ios_fex_prepare_image(char *base, size_t size, const IMAGE_NT_HE
                                      const IMAGE_SECTION_HEADER *sections, int hybrid)
 {
     const char *name = ios_pe_module_name(base,size);
-    ULONG_PTR *first, *last, *subfloor, lo = ios_fex_arena_base_unix, hi = ios_fex_arena_end_unix;
+    ULONG_PTR *first, *last, *subfloor, *alias, lo = ios_fex_arena_base_unix, hi = ios_fex_arena_end_unix;
     void *owner;
     unsigned long long lease;
-    unsigned i, free_slot = IOS_FEX_OWNERS, subfloor_protocol=0;
+    unsigned i, free_slot = IOS_FEX_OWNERS, subfloor_protocol=0, alias_protocol=0;
     static unsigned reports;
     /* Any replacement at this host address revokes its previous optional
      * CPU proof, including differently named/non-CPU images and early errors.
      * The host view tree never permits two live mappings at the same address. */
     for (i=0;i<IOS_FEX_OWNERS;i++)
-        if (ios_fex_owners[i].image==base) ios_fex_owners[i].subfloor_protocol=0;
+        if (ios_fex_owners[i].image==base) { ios_fex_owners[i].subfloor_protocol=0; ios_fex_owners[i].alias_protocol=0; }
     if (!name || (strcasecmp(name,"libwow64fex.dll") && strcasecmp(name,"libarm64ecfex.dll")))
         return STATUS_SUCCESS;
     owner=ios_jit_current_peb(); lease=ios_thread_process_lease(owner,1);
@@ -81,6 +82,8 @@ static NTSTATUS ios_fex_prepare_image(char *base, size_t size, const IMAGE_NT_HE
             (IMAGE_SCN_MEM_SHARED | IMAGE_SCN_MEM_WRITE)) return STATUS_INVALID_IMAGE_FORMAT;
     subfloor=ios_fex_private_export(base,size,nt,sections,"IosSubfloorProtocolV1");
     if (subfloor && *subfloor==0x4d53460100000001ull) subfloor_protocol=1;
+    alias=ios_fex_private_export(base,size,nt,sections,"MadeiraFEXAliasABIV1");
+    if (alias && *alias==MADEIRA_FEX_ALIAS_ABI_V1) alias_protocol=1;
     first = ios_fex_private_export(base,size,nt,sections,"ios_fex_band_base");
     last = ios_fex_private_export(base,size,nt,sections,"ios_fex_band_end");
     /* Older unrelated CPU backends retain their original behavior; ownership
@@ -98,7 +101,7 @@ static NTSTATUS ios_fex_prepare_image(char *base, size_t size, const IMAGE_NT_HE
         if (ios_fex_owners[i].owner == owner && ios_fex_owners[i].lease == lease) { free_slot=i; break; }
         if (!ios_fex_owners[i].owner && free_slot == IOS_FEX_OWNERS) free_slot=i;
     }
-    if (free_slot < IOS_FEX_OWNERS) ios_fex_owners[free_slot] = (struct ios_fex_owner_record){owner,base,lease,subfloor_protocol};
+    if (free_slot < IOS_FEX_OWNERS) ios_fex_owners[free_slot] = (struct ios_fex_owner_record){owner,base,lease,subfloor_protocol,alias_protocol};
     if (reports++ < 32)
         dprintf(2,"[fex-owner-v1] pre-crt image=%s module=%p owner=%p lease=%llu arena=%p..%p band=%p..%p private=1 tracked=%u\n",
                 name,base,owner,lease,(void *)lo,(void *)hi,(void *)*first,(void *)*last,free_slot < IOS_FEX_OWNERS);
@@ -114,6 +117,16 @@ static int ios_fex_subfloor_image_capable(void *owner,void *image,unsigned long 
     for (i=0;i<IOS_FEX_OWNERS;i++)
         if (ios_fex_owners[i].owner==owner && ios_fex_owners[i].image==image &&
             ios_fex_owners[i].lease==lease) return ios_fex_owners[i].subfloor_protocol==1;
+    return 0;
+}
+
+static int ios_fex_alias_image_capable(void *owner,void *image,unsigned long long lease)
+{
+    unsigned i;
+    if (!owner || !image || !lease) return 0;
+    for (i=0;i<IOS_FEX_OWNERS;i++)
+        if (ios_fex_owners[i].owner==owner && ios_fex_owners[i].image==image &&
+            ios_fex_owners[i].lease==lease) return ios_fex_owners[i].alias_protocol==1;
     return 0;
 }
 

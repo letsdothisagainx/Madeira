@@ -33,8 +33,8 @@ def compiled_source(alias,module,capable,frontend_source=None):
     alias_prefix=alias[alias.index('struct IosAliasEntry {'):alias.index('\nextern "C" {\n\n// ml357:')]
     floor_mark='static constexpr uint64_t kIosSubfloorDefaultFloor' if capable else 'static constexpr uint64_t kIosSubfloorFloor'
     table=alias[alias.index(floor_mark):alias.index('/* ======================= end ml951 SUB-FLOOR WINDOWS')]
-    alias_functions='\n'.join(function(alias,mark) for mark in (
-        'void BTCpu64IosAddAliasMapping(', 'uint64_t IosJitTranslate(', 'uint64_t IosJitReverseTranslate('))
+    alias_functions=(function(alias,'static uint64_t IosAliasReceipt(')+'\n' if 'static uint64_t IosAliasReceipt(' in alias else '')+'\n'.join(function(alias,mark) for mark in (
+        ('uint64_t BTCpu64IosAddAliasMapping(' if 'uint64_t BTCpu64IosAddAliasMapping(' in alias else 'void BTCpu64IosAddAliasMapping('), 'uint64_t IosJitTranslate(', 'uint64_t IosJitReverseTranslate('))
     query=function(module,'  FEXCore::HLE::ExecutableRangeInfo QueryGuestExecutableRange(').replace(' override','')
     protect=function(module,'  void MarkGuestExecutableRange(').replace(' override','')
     notify=function(module,'void NotifyUnmapViewOfSection(')

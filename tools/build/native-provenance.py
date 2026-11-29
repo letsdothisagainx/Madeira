@@ -28,6 +28,9 @@ EXTRA_SOURCES = {
     # Bind it into the linked compile-input digest, including header-only edits.
     'virtual': ('build/ntdll-unix/pe_x64_write_span.h',
                 'build/ntdll-unix/cs2_churn_backing.h',
+                'build/ntdll-unix/fex_alias_contract.h',
+                'build/ntdll-unix/fex_view_ownership.h',
+                'build/ntdll-unix/fex_view_ownership.h',
                 'build/dxmt-ios/memory_pressure_native.h',
                 'build/ntdll-unix/pread_observation.h',
                 'build/ntdll-unix/run_evidence.h',
