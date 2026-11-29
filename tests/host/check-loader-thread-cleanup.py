@@ -135,7 +135,12 @@ int main(void){unsigned tcount=170,k,burst=0,tlist[170];for(k=0;k<tcount;k++)tli
 #endif
  int installer=0;for(unsigned q=0;q<selected_n;q++)if(selected[q]==167)installer=1;
  if(!installer)return 4;
- puts("PASS actual sampler selection: late loader owner/waiter first, late installer retained; old first-64 enumeration excludes all three; no suspension performed");return 0;}
+#ifdef NO_OWNER_LIFETIME
+ puts("PASS unavailable owner lifetime is not identified as the current lock owner; verified waiter remains first");
+#else
+ puts("PASS actual sampler selection: late loader owner/waiter first, late installer retained; old first-64 enumeration excludes all three; no suspension performed");
+#endif
+ return 0;}
 '''
  (d/'select.c').write_text(code)
  for flags in [[],['-DNO_OWNER_LIFETIME']]:
@@ -164,7 +169,12 @@ else:raise AssertionError('wrong loader ABI accepted')
 print('PASS actual initialized DATA export package gate: new capability required, old/wrong bytes rejected; no code execution')
 
 with tempfile.TemporaryDirectory(prefix='prerequisite-normal-') as temp:
- d=Path(temp);c=d/'source.c';c.write_text(r'''#include <stdio.h>
+ d=Path(temp);obj=d/'obj';obj.mkdir();staged_file=obj/'file_ios.c'
+ staged_file.write_text((ROOT/'wine/dlls/ntdll/unix/file.c').read_text())
+ subprocess.run(['python3',str(ROOT/'tools/build/stage-prerequisite-source.py'),str(staged_file)],check=True)
+ include=next(line for line in staged_file.read_text().splitlines() if line.startswith('#include "') and line.endswith('prerequisite_source.h"'))
+ assert Path(include.split('"')[1]).is_file() and Path(include.split('"')[1]).is_absolute()
+ c=obj/'source.c';c.write_text(r'''#include <stdio.h>
 #include <stdint.h>
 #include <string.h>
 #include <strings.h>
@@ -181,8 +191,8 @@ int main(){FILE *f=tmpfile();if(!f)return 1;fputs("ordinary log data",f);fflush(
  ios_prerequisite_source(fileno(f),"/private/USER_SECRET/dxinstall.log",old,sizeof(old)-1,17);
  const unsigned char secret[]="XX/YY/ZZ AA:BB:CC";
  ios_prerequisite_source(fileno(f),"/private/USER_SECRET/dxerror.log",secret,sizeof(secret)-1,17);
- fclose(f);return 0;}''')
- subprocess.run([os.environ.get('CC','cc'),'-std=gnu11','-I'+str(ROOT/'build/ntdll-unix'),str(c),'-o',str(d/'source')],check=True)
+ fclose(f);return 0;}'''.replace('#include "prerequisite_source.h"',include))
+ subprocess.run([os.environ.get('CC','cc'),'-std=gnu11',str(c),'-o',str(d/'source')],check=True)
  result=subprocess.run([str(d/'source')],capture_output=True,text=True,check=True).stderr
  assert 'embedded=11/29/26T08:29:40' in result and 'embedded=unknown' in result and 'USER_SECRET' not in result
  assert result.count('outcome=unverified')==2 and result.count('byte-range=unknown')==2 and 'ino=' in result
