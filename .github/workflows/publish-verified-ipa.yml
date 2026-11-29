@@ -13,7 +13,7 @@ permissions:
   contents: write
 
 concurrency:
-  group: publish-ipa-bc11083b
+  group: publish-ipa-17e7283c
   cancel-in-progress: false
 
 jobs:
@@ -22,12 +22,12 @@ jobs:
     timeout-minutes: 10
     env:
       GH_TOKEN: ${{ github.token }}
-      SOURCE_REVISION: bc11083bc0b14c726c8ec94206e081da9e5815ea
-      SOURCE_RUN: '46190552290'
-      CHECKS_RUN: '46190555125'
-      SOURCE_UUID: B970C64C-3BF3-3080-B043-CD2D9E1558D3
-      SOURCE_IPA_SHA256: e26439890200cdde8f6ee48c42a6cc5e15a1009f803396ed41923eb7113d4e83
-      RELEASE_TAG: ipa-bc11083b
+      SOURCE_REVISION: 17e7283c501de3ae3fc9073972dbf4bf267e7200
+      SOURCE_RUN: '46249510128'
+      CHECKS_RUN: '46249641583'
+      SOURCE_UUID: C1D130F1-FFBB-300D-AE9F-5D8E3347D3F0
+      SOURCE_IPA_SHA256: 9afa46c225cf88d1e03e038e5eeb1728f6b3a4e70a772d37d5d9439d40562a7a
+      RELEASE_TAG: ipa-17e7283c
     steps:
       - name: Require the exact successful build and artifact
         run: |
@@ -61,7 +61,7 @@ jobs:
           PY
       - uses: actions/checkout@v4
         with:
-          ref: bc11083bc0b14c726c8ec94206e081da9e5815ea
+          ref: 17e7283c501de3ae3fc9073972dbf4bf267e7200
           persist-credentials: false
       - uses: actions/checkout@v4
         with:
@@ -88,6 +88,8 @@ jobs:
           assert package['recoveryScopeRequired'] is True
           assert package['cs2TSOProfileRequired'] is True
           assert package['cs2ChurnBackingRequired'] is True
+          assert package['aliasRegistrationProtocol'] == 1
+          assert package['aliasCapacity'] == 672 and package['foreignPrefillLimit'] == 160
           assert package['nativeUUID'] == os.environ['SOURCE_UUID']
           print('PASS existing installation identity and compiled scoped recovery/pressure producers')
           PY
@@ -96,34 +98,34 @@ jobs:
       - name: Publish the same IPA as a stable prerelease asset
         run: |
           cat > "$RUNNER_TEMP/ipa-release-notes.txt" <<'NOTES'
-          Madeira bc11083b - bounded fresh CS2 reservation-commit candidate.
+          Madeira 17e7283c - checked process-local module aliases.
 
-          App source: bc11083bc0b14c726c8ec94206e081da9e5815ea
-          Native UUID: B970C64C-3BF3-3080-B043-CD2D9E1558D3
-          IPA SHA256: e26439890200cdde8f6ee48c42a6cc5e15a1009f803396ed41923eb7113d4e83
-          IPA build: https://github.com/letsdothisagainx/Madeira/actions/runs/46190552290
-          Normal Linux/macOS/iPhone SDK checks: https://github.com/letsdothisagainx/Madeira/actions/runs/46190555125
-          Matching symbols: Madeira-native-symbols:46190552290
+          App source: 17e7283c501de3ae3fc9073972dbf4bf267e7200
+          Native UUID: C1D130F1-FFBB-300D-AE9F-5D8E3347D3F0
+          IPA SHA256: 9afa46c225cf88d1e03e038e5eeb1728f6b3a4e70a772d37d5d9439d40562a7a
+          IPA build: https://github.com/letsdothisagainx/Madeira/actions/runs/46249510128
+          Normal Linux/macOS/iPhone SDK checks: https://github.com/letsdothisagainx/Madeira/actions/runs/46249641583
+          Matching symbols: Madeira-native-symbols:46249510128
 
-          Normal runtime change: eligible fresh writable private subcommits inside validated CS2 reservations can immediately keep up to 4 MiB of existing anonymous backing per commit, within the existing 32-MiB aggregate cap. The actual commit caller now records that all requested guest pages were previously uncommitted, performs the normal protection/commit operation, and only after success authorizes this choice. It does not invent a COMMITTED protection bit or wait for eight young whole-allocation lifetimes. Larger requests send their exact remaining bytes through the normal shared-file producer.
+          Runtime correction: the private FEX alias table now has 672 entries, covering Wine's 512 producer slots plus the unchanged 160-entry historical foreign-prefill allowance. Startup does not fill the extra space with unrelated images. Exact overlap retirement, shared/inherited mappings and process-private copies remain supported. The three-argument redirected callback returns a versioned capacity/occupancy/status receipt only when the backend's private DATA capability has been validated. Failed/unknown results are counted, not treated as accepted.
 
-          The unchanged fresh native budget query subtracts pending graphics credits and conservatively retains twice the existing admission floor plus all outstanding/new commitment. Existing file-backed or populated ranges, executable/JIT/alias/image/section/guard/watch/quarantined or foreign lifetimes do not qualify. Real successful native unmapping or replacement refunds only pages actually removed; decommit, exit, timeout and quarantine do not fabricate release. No live guest bytes are migrated, read or warmed by the policy.
+          Startup drain and late mapping publication use the existing VM lifetime lock, including final private-child-copy publication with VM-before-pool ordering and no callback under the pool lock. Callback routing checks process leases. C++ and all three assembly walks acquire count publication; the existing 32-byte PE/pool/size layout stays unchanged. Existing pool-to-PE canonicalization still consults real executable classification. No NOEXEC suppression, skipped instruction, fabricated resource or arbitrary pool-address permission is introduced.
 
-          This is a source-verified, bounded candidate to reduce external mapping/first-touch/retirement and pager competition. iPhone benefit, the exact expensive kernel operation, sustained remote gameplay, visual correctness and controller delivery remain unverified. Anonymous backing can increase footprint within the cap; later destination-only memory shortages are not claimed fixed. Run27's old bypass never executed, and its initialization/admission failures after timeout remain separate from the earlier stall.
+          Run28 proves a missing winhttp alias upstream of exception delivery; it does not prove table exhaustion from 160 startup plus 126 later log rows. The ordinary metadata replay shows the old 256-entry table losing the supplied late tuple, and the new table translating it correctly. Phone crash resolution and sustained remote gameplay remain unverified. The kernel-heavy stall remains unresolved and this early guest exit is not a remote-gameplay benchmark.
 
-          Normal checks cover the actual production caller/protection decoder and tested baseline decision, immediate first-subcommit reachability, 128-MiB request with exactly 4 MiB charged and 124 MiB ordinarily file-backed, cap/headroom, committed/mixed data and mapping exclusions, partial/duplicate/failed release accounting, actual unmap-area receipt integration, generation/address reuse, learning independence and preserved whole-view behavior. Upload/fence, native budget, retirement, source/cache and linked-package gates are retained. No deliberate crash, fault injection, protected-page experiment or captured instruction execution was used.
+          Normal validation covers actual staged before/after alias operations, late registration past 256, both translations/RVA, duplicates/overlaps/pool reuse, bounded exhaustion/refusal, process-private/shared/parent-copy selection, stale owner leases, checked receipt failures, source restoration, C++/assembly layout, private capability/package validation and preserved memory/recovery/TSO/export contracts. No deliberate crash, fault injection, protected-page experiment or captured instruction execution was used.
 
-          Preserved: bundle com.willfaust.madeora, installation, Wine prefix, Steam/account/game/configuration data and JIT entitlement setup; TSO/STLR, recovery/QoS, launch/input safeguards and 1152-MiB pool split 768/384. Install over the existing app with the established signing workflow; do not uninstall or delete data.
+          Preserved: the exercised cs2-fresh-private-v2 candidate with its 32-MiB aggregate cap and headroom checks; TSO/STLR/recovery/QoS; launch/input safeguards; the 1152-MiB JIT pool with its 768/384 partition; bundle com.willfaust.madeora, installation, prefix, Steam/account/game/configuration data and entitlements. Physical-controller delivery and later memory/visual correctness still require device evidence.
 
-          Repeat the same remote-map sequence, select a team, play a round and return/change maps, then tap Export Run. Confirm cs2-fresh-private-v2 with eligible subcommits, actual bypasses and held/peak <=33554432; compare complete main-thread CPU intervals, sustained pacing/Present gaps, footprint/headroom, visuals and the exact disconnect outcome. An exercised branch or successful IPA is not gameplay acceptance.
+          Install over the existing app using the established signing workflow, without uninstalling or deleting data. Run CS2 through the module-load transition, connect remotely, reach activation/team selection, play through a round and return/change maps, then tap Export Run. Check alias receipt acceptance/refusal and sustained real frame progress separately from the preserved memory-policy counters. A passed build is packaging evidence, not gameplay acceptance.
 
-          Details: https://github.com/letsdothisagainx/Madeira/blob/bc11083bc0b14c726c8ec94206e081da9e5815ea/docs/cs2-run27-fresh-subcommit-candidate.md
+          Details: https://github.com/letsdothisagainx/Madeira/blob/17e7283c501de3ae3fc9073972dbf4bf267e7200/docs/cs2-run28-module-alias-registration.md
           Normal workflow: Run CS2, encounter the problem, tap Export Run, share one ZIP.
           NOTES
           if gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            gh release edit "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --title 'Madeira bc11083b - bounded fresh reservation-commit candidate' --notes-file "$RUNNER_TEMP/ipa-release-notes.txt"
+            gh release edit "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --title 'Madeira 17e7283c - checked process-local module aliases' --notes-file "$RUNNER_TEMP/ipa-release-notes.txt"
           else
-            gh release create "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --title 'Madeira bc11083b - bounded fresh reservation-commit candidate' --notes-file "$RUNNER_TEMP/ipa-release-notes.txt" --draft --prerelease
+            gh release create "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --title 'Madeira 17e7283c - checked process-local module aliases' --notes-file "$RUNNER_TEMP/ipa-release-notes.txt" --draft --prerelease
           fi
           gh release upload "$RELEASE_TAG" release-output/Madeira.ipa release-output/SHA256SUMS release-output/recovery-package.json release-output/run-evidence-package.json --repo "$GITHUB_REPOSITORY" --clobber
           gh release edit "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --draft=false --prerelease --latest=false

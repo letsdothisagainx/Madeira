@@ -105,3 +105,36 @@ The next normal phone run must survive this module-load transition, reach remote
 activation, and show sustained gameplay/frame progress. Export Run remains the
 one-button evidence path. A passed build or metadata witness is not device crash
 resolution or gameplay acceptance.
+
+## Delivered candidate
+
+App source: `17e7283c501de3ae3fc9073972dbf4bf267e7200`.
+Native UUID: `C1D130F1-FFBB-300D-AE9F-5D8E3347D3F0`.
+Raw IPA SHA256:
+`9afa46c225cf88d1e03e038e5eeb1728f6b3a4e70a772d37d5d9439d40562a7a`.
+
+The [IPA workflow](https://github.com/letsdothisagainx/Madeira/actions/runs/46249510128)
+and [normal Linux/macOS checks](https://github.com/letsdothisagainx/Madeira/actions/runs/46249641583)
+completed successfully. The packaged ARM64EC CPU exposes the real initialized
+alias ABI DATA export; the final package reports protocol1, capacity672 and
+prefill160. Native source hashes and 768/384 partition expectations match the
+app revision. Symbols: `Madeira-native-symbols:46249510128`, artifact15305617983,
+archive SHA256 `53575c3abb22d7f2f13ad9203b481e474d3642f9666a5e2e3bd5999bc39e1200`.
+
+The first native build reached a COFF-checker bug: it treated uninitialized BSS
+allocation size as file data size, exposed by the enlarged fixed table. The
+checker now accepts only genuine non-executable, uninitialized sections with no
+raw bytes; code remains file-bounded. Old-parser failure and corrected ordinary
+COFF/bigobj fixtures, 24 invalid cases and a normal compiler-produced large-BSS
+object were checked without executing its instructions. Actual ARM64EC output
+passed CASAL32/64 and STLR32 checks with no exclusive-store sequence. An optional
+historical-game-image inspection rejected a changed networksystem identity;
+the final normal-check run excludes that unrelated download and does not claim
+it matched the Run28 game binaries.
+
+The publication commit updates only delivery pins and this report. It does not
+change or rebuild the above app source. The release asset is
+[Madeira.ipa](https://github.com/letsdothisagainx/Madeira/releases/download/ipa-17e7283c/Madeira.ipa).
+Publication verifies its unauthenticated download against the built artifact.
+These are build/package results. No iPhone crash-resolution, remote-round,
+controller, visual-correctness or kernel-stall performance pass is claimed.
