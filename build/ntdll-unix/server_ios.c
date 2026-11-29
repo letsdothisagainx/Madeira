@@ -1204,7 +1204,7 @@ static void ios_thread_sampler_pass(int burst)
         if(teb) {ios_ts_read(teb+0x40,&cid,sizeof(cid));ios_ts_read(teb+0x60,&owner,sizeof(owner));}
         int have_id=teb && thread_info(tlist[k],THREAD_IDENTIFIER_INFO,(thread_info_t)&identity,&nc)==KERN_SUCCESS;
         if(have_waits)for(unsigned j=0;j<4;j++)if(have_id && waits[j].owner==owner && waits[j].lease==ios_thread_process_try_observation_lease((void *)(uintptr_t)owner,(unsigned)(uintptr_t)cid.UniqueProcess) &&
-            (((unsigned)(uintptr_t)cid.UniqueThread==waits[j].wait_owner && (!phases[j].native || phases[j].native==identity.thread_id)) ||
+            (((unsigned)(uintptr_t)cid.UniqueThread==waits[j].wait_owner && phases[j].native && phases[j].native==identity.thread_id) ||
              ((unsigned)(uintptr_t)cid.UniqueThread==waits[j].waiter && waits[j].native==identity.thread_id))) {
             unsigned q;for(q=0;q<selected_n;q++)if(selected[q]==k)break;
             if(q==selected_n && selected_n<8)selected[selected_n++]=k;

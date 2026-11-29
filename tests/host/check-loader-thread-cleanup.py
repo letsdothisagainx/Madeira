@@ -124,14 +124,22 @@ static void md_loader_emit(const struct md_loader_state *w,const struct md_loade
 int main(void){unsigned tcount=170,k,burst=0,tlist[170];for(k=0;k<tcount;k++)tlist[k]=k+1;
  struct madeira_loader_observation r={sizeof(r),1,1,3,769,0,769,1,0x1234};md_loader_record(r,10,5,104,0x100000+169*4096,100,1169);
  r.kind=2;r.tid=770;r.owner_tid=769;r.waiter_tid=770;md_loader_record(r,10,5,104,0x100000+170*4096,200,1170);
+#ifdef NO_OWNER_LIFETIME
+ md_loader_states[0].native=0;
+#endif
 '''+selection+r'''
+#ifdef NO_OWNER_LIFETIME
+ if(selected_n>24 || selected[0]!=169)return 3;
+#else
  if(selected_n>24 || selected[0]!=168 || selected[1]!=169)return 3;
+#endif
  int installer=0;for(unsigned q=0;q<selected_n;q++)if(selected[q]==167)installer=1;
  if(!installer)return 4;
  puts("PASS actual sampler selection: late loader owner/waiter first, late installer retained; old first-64 enumeration excludes all three; no suspension performed");return 0;}
 '''
  (d/'select.c').write_text(code)
- subprocess.run([os.environ.get('CC','cc'),'-std=gnu11','-I'+str(ROOT/'build/ntdll-unix'),str(d/'select.c'),'-o',str(d/'select')],check=True);subprocess.run([str(d/'select')],check=True)
+ for flags in [[],['-DNO_OWNER_LIFETIME']]:
+  subprocess.run([os.environ.get('CC','cc'),'-std=gnu11',*flags,'-I'+str(ROOT/'build/ntdll-unix'),str(d/'select.c'),'-o',str(d/'select')],check=True);subprocess.run([str(d/'select')],check=True)
 assert 'printed<64' in server and 'k<1024' in server and 'selected_n<8' in server and 'newest_id[16]' in server
 assert 'waits[j].native==identity.thread_id' in server and 'phases[j].native==identity.thread_id' in server
 assert 'if (burst && !running && !is_game) continue;' in server

@@ -1152,7 +1152,10 @@ final class RunEvidenceRecorder {
             let fields=RunEvidenceSchema.fields(line,keys:["owner","lease","pid","tid","owner-tid","waiter-tid","timeout-seq","capture-ns","rva","module-base","module-status","phase","phase-ns","phase-known","drops","owner-native","waiter-native","generation","base","bytes","query-ns","status","selected","selection-ns","selection-scanned","scanned","printed","limit","scan-limit","dev","ino","source-bytes","write-bytes","fd-position","mtime","observed-ns"])
             var row:[String:Any]=["event":line.contains("[prerequisite-source-v1]") ? "prerequisite-log-source" : "loader-wait-observation","source":"native-producer-metadata","fields":fields,"clock":"native-monotonic-ns; parser-arrival-separate","phaseSource":"after-resume-last-observation"]
             if line.contains("module=ntdll.dll ") {row["module"]="ntdll.dll"}
-            if line.contains("[loader-wait-v1]") {row["classification"]="loader-section"}
+            if line.contains("[loader-wait-v1]") {
+                row["classification"]="loader-section"
+                row["ownerIdentityStatus"]=line.contains("owner-native=0 ") ? "unavailable-no-phase-native-identity" : "recorded-native-identity-live-sample-validates"
+            }
             if line.contains("[prerequisite-source-v1]") {
                 for value in ["dxerror","dxinstall"] where line.contains("source=\(value) "){row["logSource"]=value}
                 row["outcome"]="unknown; newly-written-text-may-contain-old-embedded-timestamps"
