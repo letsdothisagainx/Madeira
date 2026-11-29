@@ -1147,7 +1147,6 @@ static void ios_ts_print_copy(struct ios_ts_copy_capture *copy, uint64_t mapped_
     }
 }
 
-#include "loader_watch.h"
 NTSTATUS ios_loader_observe(const void *info, unsigned size)
 {
     struct madeira_loader_observation row;

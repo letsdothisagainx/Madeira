@@ -1,4 +1,6 @@
 /* Fixed observer metadata. Writers never wait, allocate, format or do I/O. */
+#ifndef MADEIRA_LOADER_WATCH_H
+#define MADEIRA_LOADER_WATCH_H
 #include "loader_progress_abi.h"
 #define MD_LOADER_SLOTS 64
 struct md_loader_state {
@@ -48,3 +50,4 @@ static int md_loader_snapshot(struct md_loader_state waits[4],struct md_loader_s
            md_loader_states[j].tid==waits[i].wait_owner)phases[i]=md_loader_states[j];
     __atomic_store_n(&md_loader_gate,0,__ATOMIC_RELEASE);return 1;
 }
+#endif /* MADEIRA_LOADER_WATCH_H */
