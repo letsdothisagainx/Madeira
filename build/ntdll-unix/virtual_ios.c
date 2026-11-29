@@ -152,6 +152,9 @@ WINE_DEFAULT_DEBUG_CHANNEL(virtual);
 WINE_DECLARE_DEBUG_CHANNEL(module);
 WINE_DECLARE_DEBUG_CHANNEL(virtual_ranges);
 
+/* Alias startup publication uses this same VM lifetime lock. */
+static pthread_mutex_t virtual_mutex;
+
 #ifdef WINE_IOS
 /* JIT pool address translation table.
  * Maps PE code section addresses → JIT pool RX addresses.
@@ -9501,7 +9504,7 @@ static const BYTE VIRTUAL_Win32Flags[16] =
 };
 
 static struct wine_rb_tree views_tree;
-static pthread_mutex_t virtual_mutex;
+
 
 static const UINT page_shift = 12;
 static const UINT_PTR page_mask = 0xfff;

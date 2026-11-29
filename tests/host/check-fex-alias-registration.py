@@ -87,6 +87,7 @@ with tempfile.TemporaryDirectory(prefix='madeira-alias-normal-') as tmp:
  assert 'MadeiraFEXAliasABIV1 DATA' in (d/'stage/Source/Windows/ARM64EC/libarm64ecfex_ios.def').read_text()
  native=(ROOT/'build/ntdll-unix/virtual_ios.c').read_text()
  assert 'IOS_ALIAS_PREFILL_TARGET MADEIRA_FEX_ALIAS_PREFILL' in native
+ assert native.index('static pthread_mutex_t virtual_mutex;') < native.index('NTSTATUS unixcall_ios_push_jit_aliases(void *args)')
  assert '(unsigned)pushed >= IOS_ALIAS_PREFILL_TARGET' in native
  core=(ROOT/'FEX/FEXCore/Source/Interface/Core/Core.cpp').read_text()
  assert 'const uint64_t PeRIP = IosJitReverseTranslate(GuestRIP);' in core
