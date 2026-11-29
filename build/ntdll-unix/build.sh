@@ -352,6 +352,9 @@ if source.name == 'file.c':
 output.write_text(text)
 PYCODE
             if [ "$name" = file ]; then
+                python3 "$REPO_ROOT/tools/build/stage-prerequisite-source.py" "$OBJ_DIR/${name}_ios.c"
+            fi
+            if [ "$name" = file ]; then
                 python3 "$REPO_ROOT/tools/build/stage-htmlipc-log-file.py" "$OBJ_DIR/${name}_ios.c"
                 python3 "$REPO_ROOT/tools/build/stage-ntdll-scatter-read.py" \
                     --source "$OBJ_DIR/${name}_ios.c" --output "$OBJ_DIR/${name}_scatter_ios.c"

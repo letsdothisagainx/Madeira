@@ -846,6 +846,7 @@ static inline unsigned int wait_reply( struct __server_request_info *req )
  *    share the Mach task but not their loader lists), rebuilt every burst;
  *  - one sampler for the task, bursts of 4 passes 250 ms apart every 20 s,
  *    GameThread and RUNNING threads on every pass, everything else once. */
+#include "loader_watch.h"
 static int ios_ts_armed;
 struct ios_ts_mod { uint64_t base, size; char name[40]; };
 struct ios_ts_map { uint64_t peb, lease, observed_ns; int n; struct ios_ts_mod m[160]; };
@@ -1146,6 +1147,39 @@ static void ios_ts_print_copy(struct ios_ts_copy_capture *copy, uint64_t mapped_
     }
 }
 
+#include "loader_watch.h"
+NTSTATUS ios_loader_observe(const void *info, unsigned size)
+{
+    struct madeira_loader_observation row;
+    TEB *teb=NtCurrentTeb();
+    extern unsigned long long ios_thread_process_try_observation_lease(void *,unsigned);
+    if(!info || size!=sizeof(row) || !teb || !teb->Peb)return STATUS_INVALID_PARAMETER;
+    memcpy(&row,info,sizeof(row)); /* typed caller-owned fixed stack record */
+    if(row.tid!=(unsigned)(uintptr_t)teb->ClientId.UniqueThread)return STATUS_INVALID_PARAMETER;
+    uint64_t native=0;pthread_threadid_np(NULL,&native);
+    int accepted=md_loader_record(row,(uintptr_t)teb->Peb,
+        ios_thread_process_try_observation_lease(teb->Peb,(unsigned)(uintptr_t)teb->ClientId.UniqueProcess),
+        (unsigned)(uintptr_t)teb->ClientId.UniqueProcess,(uintptr_t)teb,ios_evidence_now(),native);
+    return accepted ? STATUS_SUCCESS : STATUS_RETRY; /* observation status only, never thread completion */
+}
+static void md_loader_emit(const struct md_loader_state *w,const struct md_loader_state *p)
+{
+    extern int ios_jit_pool_image_pc(uintptr_t,uintptr_t *);
+    uintptr_t pe=0;uint64_t rva=0;const char *name=NULL;
+    struct ios_ts_map *map=ios_ts_map_for_teb(w->teb);
+    if(ios_jit_pool_image_pc(w->lock,&pe))name=ios_ts_mod_for(map,pe,&rva);
+    uint64_t mapping_info[4]={0};
+    extern int ios_loader_mapping_metadata(uintptr_t,uintptr_t,uint64_t [4]);
+    int mapping=ios_loader_mapping_metadata(w->lock,w->owner,mapping_info);
+    wine_log_write("[loader-lock-map-v1] owner=%#llx lease=%llu timeout-seq=%llu status=%d base=%#llx rva=%#llx generation=%llu bytes=%llu query-ns=%llu",
+        (unsigned long long)w->owner,(unsigned long long)w->lease,(unsigned long long)w->seq,mapping,
+        (unsigned long long)mapping_info[0],(unsigned long long)mapping_info[1],(unsigned long long)mapping_info[2],(unsigned long long)mapping_info[3],(unsigned long long)ios_evidence_now());
+    wine_log_write("[loader-wait-v1] owner=%#llx lease=%llu pid=%04x lock=%#llx owner-tid=%04x waiter-tid=%04x timeout-seq=%llu capture-ns=%llu module=%s rva=%#llx module-base=%#llx module-status=%u phase=%u phase-ns=%llu phase-known=%u drops=%llu class=loader source=producer-timeout owner-native=%llu waiter-native=%llu",
+        (unsigned long long)w->owner,(unsigned long long)w->lease,w->pid,(unsigned long long)w->lock,
+        w->wait_owner,w->waiter,(unsigned long long)w->seq,(unsigned long long)w->ns,name?name:"unknown",(unsigned long long)rva,
+        (unsigned long long)(name?pe-rva:0),name!=NULL,p->phase,(unsigned long long)p->ns,p->seq!=0,
+        (unsigned long long)__atomic_load_n(&md_loader_drops,__ATOMIC_RELAXED),(unsigned long long)p->native,(unsigned long long)w->native);
+}
 static void ios_thread_sampler_pass(int burst)
 {
     extern uint64_t ios_native_rip_from_hostpc( uint64_t, uint64_t, const char ** );
@@ -1156,7 +1190,47 @@ static void ios_thread_sampler_pass(int burst)
       ios_ts_nmaps=0; /* reset before acquiring task_threads rights */
       __atomic_store_n(&ios_ts_map_lock,0,__ATOMIC_RELEASE); }
     if (task_threads(mach_task_self(), &tlist, &tcount) != KERN_SUCCESS) return;
-    for (k = 0; k < tcount && printed < 64; k++) {
+    /* Keep the original 64-capture ceiling. Known loader owner/waiter first,
+     * then 16 newest native thread lifetimes (late installer workers), then
+     * ordinary enumeration. Selection performs no suspension or payload read. */
+    extern unsigned long long ios_thread_process_try_observation_lease(void *,unsigned);
+    uint64_t selection_start=ios_evidence_now();
+    unsigned selected[24],selected_n=0;uint64_t newest_id[16]={0};unsigned newest[16]={0};
+    struct md_loader_state waits[4]={0},phases[4]={0};
+    int have_waits=md_loader_snapshot(waits,phases);
+    for(k=0;!burst && k<tcount && k<1024;k++) {
+        pthread_t pt=pthread_from_mach_thread_np(tlist[k]);
+        uint64_t teb=ios_ts_teb(pt);CLIENT_ID cid={0};uint64_t owner=0;
+        thread_identifier_info_data_t identity;mach_msg_type_number_t nc=THREAD_IDENTIFIER_INFO_COUNT;
+        if(teb) {ios_ts_read(teb+0x40,&cid,sizeof(cid));ios_ts_read(teb+0x60,&owner,sizeof(owner));}
+        int have_id=teb && thread_info(tlist[k],THREAD_IDENTIFIER_INFO,(thread_info_t)&identity,&nc)==KERN_SUCCESS;
+        if(have_waits)for(unsigned j=0;j<4;j++)if(have_id && waits[j].owner==owner && waits[j].lease==ios_thread_process_try_observation_lease((void *)(uintptr_t)owner,(unsigned)(uintptr_t)cid.UniqueProcess) &&
+            (((unsigned)(uintptr_t)cid.UniqueThread==waits[j].wait_owner && (!phases[j].native || phases[j].native==identity.thread_id)) ||
+             ((unsigned)(uintptr_t)cid.UniqueThread==waits[j].waiter && waits[j].native==identity.thread_id))) {
+            unsigned q;for(q=0;q<selected_n;q++)if(selected[q]==k)break;
+            if(q==selected_n && selected_n<8)selected[selected_n++]=k;
+        }
+        if(have_id)
+            for(unsigned j=0;j<16;j++)if(identity.thread_id>newest_id[j]) {
+                for(unsigned q=15;q>j;q--){newest_id[q]=newest_id[q-1];newest[q]=newest[q-1];}
+                newest_id[j]=identity.thread_id;newest[j]=k;break;
+            }
+    }
+    for(unsigned j=0;j<16;j++)if(newest_id[j]) {
+        unsigned q;for(q=0;q<selected_n;q++)if(selected[q]==newest[j])break;
+        if(q==selected_n && selected_n<24)selected[selected_n++]=newest[j];
+    }
+    if(!burst && have_waits)for(unsigned j=0;j<4;j++)if(waits[j].seq && (waits[j].seq!=md_loader_reported[j] || phases[j].seq!=md_loader_reported_phase[j])) {
+        md_loader_emit(&waits[j],&phases[j]);md_loader_reported[j]=waits[j].seq;md_loader_reported_phase[j]=phases[j].seq;
+    }
+    unsigned selection_scanned=burst ? 0 : k;
+    uint64_t selection_elapsed=ios_evidence_now()-selection_start;
+    unsigned walked=0;
+    for (unsigned visit=0; visit<tcount+selected_n && printed<64; visit++) {
+        k=visit<selected_n ? selected[visit] : visit-selected_n;
+        if(visit>=selected_n){unsigned q;for(q=0;q<selected_n;q++)if(selected[q]==k)break;if(q<selected_n)continue;}
+        walked++;
+
         thread_basic_info_data_t bi; mach_msg_type_number_t bic = THREAD_BASIC_INFO_COUNT;
         arm_thread_state64_t st; mach_msg_type_number_t cnt = ARM_THREAD_STATE64_COUNT;
         char tname[40] = ""; pthread_t pt; int running, is_game;
@@ -1237,6 +1311,7 @@ static void ios_thread_sampler_pass(int burst)
             printed++;
         }
     }
+    if(!burst)wine_log_write("[loader-sampler-v1] selected=%u selection-ns=%llu selection-scanned=%u scanned=%u printed=%u limit=64 scan-limit=1024",selected_n,(unsigned long long)selection_elapsed,selection_scanned,walked,printed);
     for (k = 0; k < tcount; k++) mach_port_deallocate(mach_task_self(), tlist[k]);
     vm_deallocate(mach_task_self(), (vm_address_t)tlist, tcount * sizeof(*tlist));
 }

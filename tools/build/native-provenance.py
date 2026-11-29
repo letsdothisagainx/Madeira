@@ -41,7 +41,13 @@ EXTRA_SOURCES = {
                 'build/ntdll-unix/signal_arm64_ios.c',
                 'build/ntdll-unix/cs2_stall_watch_native.h',
                 'build/ntdll-unix/cs2_stall_watch.h',
-                'build/ntdll-unix/server_ios.c'),
+                'build/ntdll-unix/server_ios.c',
+                'build/ntdll-unix/loader_watch.h',
+                'build/ntdll-unix/prerequisite_source.h',
+                'tools/build/stage-prerequisite-source.py',
+                'build/ntdll-unix/loader_progress_abi.h',
+                'build/ntdll-unix/process_ios.c',
+                'tools/build/stage-loader-thread-cleanup.py'),
 }
 
 

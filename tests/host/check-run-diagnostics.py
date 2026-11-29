@@ -229,10 +229,12 @@ import Glibc
         for (run,prefix) in [(currentRun,"evidence/"),(priorRun,"evidence/previous/"+priorRun+"/")] {
             let store=try RunEvidenceStore(root:base.appendingPathComponent("recordings"),runID:run)
             store.record("timeline",["event":"resource-failure-before-activation"])
+            store.incident("prelaunch-loader-wait")
             store.incident("resource-admission-failure")
             store.record("timeline",["event":"remote-activated"])
             store.record("thread-frame-memory",["event":"main-progress","fixture":"first-remote-stall"])
             store.incident("post-activation-frame-stall")
+            let prelaunch=try Data(contentsOf:store.directory.appendingPathComponent("incident-prelaunch-first.jsonl"))
             let captured=try Data(contentsOf:store.directory.appendingPathComponent(firstStallName))
             store.record("timeline",["event":"later-disconnect"])
             store.incident("disconnect-timeout")
@@ -242,6 +244,9 @@ import Glibc
             let snapshot=try RunEvidenceStore.snapshotRun(store.directory,destination:base.appendingPathComponent("snapshot-"+run),hostRunning:run==currentRun)
             guard let file=snapshot[firstStallName] else{fatalError("first stall missing from recorder snapshot")}
             structured[prefix+firstStallName]=file
+            structured[prefix+"incident-prelaunch-first.jsonl"]=snapshot["incident-prelaunch-first.jsonl"]!
+            let preservedPrelaunch=try Data(contentsOf:snapshot["incident-prelaunch-first.jsonl"]!)
+            assert(prelaunch==preservedPrelaunch)
         }
         let archive = try RunDiagnostics.export(documents: documents, temporaryDirectory: output, bundleInfo: info, evidenceFiles:structured)
         // Small line/byte quotas must retain both provenance/start and the
@@ -361,6 +366,11 @@ with tempfile.TemporaryDirectory(prefix='madeira-run-export-') as temporary:
                         assert json.loads(archive.read(prefix+name))['source']==prefix+name
                 for run, prefix in [('10213243-5465-7687-98A9-BACBDCEDFE0F', 'evidence/'),
                                     ('00112233-4455-6677-8899-AABBCCDDEEFF', 'evidence/previous/00112233-4455-6677-8899-AABBCCDDEEFF/')]:
+                    prelaunch = prefix + 'incident-prelaunch-first.jsonl'
+                    assert prelaunch in archive.namelist()
+                    early = [json.loads(line) for line in archive.read(prelaunch).splitlines()]
+                    assert early and all(row['runID'] == run for row in early)
+                    assert not any(row.get('event') == 'remote-activated' for row in early)
                     name = prefix + 'incident-post-activation-first.jsonl'
                     assert name in archive.namelist(), 'dedicated first stall omitted by final ZIP exporter'
                     records = [json.loads(line) for line in archive.read(name).splitlines()]

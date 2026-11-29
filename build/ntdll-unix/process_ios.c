@@ -4761,6 +4761,12 @@ NTSTATUS WINAPI NtSetInformationProcess( HANDLE handle, PROCESSINFOCLASS class, 
     switch (class)
     {
 #ifdef WINE_IOS
+    case (PROCESSINFOCLASS)0x4d4c4701u:
+    {
+        extern NTSTATUS ios_loader_observe(const void *,unsigned);
+        if(handle!=NtCurrentProcess())return STATUS_INVALID_HANDLE;
+        return ios_loader_observe(info,size);
+    }
     case (PROCESSINFOCLASS)MADEIRA_FEX_HOLD_REGISTER_CLASS:
     {
         extern NTSTATUS ios_fex_register_wow_hold_release(const void *, SIZE_T);

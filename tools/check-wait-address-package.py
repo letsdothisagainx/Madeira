@@ -33,6 +33,8 @@ STOCK_INPUTS = ('dlls/ntdll/sync.c', 'dlls/ntdll/ntdll.spec', 'dlls/ntdll/Makefi
                 'include/winnt.h', 'include/winbase.h', 'include/wine/list.h')
 OWNED_INPUTS = ('tools/build/stage-wait-address-lifetime.py',
                 'tools/build/stage-native-counter-writes.py',
+                'tools/build/stage-loader-thread-cleanup.py',
+                'build/ntdll-unix/loader_progress_abi.h',
                 'tools/build/stage-native-srw-wake.py',
                 'tools/check-native-srw-code.py', 'tools/check-security-compat-package.py',
                 'tools/check-winsock-message-resources.py',

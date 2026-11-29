@@ -180,6 +180,7 @@ def main():
                         help='Require the rebuilt CS2-specific ARM64EC feature selector')
     parser.add_argument('--require-cs2-churn-backing', action='store_true',
                         help='Require linked bounded churn consumer and fresh native budget provider')
+    parser.add_argument('--require-loader-cleanup',action='store_true')
     args = parser.parse_args()
     with zipfile.ZipFile(args.ipa) as ipa:
         info = plistlib.loads(ipa.read('Payload/Madeira.app/Info.plist'))
@@ -207,6 +208,12 @@ def main():
                     raise ValueError('CS2 feature selector missing from packaged FEX: ' + marker.decode())
             result.update(cs2TSOProfileRequired=True, arm64ecCPUSHA256=hashlib.sha256(cpu).hexdigest(),
                           featureSelection='runtime-record-required-on-device')
+        if args.require_loader_cleanup:
+            import runpy
+            checker=runpy.run_path(str(Path(__file__).with_name('check-loader-cleanup-package.py')))['check']
+            for arch in ('aarch64','arm64ec'):checker(ipa.read('Payload/Madeira.app/'+arch+'-windows/ntdll.dll'))
+            if b'[loader-wait-v1]' not in native:raise ValueError('native loader observer missing')
+            result['loaderCleanupProtocol']=1
         result.update(source=args.revision, bundleIdentifier=info['CFBundleIdentifier'],
                       nativeUUID=info['MadeiraNativeBuildProvenance']['nativeImageUUID'])
     print(json.dumps(result, indent=2))

@@ -10,7 +10,7 @@ PRODUCER = b'madeira-io-abi-v2'
 CONSUMER = b'[io-abi] v2 native-owned IOSB scopes active'
 
 
-def fex_arena_exports(data, require_hold_release=False, code_exports=(), require_hybrid=False, data_exports=None):
+def fex_arena_exports(data, require_hold_release=False, code_exports=(), require_hybrid=False, data_exports=None, require_arena=True):
     """Require real DATA/code exports, not matching strings in a stale PE."""
     data_exports = data_exports or {}
     pe = struct.unpack_from('<I', data, 0x3c)[0]
@@ -68,7 +68,7 @@ def fex_arena_exports(data, require_hold_release=False, code_exports=(), require
     fields = struct.unpack_from('<IIHHIIIIIII', data, offset(directory, 40))
     functions, names, addresses, strings, ordinals = fields[6:]
     assert names <= functions <= 65536, 'invalid FEX export counts'
-    required = {b'ios_fex_band_base', b'ios_fex_band_end'}
+    required = {b'ios_fex_band_base', b'ios_fex_band_end'} if require_arena else set()
     required.update(code_exports)
     assert not set(data_exports) & set(code_exports), 'FEX code/DATA export contracts overlap'
     required.update(data_exports)

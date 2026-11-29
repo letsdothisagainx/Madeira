@@ -77,6 +77,21 @@ func verify(_ ok:@autoclosure ()->Bool,_ file:StaticString=#file,_ line:Int=#lin
     try verify(termination["hostRunningAtCheckpoint"] as? Bool == true && termination["reason"] as? String == "unknown")
     print("Run19 actual parser: 81 console occurrences + eight native reports, distinct from 299 old structured rows; repeated same occurrence suppressed; guest C0000005 with host running PASS")
   }
+  try recorder.queue.sync {
+  let prelaunch=recorder
+  prelaunch.observe("[loader-wait-v1] owner=0x104e60000 lease=5 pid=0068 owner-tid=0320 waiter-tid=0324 timeout-seq=44 capture-ns=400 module=ntdll.dll rva=0xd0278 module-status=1 phase=3 phase-ns=200",console:false)
+  let prelaunchFile=prelaunch.store.directory.appendingPathComponent("incident-prelaunch-first.jsonl")
+  let prelaunchBytes=try Data(contentsOf:prelaunchFile)
+  prelaunch.store.incident("resource-admission-failure");prelaunch.store.incident("disconnect-timeout")
+  let retainedPrelaunch=try Data(contentsOf:prelaunchFile)
+  try verify(prelaunchBytes == retainedPrelaunch)
+  try prelaunch.store.checkpoint()
+  let prelaunchExport=try RunEvidenceStore.snapshotRun(prelaunch.store.directory,destination:root.appendingPathComponent("prelaunch-export"),hostRunning:true)
+  let exportedPrelaunch=try Data(contentsOf:prelaunchExport["incident-prelaunch-first.jsonl"]!)
+  try verify(exportedPrelaunch == prelaunchBytes)
+  try verify(RunEvidenceRecorder.prerequisiteStamp("embedded=11/29/26T08:29:40 outcome=unverified") == "11/29/26T08:29:40")
+  print("Run29 prelaunch wait preserved independently of CS2 start/activation and later incidents PASS")
+  }
   let stallRetention=try RunEvidenceStore(root:root.appendingPathComponent("first-play-stall"))
   stallRetention.record("timeline",["event":"resource-failure-before-activation"])
   stallRetention.incident("resource-admission-failure")

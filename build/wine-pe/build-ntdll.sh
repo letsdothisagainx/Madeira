@@ -25,6 +25,7 @@ NATIVE_COUNTER_TMP="$(mktemp -d)"
 NATIVE_COUNTER_STAGE="$R/tools/build/stage-native-counter-writes.py"
 cleanup_native_counter() {
     local status=$?
+    python3 "$R/tools/build/stage-loader-thread-cleanup.py" restore --wine "$R/wine" --backup "$NATIVE_COUNTER_TMP/loader" || return 1
     if ! python3 "$NATIVE_COUNTER_STAGE" restore --wine "$R/wine" --backup "$NATIVE_COUNTER_TMP/source"; then
         echo "Counter source restoration failed; preserving $NATIVE_COUNTER_TMP" >&2
         return 1
@@ -36,6 +37,7 @@ trap cleanup_native_counter EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 python3 "$NATIVE_COUNTER_STAGE" apply --wine "$R/wine" --backup "$NATIVE_COUNTER_TMP/source"
+python3 "$R/tools/build/stage-loader-thread-cleanup.py" apply --wine "$R/wine" --backup "$NATIVE_COUNTER_TMP/loader"
 # Rebuild both consumers of the source overlay, even when Actions restored old
 # build outputs. The other source-built SCM/HTMLIPC overlays remain staged by
 # the caller and use disjoint files.
@@ -44,6 +46,7 @@ for entry in "arm64ec:$B" "aarch64:$A64_BUILD"; do
     rm -f "$tree/dlls/ntdll/$arch-windows/sync.o" \
           "$tree/dlls/ntdll/$arch-windows/time.o" \
           "$tree/dlls/ntdll/$arch-windows/heap.o" \
+          "$tree/dlls/ntdll/$arch-windows/loader.o" \
           "$tree/dlls/ntdll/$arch-windows/ntdll.dll"
     make -C "$tree" -j"${JOBS:-8}" "dlls/ntdll/$arch-windows/ntdll.dll"
     cp "$tree/dlls/ntdll/$arch-windows/ntdll.dll" "$NATIVE_COUNTER_TMP/$arch-ntdll.dll"
@@ -85,6 +88,8 @@ if final != target:
 print("ntdll.dll: stripped %d + pad %d = %d bytes (SizeOfImage %d + 0x50000)"
       % (len(d), pad, final, soi))
 PY
+python3 "$R/tools/check-loader-cleanup-package.py" --image "$NATIVE_COUNTER_TMP/arm64ec-ntdll.dll"
+python3 "$R/tools/check-loader-cleanup-package.py" --image "$NATIVE_COUNTER_TMP/aarch64-ntdll.dll"
 # Inspect the actual stripped/padded packaged bytes, not an intermediate object.
 # Both must expose the same native counter size and a NULL, unrelocated writer.
 python3 "$NATIVE_COUNTER_STAGE" verify-pe --machine arm64ec "$NATIVE_COUNTER_TMP/arm64ec-ntdll.dll"

@@ -414,6 +414,7 @@ final class RunEvidenceStore {
     private var lastExceptionContext:[String:Any]?
     private var routineResource:[String:UInt64]=[:],failureOccurrences:[String]=[]
     private var failureDuplicates:UInt64=0,firstFailureBytes=0,firstFailureRecords:UInt64=0,firstFailureDropped:UInt64=0
+    private var firstPrelaunchStallSaved=false,firstPrelaunchCaptureFailures:UInt64=0
     private var incidentPriority=0,firstIncidentSaved=false,firstPostActivationStallSaved=false,firstPostActivationCaptureFailures:UInt64=0,lastIncidentNS:UInt64=0,suppressedIncidents:UInt64=0
     static func failedRequest(_ row:[String:Any])->Bool {
         guard row["event"] as? String == "resource-request-result" else{return false}
@@ -429,7 +430,7 @@ final class RunEvidenceStore {
 
     let startWallUnix=Date().timeIntervalSince1970
     func persistenceCounters() -> [String:Any] {
-        ["logicalBytesWritten":logicalBytes,"metadataWrites":metadataWrites,"checkpointCount":checkpointCount,"checkpointDurationNS":checkpointNS,"flushCount":flushCount,"flushDurationNS":flushNS,"fsyncCount":fsyncCount,"fsyncDurationNS":fsyncNS,"fsyncFailures":syncErrors,"rotationCount":overwritten,"rotationDurationNS":rotationNS,"incidentCopies":incidentCount,"firstPostActivationCaptureFailures":firstPostActivationCaptureFailures,"firstPostActivationCaptureSaved":firstPostActivationStallSaved,"incidentCopyBytes":incidentBytes,"incidentCopyDurationNS":incidentNS,"writeFailures":writeFailures,"scope":"recorder-owned-logical-writes-and-copies; not-physical-device-IO; excludes-export-copy-and-filesystem-metadata","selfMeasurement":"completed-work-before-this-snapshot; counters-may-lag-current-checkpoint","maximumSummaryLagSeconds":5,"unflushedTail":"unknown-after-abrupt-termination"]
+        ["logicalBytesWritten":logicalBytes,"metadataWrites":metadataWrites,"checkpointCount":checkpointCount,"checkpointDurationNS":checkpointNS,"flushCount":flushCount,"flushDurationNS":flushNS,"fsyncCount":fsyncCount,"fsyncDurationNS":fsyncNS,"fsyncFailures":syncErrors,"rotationCount":overwritten,"rotationDurationNS":rotationNS,"incidentCopies":incidentCount,"firstPrelaunchCaptureSaved":firstPrelaunchStallSaved,"firstPrelaunchCaptureFailures":firstPrelaunchCaptureFailures,"firstPostActivationCaptureFailures":firstPostActivationCaptureFailures,"firstPostActivationCaptureSaved":firstPostActivationStallSaved,"incidentCopyBytes":incidentBytes,"incidentCopyDurationNS":incidentNS,"writeFailures":writeFailures,"scope":"recorder-owned-logical-writes-and-copies; not-physical-device-IO; excludes-export-copy-and-filesystem-metadata","selfMeasurement":"completed-work-before-this-snapshot; counters-may-lag-current-checkpoint","maximumSummaryLagSeconds":5,"unflushedTail":"unknown-after-abrupt-termination"]
     }
     func monotonic(for wall:Double) -> UInt64? {
         guard let a=anchors.min(by:{abs($0.wall-wall)<abs($1.wall-wall)}) else{return nil}
@@ -576,6 +577,10 @@ final class RunEvidenceStore {
             firstPostActivationStallSaved=capture("incident-post-activation-first.jsonl",focused:true)
             if !firstPostActivationStallSaved {firstPostActivationCaptureFailures+=1}
         }
+        if reason=="prelaunch-loader-wait" && !firstPrelaunchStallSaved {
+            firstPrelaunchStallSaved=capture("incident-prelaunch-first.jsonl",focused:true)
+            if !firstPrelaunchStallSaved {firstPrelaunchCaptureFailures+=1}
+        }
         if priority<incidentPriority || (priority==incidentPriority && lastIncidentNS>0 && now>=lastIncidentNS && now-lastIncidentNS<10_000_000_000) {suppressedIncidents+=1;return}
         incidentPriority=priority;lastIncidentNS=now
         record("timeline",["event":"incident-window","reason":reason,"priority":priority])
@@ -631,7 +636,7 @@ final class RunEvidenceStore {
             "lastFsyncedSequence":String(syncSequence),"lastFsyncNS":String(syncNS),"fsyncFailures":syncErrors,"persistence":"write-acknowledged-every-tick; fsync-five-seconds-and-export; final-unflushed-tail-unknown",
             "recorderPersistence":persistenceCounters(),"recordsCollectedByChannel":counts,"observedFacts":facts,"samplingSeconds":1,"units":"NS unless suffixed US/Bytes/Pages",
             "perRunDiskCapBytes":RunEvidenceSchema.perRunLimit,"rollingSegmentCapBytes":Self.segmentBytes,"rollingSlots":Self.slots,
-            "limits":"rolling-journals-10.5MiB; incidents-2MiB-plus-first-post-activation-256KiB; first-failures-256KiB; system-1MiB; metadata-1.5MiB; total-less-than-16MiB",
+            "limits":"rolling-journals-10.5MiB; incidents-2MiB-plus-first-post-activation-256KiB-plus-prelaunch-256KiB; first-failures-256KiB; system-1MiB; metadata-1.5MiB; total-less-than-16MiB",
             "failureDetailRetention":["firstBytes":firstFailureBytes,"firstRecords":firstFailureRecords,"firstDetailNotRetained":firstFailureDropped,"duplicateDetailsSuppressed":failureDuplicates,"firstByteLimit":256<<10,"recentByteLimit":1<<20,"nativePriorityBytes":49152],"suppressedLowerPriorityOrRepeatedIncidents":suppressedIncidents,
             "payloadRAM":"native-ring-393216; native-inflight-4608; Swift-native-batch-24576; native-failure-lane-49152; fixed-CPU-history-9216; input-log-window-262144; prefix-65536; copy-16384; record-max-16384; bounded-metadata",
             "allocatorOverhead":"not-measured; payload-bounds-are-not-a-physical-footprint-guarantee",
@@ -693,7 +698,7 @@ final class RunEvidenceStore {
             for file in selected { budget -= copy(source.appendingPathComponent(file),to:fd,maximum:max(0,budget)) }
             close(fd); result[channel+".jsonl"]=path
         }
-        for name in ["run-summary.json","runtime-config.json","modules.json","graphics-summary.json","termination.json","incident.jsonl","incident-first.jsonl","incident-post-activation-first.jsonl","resource-failures-first.jsonl","source-freshness.json","system.json"] {
+        for name in ["run-summary.json","runtime-config.json","modules.json","graphics-summary.json","termination.json","incident.jsonl","incident-first.jsonl","incident-post-activation-first.jsonl","incident-prelaunch-first.jsonl","resource-failures-first.jsonl","source-freshness.json","system.json"] {
             let path=destination.appendingPathComponent(name)
             let fd=open(path.path,O_WRONLY|O_CREAT|O_EXCL|O_NOFOLLOW|O_CLOEXEC,0o600); guard fd>=0 else { continue }
             let bytes=copy(source.appendingPathComponent(name),to:fd,maximum:min(max(0,budget),name=="resource-failures-first.jsonl" ? 256<<10 : 1<<20)); close(fd)
@@ -1074,6 +1079,11 @@ final class RunEvidenceRecorder {
         // bytes from different files. Rotation/inode changes are explicit.
         offsets[relative]=(inode,offset-UInt64(data.count))
     }
+    static func prerequisiteStamp(_ line:String)->String? {
+        guard let part=line.split(separator:" ").first(where:{$0.hasPrefix("embedded=")}) else{return nil}
+        let value=String(part.dropFirst(9))
+        return value.range(of:"^[0-9]{2}/[0-9]{2}/[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}$",options:.regularExpression) != nil ? value : nil
+    }
     func observe(_ line:String, console:Bool, occurrence:String?=nil) {
         sourceOccurrence+=1
         let occurrence=occurrence ?? "fixture-or-prefix-\(sourceOccurrence)"
@@ -1137,6 +1147,20 @@ final class RunEvidenceRecorder {
             store.record("timeline",stamp(["event":event,"source":"CS2-console-line","confidence":"observed-message; not-playability-or-packet-arrival","consoleTimestamp":timestamp as Any? ?? NSNull(),"consoleClock":"original-console-wall; year-and-timezone-unverified","consoleArrival":"this-read-tick; not-original-packet-time"]))
             if event.hasPrefix("disconnect") || event == "texture-allocation-failed" { incident(event) }
             return
+        }
+        if line.contains("[loader-wait-v1]") || line.contains("[loader-lock-map-v1]") || line.contains("[loader-sampler-v1]") || line.contains("[prerequisite-source-v1]") {
+            let fields=RunEvidenceSchema.fields(line,keys:["owner","lease","pid","tid","owner-tid","waiter-tid","timeout-seq","capture-ns","rva","module-base","module-status","phase","phase-ns","phase-known","drops","owner-native","waiter-native","generation","base","bytes","query-ns","status","selected","selection-ns","selection-scanned","scanned","printed","limit","scan-limit","dev","ino","source-bytes","write-bytes","fd-position","mtime","observed-ns"])
+            var row:[String:Any]=["event":line.contains("[prerequisite-source-v1]") ? "prerequisite-log-source" : "loader-wait-observation","source":"native-producer-metadata","fields":fields,"clock":"native-monotonic-ns; parser-arrival-separate","phaseSource":"after-resume-last-observation"]
+            if line.contains("module=ntdll.dll ") {row["module"]="ntdll.dll"}
+            if line.contains("[loader-wait-v1]") {row["classification"]="loader-section"}
+            if line.contains("[prerequisite-source-v1]") {
+                for value in ["dxerror","dxinstall"] where line.contains("source=\(value) "){row["logSource"]=value}
+                row["outcome"]="unknown; newly-written-text-may-contain-old-embedded-timestamps"
+                row["embeddedTimestamp"]=Self.prerequisiteStamp(line) as Any? ?? NSNull()
+                row["byteRange"]="unavailable; post-write-file-metadata-only"
+            }
+            store.record("timeline",row)
+            if line.contains("[loader-wait-v1]") {store.fact("prelaunchLoaderWait",row);incident("prelaunch-loader-wait")}
         }
         if line.contains("[cs2-tso-profile-v1]") {
             store.setConfig("effective-cs2-FEX",RunEvidenceSchema.fields(line,keys:["LRCPC2","tso","halfbar","host-features","code-cache","context","policy"]))

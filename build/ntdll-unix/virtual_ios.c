@@ -5557,6 +5557,24 @@ static void ios_alias_stats_line(void)
     }
 }
 
+/* Bounded after-resume metadata only; never wait on the VM owner. */
+int ios_loader_mapping_metadata(uintptr_t address,uintptr_t owner,uint64_t out[4])
+{
+    unsigned i; int result=0;
+    if(pthread_mutex_trylock(&virtual_mutex))return -1;
+    for(i=0;i<(unsigned)ios_jit_mapping_count;i++) {
+        const struct ios_jit_mapping *m=&ios_jit_mappings[i];
+        uintptr_t base=(uintptr_t)m->pe_base,rx=(uintptr_t)m->jit_base,off;
+        if(!m->generation || m->unmapped || !base || !m->size ||
+           (m->owner_peb ? (uintptr_t)m->owner_peb!=owner : (uintptr_t)m->map_peb!=owner))continue;
+        if(address>=rx && address-rx<m->size)off=address-rx;
+        else if(address>=base && address-base<m->size)off=address-base;
+        else continue;
+        out[0]=base;out[1]=off;out[2]=m->generation;out[3]=m->size;result=1;break;
+    }
+    pthread_mutex_unlock(&virtual_mutex);return result;
+}
+
 /* FEX's ARM64EC module is built as libarm64ecfex.dll and shipped as
  * xtajit64.dll; its export directory keeps the build name. Called when a
  * copy is registered, while the image is mapped and readable. */
