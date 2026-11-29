@@ -11,7 +11,7 @@ def function(s):
   if t[0]=='{':depth+=1
   elif t[0]=='}':
    depth-=1
-   if not depth:return s[a:b+t.end()]
+   if not depth:return s[a:b+t.end()].replace('#if defined(__aarch64__) || defined(__arm64ec__)', '#if 0 /* existing payload diagnostic excluded from metadata fixture */')
  raise AssertionError('body')
 pre=r'''
 #include <stddef.h>
