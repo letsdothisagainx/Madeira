@@ -37,7 +37,15 @@ def controlled_code(data):
     for index in range(sections):
         entry=header+index*40
         size,raw=unpack('<II',entry+16);flags,=unpack('<I',entry+36)
-        if raw>len(data) or size>len(data)-raw:raise ValueError('COFF section outside file')
+        # COFF .bss records its allocation size but has no bytes in the object.
+        # The larger fixed alias table can exceed the whole object file size.
+        # Never accept this exception for code or initialized data: all selected
+        # instruction bytes must still have an actual bounded file extent.
+        if size and not raw:
+            if not flags&0x80 or flags&0x20000060:
+                raise ValueError('COFF non-BSS section has no file bytes')
+        elif raw>len(data) or size>len(data)-raw:
+            raise ValueError('COFF section outside file')
         section_info.append((size,raw,flags))
     if not symbol_count or symbol_count>1000000 or symbol_table>len(data) or symbol_count*symbol_size>len(data)-symbol_table:
         raise ValueError('invalid COFF symbol table')
