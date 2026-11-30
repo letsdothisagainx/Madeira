@@ -1169,12 +1169,54 @@ NTSTATUS ios_loader_observe(const void *info, unsigned size)
         (unsigned)(uintptr_t)teb->ClientId.UniqueProcess,(uintptr_t)teb,ios_evidence_now(),native);
     return accepted ? STATUS_SUCCESS : STATUS_RETRY;
 }
+static const char *md_module_name(unsigned);
+
+static unsigned md_ui_armed,md_ui_gate;
+static struct {struct md_wait_state wait;uint64_t requested;unsigned pending,matched;} md_ui_capture;
+static uint64_t md_ui_drops,md_ui_captures;
+void ios_ui_wait_arm(unsigned enabled){__atomic_store_n(&md_ui_armed,enabled!=0,__ATOMIC_RELEASE);}
+int ios_ui_wait_request(unsigned pid,unsigned tid)
+{
+    uintptr_t owner=0;unsigned long long lease=0;struct md_wait_state wait;
+    extern int ios_thread_process_try_pid_identity(unsigned,uintptr_t*,unsigned long long*);
+    if(!__atomic_load_n(&md_ui_armed,__ATOMIC_ACQUIRE))return 1;
+    if(!ios_thread_process_try_pid_identity(pid,&owner,&lease))return 2;
+    if(md_wait_snapshot(owner,lease,tid,&wait)!=1 || !(wait.row.flags&2) || !wait.active)return 3;
+    unsigned empty=0;
+    if(!__atomic_compare_exchange_n(&md_ui_gate,&empty,1,0,__ATOMIC_ACQUIRE,__ATOMIC_RELAXED)){__atomic_fetch_add(&md_ui_drops,1,__ATOMIC_RELAXED);return 4;}
+    int result=0;
+    if(md_ui_capture.wait.owner==owner && md_ui_capture.wait.lease==lease && md_ui_capture.wait.native==wait.native && (md_ui_capture.pending || md_ui_capture.matched))result=5;
+    else if(md_ui_captures>=4){__atomic_fetch_add(&md_ui_drops,1,__ATOMIC_RELAXED);result=6;}
+    else {md_ui_capture.wait=wait;md_ui_capture.requested=ios_evidence_now();md_ui_capture.pending=1;md_ui_capture.matched=0;}
+    __atomic_store_n(&md_ui_gate,0,__ATOMIC_RELEASE);return result;
+}
+static void md_ui_emit(const struct md_wait_state *w,unsigned matched,uint64_t trigger)
+{
+    struct md_wow_module module[3]={{0}};uint64_t now=ios_evidence_now();int32_t offset=0;
+    unsigned live=matched && ios_thread_process_try_observation_lease((void *)(uintptr_t)w->owner,w->pid)==w->lease;
+    if(live && w->row.abi==32 && ios_ts_read(w->teb+offsetof(TEB,WowTebOffset),&offset,4) && offset) {
+        uint64_t pcs[3]={w->row.caller,w->srw_caller,0};md_wow_modules(w->window,w->teb+offset,pcs,module,ios_ts_read);
+        if(ios_thread_process_try_observation_lease((void *)(uintptr_t)w->owner,w->pid)!=w->lease){live=0;module[0].status=module[1].status=-4;}
+    }
+    const char *name="unknown";uint64_t rva=module[0].rva;
+    if(w->row.abi==32)name=md_module_name(module[0].module);
+    else if(live){struct ios_ts_map *m=ios_ts_map_for_teb(w->teb);const char *n=ios_ts_mod_for(m,w->row.caller,&rva);if(n && (!strcmp(n,"ntdll.dll") || !strcmp(n,"libcef.dll")))name=n;}
+    wine_log_write("[ui-wait-v1] owner=%#llx lease=%llu pid=%04x tid=%04x native=%llu abi=%u native-matched=%u seq=%llu event=%u active=%u width=%u address=%#llx raw-address=%#llx compare=%#llx observed=%#llx compare-known=%u queue=%#llx copy=%#llx entry=%#llx caller=%#llx caller-module=%s caller-rva=%#llx caller-status=%d srw-caller=%#llx srw-function=%u srw-module=%s srw-rva=%#llx timeout=%#llx timeout-known=%u trigger-ns=%llu wait-ns=%llu native-entry-ns=%llu query-ns=%llu query-duration-ns=%llu status=%08x selections=%llu alerts=%llu alert-errors=%llu api-status=%08x waker-owner=%#llx waker-lease=%llu waker-pid=%04x waker-tid=%04x waker-native=%llu drops=%llu wait-drops=%llu capacity-denied=%llu source=producer-context request=stale-attached-UI owner-of-lock=unknown wake-consumption=unverified",
+        (unsigned long long)w->owner,(unsigned long long)w->lease,w->pid,w->tid,(unsigned long long)w->native,w->row.abi,live,(unsigned long long)w->seq,w->row.event,w->active,w->row.width,
+        (unsigned long long)w->row.address,(unsigned long long)(w->row.abi==32?(uint32_t)w->row.address:w->row.address),(unsigned long long)w->row.compare_value,(unsigned long long)w->row.observed_value,w->row.flags&1,
+        (unsigned long long)w->row.queue,(unsigned long long)w->row.copy,(unsigned long long)w->row.entry,(unsigned long long)w->row.caller,name,(unsigned long long)rva,module[0].status,
+        (unsigned long long)w->srw_caller,w->srw_function,md_module_name(module[1].module),(unsigned long long)module[1].rva,(unsigned long long)w->ui_timeout,w->ui_timeout_known,
+        (unsigned long long)trigger,(unsigned long long)w->ns,(unsigned long long)w->park_ns,(unsigned long long)now,(unsigned long long)(ios_evidence_now()-now),w->row.status,
+        (unsigned long long)w->selections,(unsigned long long)w->alerts,(unsigned long long)w->alert_errors,w->api_status,(unsigned long long)w->waker_owner,(unsigned long long)w->waker_lease,w->waker_pid,w->waker_tid,(unsigned long long)w->waker_native,
+        (unsigned long long)md_ui_drops,(unsigned long long)md_wait_drops,(unsigned long long)md_wait_capacity);
+}
+
 NTSTATUS ios_loader_wait_observe(const void *info,unsigned size)
 {
     struct madeira_loader_wait_observation row;TEB *teb=NtCurrentTeb();
     if(!info || size!=sizeof(row) || !teb || !teb->Peb)return STATUS_INVALID_PARAMETER;
     memcpy(&row,info,sizeof(row));
-    if(row.tid!=(unsigned)(uintptr_t)teb->ClientId.UniqueThread || row.width>256 ||
+    if(row.tid!=(unsigned)(uintptr_t)teb->ClientId.UniqueThread ||
        (row.event<=3 && row.width!=1 && row.width!=2 && row.width!=4 && row.width!=8))return STATUS_INVALID_PARAMETER;
     uint64_t base=0;
     if(row.abi==32) {
@@ -1279,6 +1321,11 @@ static void ios_thread_sampler_pass(int burst)
     extern unsigned long long ios_thread_process_try_observation_lease(void *,unsigned);
     uint64_t selection_start=ios_evidence_now();
     unsigned selected[24],selected_n=0;uint64_t newest_id[16]={0};unsigned newest[16]={0};
+    struct md_wait_state ui={0};uint64_t ui_trigger=0;unsigned ui_found=0,ui_pending=0,ui_empty=0;
+    if(__atomic_compare_exchange_n(&md_ui_gate,&ui_empty,1,0,__ATOMIC_ACQUIRE,__ATOMIC_RELAXED)) {
+        if(md_ui_capture.pending){ui=md_ui_capture.wait;ui_trigger=md_ui_capture.requested;ui_pending=1;}
+        __atomic_store_n(&md_ui_gate,0,__ATOMIC_RELEASE);
+    }
     struct md_loader_state waits[4]={0},phases[4]={0};
     int have_waits=md_loader_snapshot(waits,phases);
     if(have_waits)for(unsigned j=0;j<4;j++)if(waits[j].seq && !phases[j].native) {
@@ -1294,6 +1341,10 @@ static void ios_thread_sampler_pass(int burst)
         thread_identifier_info_data_t identity;mach_msg_type_number_t nc=THREAD_IDENTIFIER_INFO_COUNT;
         if(teb) {ios_ts_read(teb+0x40,&cid,sizeof(cid));ios_ts_read(teb+0x60,&owner,sizeof(owner));}
         int have_id=teb && thread_info(tlist[k],THREAD_IDENTIFIER_INFO,(thread_info_t)&identity,&nc)==KERN_SUCCESS;
+        if(ui_pending && have_id && ui.native==identity.thread_id && ui.owner==owner && ui.pid==(unsigned)(uintptr_t)cid.UniqueProcess && ui.tid==(unsigned)(uintptr_t)cid.UniqueThread &&
+           ui.lease==ios_thread_process_try_observation_lease((void *)(uintptr_t)owner,ui.pid)) {
+            if(selected_n<8)selected[selected_n++]=k;ui_found=1;
+        }
         if(have_waits)for(unsigned j=0;j<4;j++)if(have_id && waits[j].owner==owner && waits[j].lease==ios_thread_process_try_observation_lease((void *)(uintptr_t)owner,(unsigned)(uintptr_t)cid.UniqueProcess) &&
             (((unsigned)(uintptr_t)cid.UniqueThread==waits[j].wait_owner && phases[j].native && phases[j].native==identity.thread_id) ||
              ((unsigned)(uintptr_t)cid.UniqueThread==waits[j].waiter && waits[j].native==identity.thread_id))) {
@@ -1314,6 +1365,16 @@ static void ios_thread_sampler_pass(int burst)
         struct md_wait_state detail;uint64_t seq=md_wait_snapshot(waits[j].owner,waits[j].lease,waits[j].wait_owner,&detail)==1 ? detail.seq:0;
         if(waits[j].seq!=md_loader_reported[j] || phases[j].seq!=md_loader_reported_phase[j] || seq!=md_loader_reported_detail[j]) {
             md_loader_emit(&waits[j],&phases[j]);md_loader_reported[j]=waits[j].seq;md_loader_reported_phase[j]=phases[j].seq;md_loader_reported_detail[j]=seq;
+        }
+    }
+    if(!burst && ui_pending) {
+        struct md_wait_state latest;
+        if(md_wait_snapshot(ui.owner,ui.lease,ui.tid,&latest)==1 && latest.native==ui.native && latest.prepare_ns==ui.prepare_ns && latest.row.address==ui.row.address && latest.row.entry==ui.row.entry && latest.row.queue==ui.row.queue && latest.row.copy==ui.row.copy)ui=latest;
+        else ui_found=0;
+        md_ui_emit(&ui,ui_found,ui_trigger);
+        ui_empty=0;if(__atomic_compare_exchange_n(&md_ui_gate,&ui_empty,1,0,__ATOMIC_ACQUIRE,__ATOMIC_RELAXED)) {
+            if(md_ui_capture.requested==ui_trigger){md_ui_capture.pending=0;md_ui_capture.matched=ui_found;md_ui_captures++;}
+            __atomic_store_n(&md_ui_gate,0,__ATOMIC_RELEASE);
         }
     }
     unsigned selection_scanned=burst ? 0 : k;

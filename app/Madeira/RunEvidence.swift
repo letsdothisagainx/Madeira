@@ -8,6 +8,10 @@ import Glibc
 import UIKit
 import os
 import MetricKit
+#if os(iOS)
+@_silgen_name("ios_ui_wait_arm") private func nativeUIWaitArm(_ enabled:UInt32)
+@_silgen_name("ios_ui_wait_request") private func nativeUIWaitRequest(_ pid:UInt32,_ tid:UInt32)->Int32
+#endif
 @_silgen_name("madeira_evidence_poll") private func nativeEvidencePoll(_ out: UnsafeMutablePointer<UInt64>, _ count: UInt32, _ stats: UnsafeMutablePointer<UInt64>) -> UInt32
 @_silgen_name("madeira_evidence_frame") private func nativeEvidenceFrame(_ out: UnsafeMutablePointer<UInt64>)
 @_silgen_name("madeira_evidence_host_io") private func nativeEvidenceIO(_ out: UnsafeMutablePointer<UInt64>)
@@ -117,7 +121,8 @@ enum RunEvidenceSchema {
             guard pair.count == 2 else { continue }
             let k = String(pair[0]), v = String(pair[1])
             let numeric = v.range(of:"^(?:0x[0-9a-fA-F]{1,16}|[0-9a-fA-F]{8,64}|-?[0-9]+(?:\\.[0-9]+)?(?:MB|KB|ms|us)?|[0-9A-Fa-f]{8}(?:-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12})$",options:.regularExpression) != nil
-            if keys.contains(k), safeAtom(v), numeric || allowedValues.contains(v) { result[k] = v }
+            let hexIdentity=["pid","tid","owner-tid","waiter-tid","waker-pid","waker-tid","selection-tid"].contains(k) && v.range(of:"^[0-9a-fA-F]{1,8}$",options:.regularExpression) != nil
+            if keys.contains(k), safeAtom(v), numeric || hexIdentity || allowedValues.contains(v) { result[k] = v }
         }
         return result
     }
@@ -173,8 +178,25 @@ enum RunEvidenceSchema {
         guard w.count == 48, w[0] == 1 else { return nil }
         var r: [String: Any] = ["nativeSequence": String(w[2]), "nativeMonotonicNS": String(w[3]), "nativeClock": "CLOCK_MONOTONIC",
             "owner": w[4]>0 ? hex(w[4]) : NSNull(), "lease": w[5]>0 ? String(w[5]) : NSNull(), "pid": w[6]>0 ? hex(w[6]) : NSNull(), "tid": w[7]>0 ? hex(w[7]) : NSNull(), "nativeThreadLifetimeID": w[8]>0 ? String(w[8]) : NSNull()]
-        if ![UInt64(1),2,3,10,11].contains(w[1]) {r["nativeThreadLifetimeID"]=NSNull()}
+        if ![UInt64(1),2,3,10,11,18,19].contains(w[1]) {r["nativeThreadLifetimeID"]=NSNull()}
         switch w[1] {
+        case 18:
+            r["event"]="process-architecture";r["requestID"]=String(w[9]);r["stage"]=[1:"selected-before-server",2:"before-child-furniture",3:"main-image-map-result",4:"create-process-return",6:"main-image-load-return"][w[10]] ?? "unknown"
+            for (i,key) in [(11,"parentOwner"),(12,"parentLease"),(13,"parentPID"),(14,"parentTID"),(15,"childPID"),(16,"childTID"),(17,"requestedMachine"),(18,"originalFileMachine"),(19,"selectedFileMachine"),(20,"effectiveMachine"),(21,"selectionBranch"),(22,"status"),(23,"finalImageMachine")] {r[key]=hex(w[i])}
+            r["finalImageMachine"]=w[23]>0 ? hex(w[23]):NSNull();r["finalMachineAvailability"]=w[23]>0 ? "actual-map-metadata" : "unavailable-before-or-on-load-failure"
+            if w[6]==w[15] && w[4]>0 && w[5]>0 {r["childOwner"]=hex(w[4]);r["childLease"]=String(w[5]);r["childNativeThreadLifetimeID"]=String(w[8])}
+            if w[10]==3 {r["mappingStatus"]=hex(w[22])};if w[10]==4 {r["creationStatus"]=hex(w[22])};if w[10]==6 {r["startupStatus"]=hex(w[22])}
+            r["explicitMachineRequested"]=w[24] != 0;r["serverMachine"]=hex(w[25]);r["policy"]="requested-builtin-machine-v1";r["selectionMeaning"]="0=original-compatible 1=compatible-bundled-builtin 2=rejected; final map status remains authoritative"
+            r["source"]="actual-process-producer; image-metadata-before-allocation; actor-identity-separate-from-child"
+            return ("timeline",r)
+        case 19:
+            r["event"]="registration-helper";r["stage"]=[1:"original-DLL-load-failed",2:"DLL-loaded",3:"retry-request",4:"retry-create-return",5:"retry-exit",6:"helper-exit"][w[9]] ?? "unknown"
+            for (i,key) in [(10,"buildMachine"),(11,"requestedMachine"),(12,"lastNTStatus"),(13,"lastWin32Error"),(15,"childPID"),(16,"childTID"),(17,"exitStatus")] {r[key]=hex(w[i])}
+            r["exitStatus"]=(w[9]==6 || (w[9]==5 && w[18] != 0)) ? hex(w[17]):NSNull()
+            r["APIResult"]=w[18] != 0;r["statusSource"]="saved-TEB-LastStatus-and-LastError; exit-status-separate"
+            r["publicModule"]=[1:"xactengine2_0.dll",2:"xactengine2_9.dll",3:"xactengine3_7.dll",4:"xaudio2_7.dll",5:"xinput1_3.dll",6:"d3dcompiler_43.dll",7:"d3dx9_43.dll"][w[14]] ?? "unavailable-not-allowlisted"
+            r["source"]="actual-regsvr32-LoadProc-and-reexec; no-private-path-or-command-line"
+            return ("timeline",r)
         case 13:
             r["event"] = w[9]==8 ? "resource-reclamation-observation" : "resource-request-result"
             r["requestID"] = String(w[8]); r["requestIdentityScope"]="runID-and-native-requestID; distinct-from-console-occurrences"
@@ -415,7 +437,7 @@ final class RunEvidenceStore {
     private var routineResource:[String:UInt64]=[:],failureOccurrences:[String]=[]
     private var failureDuplicates:UInt64=0,firstFailureBytes=0,firstFailureRecords:UInt64=0,firstFailureDropped:UInt64=0
     private var firstPrelaunchStallSaved=false,firstPrelaunchCaptureFailures:UInt64=0
-    private var firstWowPrelaunchSaved=false,firstWowPrelaunchFailures:UInt64=0
+    private var firstWowPrelaunchSaved=false,firstWowPrelaunchFailures:UInt64=0,firstUIStallQuality=0,firstUIStallFailures:UInt64=0
     private var incidentPriority=0,firstIncidentSaved=false,firstPostActivationStallSaved=false,firstPostActivationCaptureFailures:UInt64=0,lastIncidentNS:UInt64=0,suppressedIncidents:UInt64=0
     static func failedRequest(_ row:[String:Any])->Bool {
         guard row["event"] as? String == "resource-request-result" else{return false}
@@ -431,7 +453,7 @@ final class RunEvidenceStore {
 
     let startWallUnix=Date().timeIntervalSince1970
     func persistenceCounters() -> [String:Any] {
-        ["logicalBytesWritten":logicalBytes,"metadataWrites":metadataWrites,"checkpointCount":checkpointCount,"checkpointDurationNS":checkpointNS,"flushCount":flushCount,"flushDurationNS":flushNS,"fsyncCount":fsyncCount,"fsyncDurationNS":fsyncNS,"fsyncFailures":syncErrors,"rotationCount":overwritten,"rotationDurationNS":rotationNS,"incidentCopies":incidentCount,"firstWow64PrelaunchCaptureSaved":firstWowPrelaunchSaved,"firstWow64PrelaunchCaptureFailures":firstWowPrelaunchFailures,"firstPrelaunchCaptureSaved":firstPrelaunchStallSaved,"firstPrelaunchCaptureFailures":firstPrelaunchCaptureFailures,"firstPostActivationCaptureFailures":firstPostActivationCaptureFailures,"firstPostActivationCaptureSaved":firstPostActivationStallSaved,"incidentCopyBytes":incidentBytes,"incidentCopyDurationNS":incidentNS,"writeFailures":writeFailures,"scope":"recorder-owned-logical-writes-and-copies; not-physical-device-IO; excludes-export-copy-and-filesystem-metadata","selfMeasurement":"completed-work-before-this-snapshot; counters-may-lag-current-checkpoint","maximumSummaryLagSeconds":5,"unflushedTail":"unknown-after-abrupt-termination"]
+        ["logicalBytesWritten":logicalBytes,"metadataWrites":metadataWrites,"checkpointCount":checkpointCount,"checkpointDurationNS":checkpointNS,"flushCount":flushCount,"flushDurationNS":flushNS,"fsyncCount":fsyncCount,"fsyncDurationNS":fsyncNS,"fsyncFailures":syncErrors,"rotationCount":overwritten,"rotationDurationNS":rotationNS,"incidentCopies":incidentCount,"firstUIStallCaptureQuality":firstUIStallQuality,"firstUIStallCaptureFailures":firstUIStallFailures,"firstWow64PrelaunchCaptureSaved":firstWowPrelaunchSaved,"firstWow64PrelaunchCaptureFailures":firstWowPrelaunchFailures,"firstPrelaunchCaptureSaved":firstPrelaunchStallSaved,"firstPrelaunchCaptureFailures":firstPrelaunchCaptureFailures,"firstPostActivationCaptureFailures":firstPostActivationCaptureFailures,"firstPostActivationCaptureSaved":firstPostActivationStallSaved,"incidentCopyBytes":incidentBytes,"incidentCopyDurationNS":incidentNS,"writeFailures":writeFailures,"scope":"recorder-owned-logical-writes-and-copies; not-physical-device-IO; excludes-export-copy-and-filesystem-metadata","selfMeasurement":"completed-work-before-this-snapshot; counters-may-lag-current-checkpoint","maximumSummaryLagSeconds":5,"unflushedTail":"unknown-after-abrupt-termination"]
     }
     func monotonic(for wall:Double) -> UInt64? {
         guard let a=anchors.min(by:{abs($0.wall-wall)<abs($1.wall-wall)}) else{return nil}
@@ -446,6 +468,41 @@ final class RunEvidenceStore {
     private var sourceEvidence:[String:Any]=[:]
     private var cs2Observed=false,resourceCountersObserved=false
     func sourceFreshness(_ value:[String:Any]) {sourceEvidence=value}
+    private var registrationSummary:[String:Any]=[:],registrationSummaryDrops:UInt64=0,registrationSummaryOverwritten:UInt64=0
+    private func retainRegistration(_ value:[String:Any]) {
+        let event=value["event"] as? String ?? ""
+        guard ["process-architecture","registration-helper","prerequisite-exit"].contains(event) else{return}
+        var next=registrationSummary
+        if event=="process-architecture" {
+            var requests=next["requests"] as? [[String:Any]] ?? []
+            let id=value["requestID"] as? String
+            if let i=requests.firstIndex(where:{$0["requestID"] as? String==id}) {requests[i].merge(value){old,new in new is NSNull ? old:new}}
+            else {requests.append(value);if requests.count>8{requests.removeFirst();registrationSummaryOverwritten+=1}}
+            next["requests"]=requests
+        } else if event=="prerequisite-exit" {
+            var exits=next["prerequisiteExits"] as? [[String:Any]] ?? [];exits.append(value);if exits.count>4{exits.removeFirst();registrationSummaryOverwritten+=1};next["prerequisiteExits"]=exits
+        } else {
+            var helpers=next["helpers"] as? [[String:Any]] ?? []
+            let pid=value["pid"] as? String,owner=value["owner"] as? String,lease=value["lease"] as? String
+            let index=helpers.firstIndex{$0["pid"] as? String==pid && $0["owner"] as? String==owner && $0["lease"] as? String==lease}
+            var helper=index.map{helpers[$0]} ?? ["pid":pid as Any? ?? NSNull(),"owner":owner as Any? ?? NSNull(),"lease":lease as Any? ?? NSNull()]
+            let stage=value["stage"] as? String ?? "unknown"
+            helper[stage]=value
+            if let index {helpers[index]=helper}else{helpers.append(helper);if helpers.count>4{helpers.removeFirst();registrationSummaryOverwritten+=1}}
+            next["helpers"]=helpers
+        }
+        if let requests=next["requests"] as? [[String:Any]],var helpers=next["helpers"] as? [[String:Any]] {
+            let exits=next["prerequisiteExits"] as? [[String:Any]] ?? []
+            for i in helpers.indices {
+                if let a=requests.last(where:{$0["childPID"] as? String==helpers[i]["pid"] as? String && $0["childOwner"] as? String==helpers[i]["owner"] as? String && $0["childLease"] as? String==helpers[i]["lease"] as? String}) {
+                    helpers[i]["initialArchitecture"]=a
+                    if let parent=a["parentPID"] as? String {helpers[i]["prerequisiteExit"]=exits.last{UInt64(($0["fields"] as? [String:String])?["pid"] ?? "",radix:16)==UInt64(parent.replacingOccurrences(of:"0x",with:""),radix:16)} as Any? ?? NSNull()}
+                }
+                if let retry=helpers[i]["retry-create-return"] as? [String:Any],let pid=retry["childPID"] as? String {helpers[i]["retryArchitecture"]=requests.last{$0["childPID"] as? String==pid} as Any? ?? NSNull()}
+            };next["helpers"]=helpers
+        }
+        if let bytes=try? RunEvidenceSchema.json(next),bytes.count<=16384 {registrationSummary=next}else{registrationSummaryDrops+=1}
+    }
     private var facts: [String:Any] = [:]
     func fact(_ key:String,_ value:Any) { if facts.count<32 || facts[key] != nil { facts[key]=value } }
     static let segmentBytes = 256 << 10
@@ -457,6 +514,7 @@ final class RunEvidenceStore {
         try checkpoint()
     }
     func record(_ channel: String, _ values: [String: Any]) {
+        retainRegistration(values)
         if values["event"] as? String=="cs2-start-observed" {cs2Observed=true}
         if values["event"] as? String=="resource-request-counters" {resourceCountersObserved=true}
         var channel=channel
@@ -578,6 +636,10 @@ final class RunEvidenceStore {
             firstPostActivationStallSaved=capture("incident-post-activation-first.jsonl",focused:true)
             if !firstPostActivationStallSaved {firstPostActivationCaptureFailures+=1}
         }
+        let uiQuality=reason=="prelaunch-UI-wait-detail" ? 2 : reason=="prelaunch-UI-stall" ? 1 : 0
+        if uiQuality>firstUIStallQuality {
+            if capture("incident-prelaunch-ui-first.jsonl",wow64:true){firstUIStallQuality=uiQuality}else{firstUIStallFailures+=1}
+        }
         if reason=="prelaunch-wow64-loader-wait" && !firstWowPrelaunchSaved {
             firstWowPrelaunchSaved=capture("incident-prelaunch-wow64-first.jsonl",wow64:true)
             if !firstWowPrelaunchSaved {firstWowPrelaunchFailures+=1}
@@ -641,7 +703,7 @@ final class RunEvidenceStore {
             "lastFsyncedSequence":String(syncSequence),"lastFsyncNS":String(syncNS),"fsyncFailures":syncErrors,"persistence":"write-acknowledged-every-tick; fsync-five-seconds-and-export; final-unflushed-tail-unknown",
             "recorderPersistence":persistenceCounters(),"recordsCollectedByChannel":counts,"observedFacts":facts,"samplingSeconds":1,"units":"NS unless suffixed US/Bytes/Pages",
             "perRunDiskCapBytes":RunEvidenceSchema.perRunLimit,"rollingSegmentCapBytes":Self.segmentBytes,"rollingSlots":Self.slots,
-            "limits":"rolling-journals-10.5MiB; incidents-2MiB-plus-first-post-activation-256KiB-plus-prelaunch-256KiB-plus-WOW64-prelaunch-128KiB; first-failures-256KiB; system-1MiB; metadata-1.5MiB; total-less-than-16MiB",
+            "limits":"rolling-journals-10.5MiB; incidents-2MiB-plus-first-post-activation-256KiB-plus-prelaunch-256KiB-plus-WOW64-prelaunch-128KiB-plus-first-UI-128KiB; first-failures-256KiB; system-1MiB; metadata-1.5MiB; total-less-than-16MiB",
             "failureDetailRetention":["firstBytes":firstFailureBytes,"firstRecords":firstFailureRecords,"firstDetailNotRetained":firstFailureDropped,"duplicateDetailsSuppressed":failureDuplicates,"firstByteLimit":256<<10,"recentByteLimit":1<<20,"nativePriorityBytes":49152],"suppressedLowerPriorityOrRepeatedIncidents":suppressedIncidents,
             "payloadRAM":"native-ring-393216; native-inflight-4608; Swift-native-batch-24576; native-failure-lane-49152; fixed-CPU-history-9216; input-log-window-262144; prefix-65536; copy-16384; record-max-16384; native-loader-fixed-arrays-less-than-16384; bounded-metadata",
             "allocatorOverhead":"not-measured; payload-bounds-are-not-a-physical-footprint-guarantee",
@@ -651,6 +713,7 @@ final class RunEvidenceStore {
             "observerCoverage":"native-samples-rolling; input-route-and-counters-on-utility-tick; console-and-text-bounded-polling; unavailable-is-not-zero",
             "systemReports":"only-reports-actually-delivered; export-does-not-wait",
             "guestCrashReports":"app-owned-report-metadata-only; no-memory-minidumps-or-kernel-stacks"]
+        coverage["registrationArchitecture"]=["snapshot":registrationSummary,"omittedUpdates":registrationSummaryDrops,"overwrittenRows":registrationSummaryOverwritten,"serializedLimitBytes":16384,"scope":"current-run native producer rows; missing identities/outcomes remain unavailable; PIDs correlated only inside recorded ancestry"]
         coverage["gameplayMetrics"]=cs2Observed ? ["state":"process-observed; inspect-sample-and-phase-coverage; not-playability"] : ["state":"unavailable","reason":"no-CS2-process-start-observed; historical-logs-are-not-current-gameplay"]
         coverage["resourceFailureCoverage"]=["state":firstFailureRecords>0 ? "detailed-failure-retained" : !cs2Observed ? "game-workload-not-reached" : resourceCountersObserved ? "no-qualifying-direct-failure-detail-observed; inspect-counters-and-drops" : "direct-observer-unavailable-or-not-reached", "gameProcessObserved":cs2Observed,"directCountersObserved":resourceCountersObserved,"detailedRecords":firstFailureRecords,"droppedFirstDetail":firstFailureDropped]
         try persist(coverage,"run-summary.json")
@@ -703,7 +766,7 @@ final class RunEvidenceStore {
             for file in selected { budget -= copy(source.appendingPathComponent(file),to:fd,maximum:max(0,budget)) }
             close(fd); result[channel+".jsonl"]=path
         }
-        for name in ["run-summary.json","runtime-config.json","modules.json","graphics-summary.json","termination.json","incident.jsonl","incident-first.jsonl","incident-post-activation-first.jsonl","incident-prelaunch-first.jsonl","incident-prelaunch-wow64-first.jsonl","resource-failures-first.jsonl","source-freshness.json","system.json"] {
+        for name in ["run-summary.json","runtime-config.json","modules.json","graphics-summary.json","termination.json","incident.jsonl","incident-first.jsonl","incident-post-activation-first.jsonl","incident-prelaunch-first.jsonl","incident-prelaunch-wow64-first.jsonl","incident-prelaunch-ui-first.jsonl","resource-failures-first.jsonl","source-freshness.json","system.json"] {
             let path=destination.appendingPathComponent(name)
             let fd=open(path.path,O_WRONLY|O_CREAT|O_EXCL|O_NOFOLLOW|O_CLOEXEC,0o600); guard fd>=0 else { continue }
             let bytes=copy(source.appendingPathComponent(name),to:fd,maximum:min(max(0,budget),name=="resource-failures-first.jsonl" ? 256<<10 : 1<<20)); close(fd)
@@ -747,7 +810,11 @@ final class RunEvidenceRecorder {
         guard shared==nil else { return }; shared=try? RunEvidenceRecorder(documents:documents,bundle:bundle)
     }
     static func beginSteamLaunch(_ state:SteamLaunchState) {
-        guard let shared else{return};shared.queue.async{shared.launch=state;shared.lastLaunchWindows=Data();shared.lastLaunchViewNS=0;shared.publishLaunch()}
+        guard let shared else{return};shared.queue.async{shared.launch=state;
+#if os(iOS)
+            nativeUIWaitArm(state.appID==730 ? 1:0)
+#endif
+            shared.lastLaunchWindows=Data();shared.lastLaunchViewNS=0;shared.publishLaunch()}
     }
     static func launchView(_ values:[String:Any]) {
         guard let shared else{return};shared.queue.async{
@@ -763,7 +830,7 @@ final class RunEvidenceRecorder {
     }
     static func steamObserver(_ status:String) {
         guard ["disabled","started","timeout","reply","stopped","unavailable"].contains(status),let shared else{return}
-        shared.queue.async{shared.observerStatus=status;shared.observerNS=RunEvidenceSchema.mono();if status=="timeout"{shared.observerTimeouts+=1};shared.publishLaunch(record:false)}
+        shared.queue.async{shared.observerStatus=status;shared.observerNS=RunEvidenceSchema.mono();if status=="timeout"{shared.observerTimeouts+=1};if status=="reply"{shared.lastObserverReplyNS=shared.observerNS};shared.publishLaunch(record:false)}
     }
     private func publishLaunch(record:Bool=true) {
         guard let launch else{return};var row=launch.fields(now:RunEvidenceSchema.mono())
@@ -808,6 +875,10 @@ final class RunEvidenceRecorder {
         }
         store.sourceFreshness(["schema":RunEvidenceSchema.version,"runID":store.runID,"runStartWallUnix":store.startWallUnix,"captureNS":String(now),"clockDomain":"CLOCK_MONOTONIC","sources":rows])
     }
+    static func uiStallEligible(_ f:[String:String],pending:Bool,foreground:Bool)->Bool {
+        pending && foreground && f["native-found"]=="1" && f["attached"]=="1" && f["compositor-hidden"]=="0" &&
+        (Double(f["frame-age-ms"] ?? "") ?? -1)>=5000 && (Double(f["poll-age-ms"] ?? "") ?? -1)>=5000
+    }
     private func steamLine(_ line:String) {
         guard let event=SteamLaunchObservation.parse(line),var current=launch,current.apply(event,now:RunEvidenceSchema.mono()) else{return}
         launch=current;publishLaunch()
@@ -840,6 +911,7 @@ final class RunEvidenceRecorder {
     private var pendingTextureAPI:String?, consoleLineNumber:UInt64=0, pendingTextureLine:UInt64=0
     private var nativeSourceRead:UInt64=0, consoleSourceRead:UInt64=0, sourceOccurrence:UInt64=0
     private var lastConnectionObservation:String?
+    private var lastObserverReplyNS:UInt64=0,lastUIRequestNS:UInt64=0
     private var launch:SteamLaunchState?,observerStatus="not-observed",observerNS:UInt64=0,observerTimeouts=0
     private var sourceBounds:[String:RunLogSource]=[:]
     private var lastLaunchWindows=Data(),lastLaunchViewNS:UInt64=0
@@ -924,6 +996,7 @@ final class RunEvidenceRecorder {
             for i in 0..<n {
                 guard let (channel,r)=RunEvidenceSchema.native(Array(words[i*48..<(i+1)*48])) else { continue }
                 if r["event"] as? String == "cs2-start-observed" {
+                    nativeUIWaitArm(0)
                     if var current=launch,current.appID==730 {current.cs2Lifetime="\(r["owner"] ?? "unknown")-\(r["lease"] ?? "unknown")";current.stage="CS2-process-observed";current.waiting=false;current.observedNS=RunEvidenceSchema.mono();launch=current;publishLaunch()}
                     nativeInputWatch(words[i*48+4],words[i*48+5],UInt32(truncatingIfNeeded:words[i*48+6]))
                     process="\(r["owner"] ?? "unknown")-\(r["lease"] ?? "unknown")"; attempt=0; activated=false;phase="CS2-started-unclassified"
@@ -1152,6 +1225,31 @@ final class RunEvidenceRecorder {
             store.record("timeline",stamp(["event":event,"source":"CS2-console-line","confidence":"observed-message; not-playability-or-packet-arrival","consoleTimestamp":timestamp as Any? ?? NSNull(),"consoleClock":"original-console-wall; year-and-timezone-unverified","consoleArrival":"this-read-tick; not-original-packet-time"]))
             if event.hasPrefix("disconnect") || event == "texture-allocation-failed" { incident(event) }
             return
+        }
+        if line.contains("[startup-timeline-v1]") && line.contains("phase=directx-setup ") && line.contains("event=exit-request ") {
+            store.record("timeline",["event":"prerequisite-exit","fields":RunEvidenceSchema.fields(line,keys:["pid","creator","attempt","status","t-ms","duration-ms"]),"phase":"directx-setup","source":"fresh-native-exit-request; not-installscript-or-mirrored-text","parserArrivalNS":String(RunEvidenceSchema.mono()),"clock":"native-startup-relative-ms; original-text-clock-separate"])
+        }
+        if line.contains("[steam-progress-v1]") {
+            let f=RunEvidenceSchema.fields(line,keys:["pid","tid","hwnd","sample","frame-outcomes","contents-submitted","frame-age-ms","poll","poll-age-ms","native-found","attached","compositor-attached","compositor-hidden"])
+            let now=RunEvidenceSchema.mono()
+            var row:[String:Any]=["event":"Steam-UI-progress","fields":f,"source":"existing-window-heartbeat","parserArrivalNS":String(now),"producerTimestamp":"not-in-wire; text-log-clock-separate","launch":launch?.fields(now:now) as Any? ?? NSNull(),"endpointStatus":observerStatus,"endpointObservedNS":String(observerNS),"lastEndpointReplyNS":lastObserverReplyNS>0 ? String(lastObserverReplyNS) : NSNull()]
+            let stale=Self.uiStallEligible(f,pending:launch != nil && launch?.cs2Lifetime==nil,foreground:foreground)
+            row["eligible"]=stale;row["triggerReason"]=stale ? "attached-window-and-polling-stale-during-launch" : "not-pending-or-not-stale-attached-UI"
+            if stale && (lastUIRequestNS==0 || now-lastUIRequestNS>=5_000_000_000) {
+                lastUIRequestNS=now;var status:Int32 = -1
+#if os(iOS)
+                if let pid=UInt32(f["pid"] ?? "",radix:16),let tid=UInt32(f["tid"] ?? "",radix:16){status=nativeUIWaitRequest(pid,tid)}
+#endif
+                row["captureRequestStatus"]=status;row["captureStatusMeaning"]="0=queued 1=not-armed 2=identity-unavailable 3=no-active-producer-detail 4=busy 5=already-requested 6=cap -1=host-fixture-unavailable"
+                store.record("timeline",row);store.fact("lastPrelaunchUIStall",row);incident("prelaunch-UI-stall")
+            } else {store.record("timeline",row)}
+            return
+        }
+        if line.contains("[ui-wait-v1]") {
+            let keys:Set<String>=["owner","lease","pid","tid","native","abi","native-matched","seq","event","active","width","address","raw-address","compare","observed","compare-known","queue","copy","entry","caller","caller-rva","caller-status","srw-caller","srw-function","srw-rva","timeout","timeout-known","trigger-ns","wait-ns","native-entry-ns","query-ns","query-duration-ns","status","selections","alerts","alert-errors","api-status","waker-owner","waker-lease","waker-pid","waker-tid","waker-native","drops","wait-drops","capacity-denied"]
+            let f=RunEvidenceSchema.fields(line,keys:keys);var r:[String:Any]=["event":"prelaunch-UI-address-wait","fields":f,"source":"producer-return-context; post-resume-metadata; existing-sampler-live-native-ID-check","lockOwner":"unknown","wakeConsumption":"unverified","waitType":"RtlWaitOnAddress/NtWaitForAlertByThreadId","timeoutUnits":"signed-Windows-100ns; NULL-timeout-encoded-zero; no-timeout-policy-change","launch":launch?.fields(now:RunEvidenceSchema.mono()) as Any? ?? NSNull()]
+            for prefix in ["caller","srw"] {for module in ["ntdll.dll","libcef.dll","kernelbase.dll","kernel32.dll","steamwebhelper.exe"] where line.contains("\(prefix)-module=\(module) "){r[prefix+"Module"]=module}}
+            store.record("timeline",r);store.fact("prelaunchUIWait",r);incident(f["native-matched"]=="1" ? "prelaunch-UI-wait-detail" : "prelaunch-UI-stall");return
         }
         if line.contains("[loader-wait-v1]") || line.contains("[loader-lock-map-v1]") || line.contains("[loader-sampler-v1]") || line.contains("[prerequisite-source-v1]") || line.contains("[loader-inner-wait-v1]") || line.contains("[loader-wake-v1]") {
             let fields=RunEvidenceSchema.fields(line,keys:["owner","lease","pid","tid","owner-tid","waiter-tid","timeout-seq","capture-ns","rva","module-base","module-status","phase","phase-ns","phase-known","drops","owner-native","waiter-native","generation","base","bytes","query-ns","status","selected","selection-ns","selection-scanned","scanned","printed","limit","scan-limit","dev","ino","source-bytes","write-bytes","fd-position","mtime","observed-ns","abi","raw-lock","known","lookup-status","window","wait-seq","active","address-raw","address-host","width","compare","observed","compare-known","queue-raw","queue-host","copy-raw","copy-host","entry-raw","entry-host","caller-raw","caller-host","caller-rva","caller-status","srw-function","srw-caller-raw","srw-caller-host","srw-rva","srw-status","prepare-ns","native-entry-ns","alert-entry","selections","selection-queue","selection-copy","selection-caller","selection-native","selection-tid","selected-count","alerts","alert-errors","wake-calls-issued","alert-ns","api-status","waker-owner","waker-lease","waker-pid","waker-tid","waker-native","native","seq","event","address","raw-address","queue","raw-queue","copy","raw-copy","entry","caller","raw-caller","srw-caller","raw-srw-caller","query-elapsed-ns","capacity-denied","lock"])

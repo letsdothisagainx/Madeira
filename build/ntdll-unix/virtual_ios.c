@@ -28279,6 +28279,7 @@ NTSTATUS virtual_map_module( HANDLE mapping, void **module, SIZE_T *size, SECTIO
     }
 #ifdef WINE_IOS
     ios_trace_fixed_main_placement( *module, *size, preferred, status, &nt_name );
+    {extern void ios_process_arch_mapped(unsigned,unsigned);ios_process_arch_mapped(status,image_info->machine);}
 #endif
     if (shared_file) NtClose( shared_file );
     free( image_info );

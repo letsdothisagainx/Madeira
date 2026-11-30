@@ -29,6 +29,7 @@ STATE="$(mktemp -d)"
 python3 "$ROOT/tools/build/stage-process-lookup.py" apply "$STATE/source" --source "$WINE"
 cleanup() {
   status=$?
+  python3 "$ROOT/tools/build/stage-registration-evidence.py" restore --wine "$WINE" --backup "$STATE/registration" || exit 1
   if ! python3 "$ROOT/tools/build/stage-process-lookup.py" restore "$STATE/source"; then
     echo "Failed to restore owned process lookup overlay; backup retained at $STATE" >&2;exit 1;
   fi
@@ -36,13 +37,14 @@ cleanup() {
   exit "$status"
 }
 trap cleanup EXIT
+python3 "$ROOT/tools/build/stage-registration-evidence.py" apply --wine "$WINE" --backup "$STATE/registration"
 for config in 'build-macos:aarch64:aarch64-windows' 'build-arm64ec:arm64ec:arm64ec-windows' 'build-i386:i686:i386-windows'; do
   IFS=: read -r tree triple farm <<< "$config"
   B="$WINE/$tree"
   targets=("dlls/kernelbase/$farm/kernelbase.dll")
-  if [[ "$farm" != i386-windows ]]; then
-    targets+=("programs/regsvr32/$farm/regsvr32.exe" "programs/rundll32/$farm/rundll32.exe")
-  fi
+  targets+=("programs/regsvr32/$farm/regsvr32.exe")
+  if [[ "$farm" != i386-windows ]]; then targets+=("programs/rundll32/$farm/rundll32.exe"); fi
+  rm -f "$B/programs/regsvr32/$farm/regsvr32.o" "$B/programs/regsvr32/$farm/regsvr32.exe"
   # A restored build tree may have outputs newer than the owned source stage.
   # Invalidate only this known generated object and DLL before the patched build.
   rm -f "$B/dlls/kernelbase/$farm/process.o" "$B/dlls/kernelbase/$farm/kernelbase.dll"
@@ -58,4 +60,5 @@ for config in 'build-macos:aarch64:aarch64-windows' 'build-arm64ec:arm64ec:arm64
     mv "$ROOT/app/Madeira/$farm/$name.pending" "$ROOT/app/Madeira/$farm/$name"
   done
 done
+python3 "$ROOT/tools/build/stage-registration-evidence.py" restore --wine "$WINE" --backup "$STATE/registration"
 python3 "$ROOT/tools/check-system-programs.py" --root "$ROOT/app/Madeira" --source-root "$WINE" --write-manifest

@@ -2093,6 +2093,11 @@ static const WCHAR *get_machine_wow64_dir( WORD machine )
 }
 
 
+#ifdef WINE_IOS
+const WCHAR *ios_process_system_directory(WORD machine){return get_machine_wow64_dir(machine);}
+const char *ios_process_bundle_root(void){return dll_dir;}
+#endif
+
 /***************************************************************************
  *	is_builtin_path
  *
@@ -4176,6 +4181,8 @@ DECLSPEC_EXPORT void wine_ios_child_main( int argc, char *argv[], int child_fd_s
             madeira_child_process_started(child_peb, (unsigned)(ULONG_PTR)NtCurrentTeb()->ClientId.UniqueProcess);
             ios_startup_process_bind( (unsigned)(ULONG_PTR)NtCurrentTeb()->ClientId.UniqueProcess, child_peb );
         }
+
+        {/* Main-image observation is scoped by unix_init_startup_info. */}
 
         /* init_startup_info — reads startup info from wineserver, loads the
          * child's PE. It OVERWRITES the main_image_info global with the

@@ -121,14 +121,28 @@ static int ios_ts_read(uint64_t address,void *out,unsigned n){uint64_t off=(addr
 static int thread_info(unsigned port,int type,void *out,unsigned *n){(void)type;(void)n;((thread_identifier_info_data_t*)out)->thread_id=port+1000;return 0;}
 static unsigned long long ios_thread_process_try_observation_lease(void *p,unsigned pid){return p==(void*)10 && pid==104 ? 5:0;}
 static void md_loader_emit(const struct md_loader_state *w,const struct md_loader_state *p){(void)w;(void)p;}
+static unsigned md_ui_gate;static uint64_t md_ui_captures;
+static struct{struct md_wait_state wait;uint64_t requested;unsigned pending,matched;}md_ui_capture;
+static unsigned ui_emissions;
+static void md_ui_emit(const struct md_wait_state*w,unsigned found,uint64_t ns){if(w->native==1169 && found && ns==333)++ui_emissions;}
+
 int main(void){unsigned tcount=170,k,burst=0,tlist[170];for(k=0;k<tcount;k++)tlist[k]=k+1;
  struct madeira_loader_observation r={sizeof(r),1,1,3,769,0,769,1,0x1234};md_loader_record(r,10,5,104,0x100000+169*4096,100,1169);
  r.kind=2;r.tid=770;r.owner_tid=769;r.waiter_tid=770;md_loader_record(r,10,5,104,0x100000+170*4096,200,1170);
 #ifdef NO_OWNER_LIFETIME
  md_loader_states[0].native=0;
 #endif
+#ifdef UI_MAIN
+ memset(md_loader_states,0,sizeof(md_loader_states));memset(md_loader_waits,0,sizeof(md_loader_waits));
+ md_ui_capture.wait=(struct md_wait_state){.owner=10,.lease=5,.pid=104,.tid=769,.native=1169};md_ui_capture.pending=1;md_ui_capture.requested=333;
+ struct madeira_loader_wait_observation uirow={.size=96,.version=1,.event=2,.tid=769,.width=2,.abi=32,.flags=3};
+ md_wait_record(uirow,10,5,104,0x100000+169*4096,1169,0x7200000000ull,332);
+#endif
 '''+selection+r'''
-#ifdef NO_OWNER_LIFETIME
+#ifdef UI_MAIN
+ if(selected_n>24 || selected[0]!=168 || ui_emissions!=1)return 3;
+ puts("PASS UI main selected by matching native lifetime and lease without loader ownership; same 64 capture ceiling");
+#elif defined(NO_OWNER_LIFETIME)
  if(selected_n>24 || selected[0]!=169)return 3;
 #else
  if(selected_n>24 || selected[0]!=168 || selected[1]!=169)return 3;
@@ -143,7 +157,7 @@ int main(void){unsigned tcount=170,k,burst=0,tlist[170];for(k=0;k<tcount;k++)tli
  return 0;}
 '''
  (d/'select.c').write_text(code)
- for flags in [[],['-DNO_OWNER_LIFETIME']]:
+ for flags in [[],['-DNO_OWNER_LIFETIME'],['-DUI_MAIN']]:
   subprocess.run([os.environ.get('CC','cc'),'-std=gnu11',*flags,'-I'+str(ROOT/'build/ntdll-unix'),str(d/'select.c'),'-o',str(d/'select')],check=True);subprocess.run([str(d/'select')],check=True)
 assert 'printed<64' in server and 'k<1024' in server and 'selected_n<8' in server and 'newest_id[16]' in server
 assert 'waits[j].native==identity.thread_id' in server and 'phases[j].native==identity.thread_id' in server

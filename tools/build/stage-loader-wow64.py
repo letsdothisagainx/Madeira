@@ -12,6 +12,7 @@ def stage(sources):
  anchor='NTSTATUS WINAPI wow64_NtSetInformationProcess( UINT *args )\n'
  helper='''#include "madeira_loader_progress.h"
 DECLSPEC_ALIGN(8) ULONGLONG MadeiraLoaderBridgeABIV1=0x4d4c420100280060ull;
+DECLSPEC_ALIGN(8) ULONGLONG MadeiraRegistrationBridgeABIV1=0x4d52420100400001ull;
 /* get_ptr has already translated the record buffer. Embedded pointers still
  * belong to the guest namespace; never forward them as native addresses. */
 NTSTATUS WINAPI MadeiraLoaderObservationForwardV1(HANDLE handle,PROCESSINFOCLASS class,const void *ptr,ULONG len)
@@ -42,7 +43,7 @@ NTSTATUS WINAPI MadeiraLoaderObservationForwardV1(HANDLE handle,PROCESSINFOCLASS
         memcpy(&row,ptr,sizeof(row));
         if(row.size!=sizeof(row) || row.version!=1 || row.abi!=32 ||
            row.tid!=(unsigned)(ULONG_PTR)NtCurrentTeb()->ClientId.UniqueThread ||
-           row.event<1 || row.event>6 || row.flags>1 ||
+           row.event<1 || row.event>8 || row.flags>3 ||
            row.address>0xffffffffull || row.queue>0xffffffffull || row.copy>0xffffffffull ||
            row.caller>0xffffffffull || row.entry>0xffffffffull)return STATUS_INVALID_PARAMETER;
         row.address=(ULONG_PTR)guest_ptr32((ULONG)row.address);
@@ -50,6 +51,15 @@ NTSTATUS WINAPI MadeiraLoaderObservationForwardV1(HANDLE handle,PROCESSINFOCLASS
         row.copy=(ULONG_PTR)guest_ptr32((ULONG)row.copy);
         row.caller=(ULONG_PTR)guest_ptr32((ULONG)row.caller);
         row.entry=(ULONG_PTR)guest_ptr32((ULONG)row.entry);
+        return NtSetInformationProcess(handle,class,&row,sizeof(row));
+    }
+    if((unsigned)class==MADEIRA_REGISTRATION_CLASS)
+    {
+        struct madeira_registration_observation row;
+        if(len!=sizeof(row))return STATUS_INFO_LENGTH_MISMATCH;
+        memcpy(&row,ptr,sizeof(row));
+        if(row.size!=64 || row.version!=1 || row.event<1 || row.event>6 || row.flags>1 ||
+           row.tid!=(unsigned)(ULONG_PTR)NtCurrentTeb()->ClientId.UniqueThread)return STATUS_INVALID_PARAMETER;
         return NtSetInformationProcess(handle,class,&row,sizeof(row));
     }
     return STATUS_INVALID_INFO_CLASS;
@@ -63,9 +73,10 @@ NTSTATUS WINAPI MadeiraLoaderObservationForwardV1(HANDLE handle,PROCESSINFOCLASS
     {
     case (PROCESSINFOCLASS)MADEIRA_LOADER_PROGRESS_CLASS:
     case (PROCESSINFOCLASS)MADEIRA_LOADER_WAIT_CLASS:
+    case (PROCESSINFOCLASS)MADEIRA_REGISTRATION_CLASS:
         return MadeiraLoaderObservationForwardV1(handle,class,ptr,len);
 ''',1)
- out[FILES[0]]=s;out[FILES[1]]+='\n@ extern -private MadeiraLoaderBridgeABIV1\n@ stdcall -private MadeiraLoaderObservationForwardV1(ptr long ptr long)\n';return out
+ out[FILES[0]]=s;out[FILES[1]]+='\n@ extern -private MadeiraLoaderBridgeABIV1\n@ extern -private MadeiraRegistrationBridgeABIV1\n@ stdcall -private MadeiraLoaderObservationForwardV1(ptr long ptr long)\n';return out
 
 def sha(b):return hashlib.sha256(b).hexdigest()
 def apply(wine,backup):
@@ -76,7 +87,7 @@ def apply(wine,backup):
  backup.mkdir(parents=True,exist_ok=True)
  for p,b in before.items():
   f=backup/p;f.parent.mkdir(parents=True,exist_ok=True);f.write_bytes(b)
- header=(ROOT/'build/ntdll-unix/loader_progress_abi.h').read_bytes()
+ header=(ROOT/'build/ntdll-unix/loader_progress_abi.h').read_bytes()+b'\n'+(ROOT/'build/ntdll-unix/registration_observation.h').read_bytes()
  (backup/'manifest.json').write_text(json.dumps({'files':{p:[sha(before[p]),sha(after[p])] for p in FILES},'header':sha(header)}))
  (wine/HEADER).write_bytes(header)
  for p,b in after.items():(wine/p).write_bytes(b)

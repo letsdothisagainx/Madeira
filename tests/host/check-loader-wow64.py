@@ -38,10 +38,12 @@ static struct{struct{HANDLE UniqueThread;}ClientId;}teb={{(HANDLE)0x214}};
 static uintptr_t wow_guest_base=0x7200000000ull;
 static void*guest_ptr32(ULONG p){return p?(void*)(wow_guest_base+p):NULL;}
 #include "loader_progress_abi.h"
+#include "registration_observation.h"
 static unsigned calls;static struct madeira_loader_observation received;
 static struct madeira_loader_wait_observation detail;
+static struct madeira_registration_observation registration;
 static NTSTATUS NtSetInformationProcess(HANDLE h,PROCESSINFOCLASS c,void*p,unsigned n){CHECK(h==NtCurrentProcess());calls++;
- if(c==MADEIRA_LOADER_PROGRESS_CLASS){CHECK(n==40);memcpy(&received,p,n);}else{CHECK(c==MADEIRA_LOADER_WAIT_CLASS&&n==96);memcpy(&detail,p,n);}return 0x102u;}
+ if(c==MADEIRA_LOADER_PROGRESS_CLASS){CHECK(n==40);memcpy(&received,p,n);}else if(c==MADEIRA_REGISTRATION_CLASS){CHECK(n==64);memcpy(&registration,p,n);}else{CHECK(c==MADEIRA_LOADER_WAIT_CLASS&&n==96);memcpy(&detail,p,n);}return 0x102u;}
 '''
 POST=r'''
 int main(void){
@@ -60,7 +62,11 @@ int main(void){
  CHECK(detail.address==0x7279924102ull&&detail.queue==0x72fffa0000ull&&detail.copy==0x72fff90000ull&&detail.caller==0x72fff41234ull&&detail.entry==0x7213340000ull);
  CHECK(detail.compare_value==2&&detail.observed_value==2&&q.address==0x79924102&&calls==2);
  q.caller=0x100000000ull;CHECK(MadeiraLoaderObservationForwardV1(NtCurrentProcess(),MADEIRA_LOADER_WAIT_CLASS,&q,96)==STATUS_INVALID_PARAMETER);
- CHECK(calls==2);puts("PASS actual WOW64 forwarding: 40/96-byte records, live-window pointer conversion, numeric payload unchanged, identity/version/length rejection and actual native status");return 0;}
+ CHECK(calls==2);
+ struct madeira_registration_observation rr={.size=64,.version=1,.event=1,.tid=0x214,.build_machine=0x14c,.status=0xc000007b,.error=193};
+ CHECK(MadeiraLoaderObservationForwardV1(NtCurrentProcess(),MADEIRA_REGISTRATION_CLASS,&rr,64)==0x102u && registration.status==0xc000007b && registration.build_machine==0x14c && registration.error==193 && calls==3);
+ rr.tid=0x220;CHECK(MadeiraLoaderObservationForwardV1(NtCurrentProcess(),MADEIRA_REGISTRATION_CLASS,&rr,64)==STATUS_INVALID_PARAMETER&&calls==3);
+ puts("PASS actual WOW64 forwarding: 40/96-byte records, live-window pointer conversion, numeric payload unchanged, identity/version/length rejection and actual native status");return 0;}
 '''
 with tempfile.TemporaryDirectory(prefix='loader-wow64-metadata-') as temp:
  d=Path(temp)

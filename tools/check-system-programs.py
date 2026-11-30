@@ -10,6 +10,7 @@ import json
 from pathlib import Path
 import struct
 import zipfile
+import runpy
 
 FARMS={'aarch64-windows':0xaa64,'arm64ec-windows':0x8664,'i386-windows':0x14c}
 PROGRAMS=('regsvr32','rundll32')
@@ -149,6 +150,9 @@ def source_inputs(source):
             if path.is_file() and (path.name=='Makefile.in' or path.suffix in('.c','.h','.rc','.in')):
                 result[path.relative_to(source).as_posix()]=digest(read(path,2<<20))
         assert 'programs/'+program+'/'+program+'.c' in result,'stock program source missing'
+    repo=Path(__file__).resolve().parents[1]
+    for p in ('tools/build/stage-registration-evidence.py','build/ntdll-unix/registration_observation.h','build/wine-pe/build-system-programs.sh'):
+        result['overlay/'+p]=digest(read(repo/p,2<<20))
     return result
 
 
@@ -171,6 +175,9 @@ def check(root,source=None,write=False,app=None,ipa=None):
         kernelbase=read(root/farm/'kernelbase.dll')
         inspect(kernelbase,farm)
         assert MARKER in kernelbase,f'stale {farm} failed-image attribution'
+    for farm in FARMS:
+        runpy.run_path(str(Path(__file__).with_name('check-io-abi-package.py')))['fex_arena_exports'](
+            read(root/farm/'regsvr32.exe'),data_exports={b'MadeiraRegistrationABIV1':0x4d52470100400001},require_arena=False,allow_pe32=True)
     if write:
         assert source is not None,'source tree required for build provenance'
         path=root/MANIFEST;pending=path.with_suffix('.json.pending')

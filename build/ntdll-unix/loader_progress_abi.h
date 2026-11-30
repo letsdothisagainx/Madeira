@@ -56,10 +56,31 @@ static int madeira_wait_known(const void *address)
     for(i=0;i<4;i++)if(address && ReadPointerAcquire(&madeira_wait_addresses[i])==address)return 1;
     return 0;
 }
+
+extern ULONG MadeiraUIWaitThreadV1;
+#ifdef __i386__
+/* Guest32 observer data is ordinary private RW memory, outside the native
+ * executable pool. No new writer/protection contract is introduced. */
+static int madeira_wait_ui_thread(void)
+{ return MadeiraUIWaitThreadV1 && MadeiraUIWaitThreadV1==(ULONG)(ULONG_PTR)NtCurrentTeb()->ClientId.UniqueThread; }
+static void madeira_wait_ui_initialize(void)
+{
+    const UNICODE_STRING *name=&NtCurrentTeb()->Peb->ProcessParameters->ImagePathName;
+    static const char want[]="steamwebhelper.exe";unsigned i,start=0,n=name->Length/sizeof(WCHAR);
+    if(!name->Buffer || n>32768)return;
+    for(i=0;i<n;i++)if(name->Buffer[i]=='/'||name->Buffer[i]=='\\')start=i+1;
+    for(i=0;start+i<n && want[i];i++){WCHAR c=name->Buffer[start+i];if(c>='A'&&c<='Z')c+=32;if(c!=want[i])return;}
+    if(start+i==n && !want[i])MadeiraUIWaitThreadV1=(ULONG)(ULONG_PTR)NtCurrentTeb()->ClientId.UniqueThread;
+}
+#else
+static int madeira_wait_ui_thread(void){return 0;}
+static void madeira_wait_ui_initialize(void){}
+#endif
 static void madeira_wait_srw(const void *address,unsigned function,const void *caller)
 {
     struct madeira_loader_wait_observation row={0};
-    if(!madeira_loader_owned())return;
+    if(!madeira_loader_owned() && !madeira_wait_ui_thread())return;
+    if(madeira_wait_ui_thread())row.flags=2;
     row.event=4;row.function=function;row.address=(ULONG_PTR)address;row.caller=(ULONG_PTR)caller;
     madeira_wait_send(&row);
 }

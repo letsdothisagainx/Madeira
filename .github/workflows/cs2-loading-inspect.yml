@@ -44,6 +44,10 @@ jobs:
           python3 tests/host/check-cs2-fresh-subcommit.py
           python3 tests/host/check-loader-thread-cleanup.py
           python3 tests/host/check-loader-wow64.py
+          python3 tests/host/check-process-machine-selection.py
+          python3 tests/host/check-registration-program-behavior.py
+          python3 tests/host/check-native-registration-tools.py
+          python3 tests/host/check-system-program-build.py
           python3 tests/host/check-loader-wait-evidence.py
           python3 tests/host/check-loader-wow-module.py
           python3 tests/host/check-fex-alias-registration.py

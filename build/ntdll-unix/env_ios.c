@@ -2455,7 +2455,14 @@ void unix_init_startup_info(void)
     free( env );
     free( info );
 
+#ifdef WINE_IOS
+    extern void ios_process_arch_map_scope(unsigned,unsigned,unsigned);
+    ios_process_arch_map_scope(1,STATUS_PENDING,0);
+#endif
     status = load_main_exe( &nt_name, machine, &module );
+#ifdef WINE_IOS
+    ios_process_arch_map_scope(0,status,NT_SUCCESS(status)?main_image_info.Machine:0);
+#endif
     if (!NT_SUCCESS(status))
     {
         MESSAGE( "wine: failed to start %s: %x\n", debugstr_us(&params->ImagePathName), status );

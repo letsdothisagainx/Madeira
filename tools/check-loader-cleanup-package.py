@@ -11,7 +11,7 @@ FARMS={'aarch64-windows':'aarch64','arm64ec-windows':'arm64ec','i386-windows':'i
 FUNCTIONS={'LdrShutdownThread':'loader.o','RtlWaitOnAddress':'sync.o'}
 OWNED=('tools/build/stage-loader-thread-cleanup.py','tools/build/stage-loader-wow64.py',
  'tools/build/stage-native-counter-writes.py','tools/build/stage-wait-address-lifetime.py',
- 'build/ntdll-unix/loader_progress_abi.h','tools/build/build-wow64-io.sh','build/wine-pe/build-ntdll.sh',
+ 'build/ntdll-unix/loader_progress_abi.h','build/ntdll-unix/registration_observation.h','tools/build/build-wow64-io.sh','build/wine-pe/build-ntdll.sh',
  'tools/build/stage-io-status-abi.py','build/ntdll-unix/io-status-abi.patch',
  'tools/check-loader-cleanup-package.py','tools/check-io-abi-package.py','tools/check-native-srw-code.py',
  'tools/check-security-compat-package.py','tools/check-system-programs.py')
@@ -23,7 +23,9 @@ def check(data,bridge=False):
  name=b'MadeiraLoaderBridgeABIV1' if bridge else b'MadeiraLoaderCleanupABIV1'
  magic=0x4d4c420100280060 if bridge else 0x4d4c430100000001
  gate['fex_arena_exports'](data,data_exports={name:magic},require_arena=False,allow_pe32=not bridge)
- if bridge:native.Image(data,'aarch64-windows',required_export='MadeiraLoaderObservationForwardV1')
+ if bridge:
+  native.Image(data,'aarch64-windows',required_export='MadeiraLoaderObservationForwardV1')
+  gate['fex_arena_exports'](data,data_exports={b'MadeiraRegistrationBridgeABIV1':0x4d52420100400001},require_arena=False)
 
 def inputs(repo):
  repo=Path(repo);result={p:code.digest(code.read(repo/p,2<<20)) for p in OWNED}

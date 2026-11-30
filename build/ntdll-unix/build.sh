@@ -87,6 +87,9 @@ if [ "${1:-}" = "--syntax-only-core" ]; then
         --revision "${GITHUB_SHA:-$(git -C "$REPO_ROOT" rev-parse HEAD)}"
     compile_one "$BUILD_DIR/virtual_ios.c" "virtual" -fsyntax-only -include "$OBJ_DIR/native-provenance.generated.h"
     compile_one "$BUILD_DIR/server_ios.c" "server" -fsyntax-only
+    compile_one "$BUILD_DIR/process_ios.c" "process" -fsyntax-only
+    compile_one "$BUILD_DIR/loader_ios.c" "loader" -fsyntax-only
+    compile_one "$BUILD_DIR/env_ios.c" "env" -fsyntax-only
     exit 0
 fi
 

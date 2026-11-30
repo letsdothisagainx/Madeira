@@ -18,10 +18,11 @@ import shutil
 import subprocess
 import tempfile
 import uuid
+import runpy
 
 ROOT = Path(__file__).resolve().parents[2]
 PRODUCTION = ROOT / 'wine/programs/regsvr32/regsvr32.c'
-SOURCE = PRODUCTION.read_text()
+SOURCE = runpy.run_path(str(ROOT/'tools/build/stage-registration-evidence.py'))['stage'](PRODUCTION.read_text())
 
 
 def function(signature):
@@ -33,6 +34,8 @@ functions = '\n'.join(function(signature) for signature in (
     'static void WINAPIV output_write(', 'static VOID *LoadProc(',
     'static int RegisterDll(', 'static int UnregisterDll(', 'static int InstallDll(',
     'static WCHAR *parse_command_line(', 'int __cdecl wmain('))
+functions = "static void madeira_registration_note(unsigned e,unsigned m,const WCHAR*d,unsigned p,unsigned t,unsigned x,unsigned f){(void)e;(void)m;(void)d;(void)p;(void)t;(void)x;(void)f;}\n" + functions
+
 typedefs = SOURCE[SOURCE.index('typedef HRESULT (WINAPI *DLLREGISTER)'):
                   SOURCE.index('static BOOL Silent;')]
 

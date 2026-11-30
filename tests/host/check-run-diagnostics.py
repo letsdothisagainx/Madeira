@@ -234,6 +234,11 @@ import Glibc
             store.record("timeline",["event":"loader-owned-address-wait","abi":32,"owner":"0x7200310000","lease":7,"fixture":"Run30-current-process"])
             store.record("timeline",["event":"loader-lock-timeout","abi":32,"ownerTID":"0214","waiterTID":"009c"])
             store.incident("prelaunch-wow64-loader-wait")
+            store.record("timeline",["event":"Steam-UI-progress","fixture":"stalled-before-prompt"])
+            store.incident("prelaunch-UI-stall")
+            store.record("timeline",["event":"prelaunch-UI-address-wait","fixture":"producer-without-loader-owner"])
+            store.incident("prelaunch-UI-wait-detail")
+            let uiFirst=try Data(contentsOf:store.directory.appendingPathComponent("incident-prelaunch-ui-first.jsonl"))
             let wowFirst=try Data(contentsOf:store.directory.appendingPathComponent("incident-prelaunch-wow64-first.jsonl"))
             store.record("timeline",["event":"remote-activated"])
             store.record("thread-frame-memory",["event":"main-progress","fixture":"first-remote-stall"])
@@ -255,6 +260,9 @@ import Glibc
             let wowBytes=try Data(contentsOf:wowSnapshot)
             assert(wowFirst==wowBytes && wowBytes.count<=128<<10)
             structured[prefix+"incident-prelaunch-wow64-first.jsonl"]=wowSnapshot
+            let uiSnapshot=snapshot["incident-prelaunch-ui-first.jsonl"]!
+            let uiSnapshotBytes=try Data(contentsOf:uiSnapshot);assert(uiFirst==uiSnapshotBytes && uiSnapshotBytes.count<=128<<10)
+            structured[prefix+"incident-prelaunch-ui-first.jsonl"]=uiSnapshot
         }
         let archive = try RunDiagnostics.export(documents: documents, temporaryDirectory: output, bundleInfo: info, evidenceFiles:structured)
         // Small line/byte quotas must retain both provenance/start and the
@@ -386,6 +394,13 @@ with tempfile.TemporaryDirectory(prefix='madeira-run-export-') as temporary:
                     assert not any(row.get('event') in ('remote-activated','later-disconnect') for row in wow_records)
                     wow_source = next(row for row in json.loads(archive.read('manifest.json'))['sources'] if row['source'] == wow)
                     assert wow_source['bytes'] == len(archive.read(wow)) <= 128<<10
+                    ui = prefix + 'incident-prelaunch-ui-first.jsonl'
+                    ui_records = [json.loads(line) for line in archive.read(ui).splitlines()]
+                    assert ui_records and all(row['runID'] == run for row in ui_records)
+                    assert any(row.get('event') == 'prelaunch-UI-address-wait' for row in ui_records)
+                    assert not any(row.get('event') == 'later-disconnect' for row in ui_records)
+                    ui_source = next(row for row in json.loads(archive.read('manifest.json'))['sources'] if row['source'] == ui)
+                    assert ui_source['bytes'] == len(archive.read(ui)) <= 128<<10
                     name = prefix + 'incident-post-activation-first.jsonl'
                     assert name in archive.namelist(), 'dedicated first stall omitted by final ZIP exporter'
                     records = [json.loads(line) for line in archive.read(name).splitlines()]

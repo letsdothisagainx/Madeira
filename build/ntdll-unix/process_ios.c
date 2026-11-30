@@ -343,6 +343,61 @@ static unsigned int get_pe_file_info( OBJECT_ATTRIBUTES *attr, UNICODE_STRING *n
 }
 
 
+#ifdef WINE_IOS
+#include "process_machine_policy.h"
+/* Resolve only a real Wine executable in a canonical system directory. The
+ * selected file is reopened and queried before server creation or TEB/PEB
+ * allocation. Neither caller-owned parameters nor installed links are changed. */
+static NTSTATUS ios_select_process_image(OBJECT_ATTRIBUTES *attr,UNICODE_STRING *nt_name,char **unix_name,
+                                        HANDLE *handle,struct pe_image_info *info,USHORT machine,unsigned *branch)
+{
+    extern const WCHAR *ios_process_system_directory(WORD);
+    extern const char *ios_process_bundle_root(void);
+    const char *dll_dir=ios_process_bundle_root();
+    unsigned i,len=attr->ObjectName->Length/sizeof(WCHAR),start=0;char basename[128];
+    int system_path=0;enum loadorder order=get_load_order(attr->ObjectName);
+    for(i=0;i<supported_machines_count;i++) {
+        const WCHAR *dir=ios_process_system_directory(supported_machines[i]);unsigned n=dir?wcslen(dir):0;
+        if(n && len>n && !wcsnicmp(attr->ObjectName->Buffer,dir,n)) {start=n;system_path=1;break;}
+    }
+    if(system_path) {
+        if(len-start>=sizeof(basename))system_path=0;
+        else {for(i=start;i<len;i++){WCHAR c=attr->ObjectName->Buffer[i];
+            if(c>127 || c=='/' || c=='\\' || c==':' || c==0){system_path=0;break;}
+            basename[i-start]=(c>='A'&&c<='Z')?c+32:c;}
+            basename[len-start]=0;
+            if(len-start<5 || strcmp(basename+len-start-4,".exe"))system_path=0;
+        }
+    }
+    *branch=ios_machine_selection(info->machine,info->is_hybrid,machine,
+        info->image_flags&IMAGE_FLAGS_ComPlusNativeReady,info->wine_builtin,
+        (info->image_charact&IMAGE_FILE_EXECUTABLE_IMAGE) && !(info->image_charact&IMAGE_FILE_DLL),
+        system_path,order==LO_DISABLED,order==LO_NATIVE);
+    if(*branch==IOS_MACHINE_KEEP)return STATUS_SUCCESS;
+    if(*branch!=IOS_MACHINE_BUNDLE)return order==LO_DISABLED ? STATUS_DLL_NOT_FOUND:STATUS_NOT_SUPPORTED;
+    char *file=NULL,*selected_unix=NULL;WCHAR *input=NULL;UNICODE_STRING input_name,selected_name={0};
+    struct pe_image_info selected;HANDLE selected_handle=0;OBJECT_ATTRIBUTES selected_attr;
+    NTSTATUS status;
+    const char *farm=ios_machine_bundle_farm(machine);
+    if(!dll_dir || asprintf(&file,"%s%s/%s",dll_dir,farm,basename)<0)return STATUS_NO_MEMORY;
+    status=unix_to_nt_file_name(file,&input,FILE_OPEN);free(file);
+    if(status){free(input);return status;}
+    init_unicode_string(&input_name,input);
+    InitializeObjectAttributes(&selected_attr,&input_name,OBJ_CASE_INSENSITIVE,0,NULL);
+    status=get_pe_file_info(&selected_attr,&selected_name,&selected_unix,&selected_handle,&selected);
+    free(input);
+    if(!status && (!selected.wine_builtin || !(selected.image_charact&IMAGE_FILE_EXECUTABLE_IMAGE) ||
+        (selected.image_charact&IMAGE_FILE_DLL) || !ios_machine_image_compatible(selected.machine,selected.is_hybrid,machine,0)))
+        status=STATUS_NOT_SUPPORTED;
+    if(status){if(selected_handle)NtClose(selected_handle);free(selected_name.Buffer);free(selected_unix);return status;}
+    if(*handle)NtClose(*handle);free(nt_name->Buffer);free(*unix_name);
+    *handle=selected_handle;*nt_name=selected_name;*unix_name=selected_unix;*info=selected;
+    attr->ObjectName=nt_name; /* startup path, open handle and image information agree */
+    return STATUS_SUCCESS;
+}
+#endif
+
+
 /***********************************************************************
  *           get_env_size
  */
@@ -443,12 +498,36 @@ extern _Thread_local int wine_ios_exit_initialized;
 
 #include "steam_handoff.h"
 
+
+#include "run_evidence.h"
+#include "registration_observation.h"
+struct ios_process_arch {uint64_t token,parent_owner,parent_lease;unsigned parent_pid,parent_tid,pid,tid,requested,original,selected,effective,branch,explicit,server;};
+static uint64_t ios_arch_sequence;
+_Thread_local struct ios_process_arch ios_child_arch;
+static _Thread_local unsigned ios_arch_mapping_scope;
+static void ios_arch_emit(const struct ios_process_arch *a,unsigned event,unsigned status,unsigned final)
+{
+    if(!a->token)return;
+    struct ios_evidence_record r={{0}};TEB *t=NtCurrentTeb();uint64_t native=0;
+    extern unsigned long long ios_thread_process_try_observation_lease(void *,unsigned);
+    if(t && t->Peb){r.w[4]=(uintptr_t)t->Peb;r.w[6]=(uintptr_t)t->ClientId.UniqueProcess;r.w[7]=(uintptr_t)t->ClientId.UniqueThread;r.w[5]=ios_thread_process_try_observation_lease(t->Peb,r.w[6]);}
+    pthread_threadid_np(NULL,&native);r.w[8]=native;r.w[1]=18;
+    r.w[9]=a->token;r.w[10]=event;r.w[11]=a->parent_owner;r.w[12]=a->parent_lease;
+    r.w[13]=a->parent_pid;r.w[14]=a->parent_tid;r.w[15]=a->pid;r.w[16]=a->tid;
+    r.w[17]=a->requested;r.w[18]=a->original;r.w[19]=a->selected;r.w[20]=a->effective;
+    r.w[21]=a->branch;r.w[22]=status;r.w[23]=final;r.w[24]=a->explicit;r.w[25]=a->server;ios_evidence_emit(&r);
+}
+void ios_process_arch_mapped(unsigned status,unsigned machine){if(ios_arch_mapping_scope)ios_arch_emit(&ios_child_arch,3,status,machine);}
+void ios_process_arch_map_scope(unsigned on,unsigned status,unsigned machine){ios_arch_mapping_scope=on;if(!on)ios_arch_emit(&ios_child_arch,6,status,machine);}
+
 struct ios_child_args {
     int socketfd;
     int unixdir;
     char **argv;
     int argc;
     struct pe_image_info pe_info;
+    USHORT effective_machine;
+    struct ios_process_arch arch;
     struct ios_child_token slot;
 };
 
@@ -472,13 +551,14 @@ static void *ios_child_thread_entry( void *arg )
 {
     struct ios_child_args *args = arg;
     ios_current_child = args->slot;
+    ios_child_arch=args->arch;
 
     /* An IL-only .NET image without 32BITREQUIRED runs as a native process: the
      * server and exec_wineloader both promote it, so it must not get a guest
      * window either.  With one, the process is 64-bit to everyone but lives in
      * 32-bit furniture, and wow64.dll faults on the PEB32 nobody built. */
-    ios_child_main_machine = (args->pe_info.image_flags & IMAGE_FLAGS_ComPlusNativeReady)
-                             ? native_machine : args->pe_info.machine;
+    ios_child_main_machine = args->effective_machine;
+    ios_arch_emit(&ios_child_arch,2,STATUS_PENDING,0);
 
     /* Use dprintf for early logging — ERR requires TEB which isn't set up yet */
     dprintf(STDERR_FILENO, "[Wine child thread] ENTRY: fd=%d, argc=%d, exe=%s\n",
@@ -567,7 +647,7 @@ static void *ios_child_thread_entry( void *arg )
 #endif
 
 static NTSTATUS spawn_process( const RTL_USER_PROCESS_PARAMETERS *params, int socketfd,
-                               int unixdir, char *winedebug, const struct pe_image_info *pe_info, unsigned child_pid )
+                               int unixdir, char *winedebug, const struct pe_image_info *pe_info, USHORT effective_machine, unsigned child_pid, const void *arch_context )
 {
 #ifdef WINE_IOS
     /* iOS: create a thread instead of fork+exec */
@@ -596,6 +676,8 @@ static NTSTATUS spawn_process( const RTL_USER_PROCESS_PARAMETERS *params, int so
     args->argv = argv;
     args->argc = argc;
     args->pe_info = *pe_info;
+    args->effective_machine = effective_machine;
+    args->arch=*(const struct ios_process_arch *)arch_context;
     {
         extern void *ios_session_peb_get(void);
         TEB *creator = NtCurrentTeb();
@@ -1633,6 +1715,8 @@ NTSTATUS WINAPI NtCreateUserProcess( HANDLE *process_handle_ptr, HANDLE *thread_
     WCHAR *cs2_texture_env = NULL;
     BOOL htmlipc_redirected = FALSE;
     uint32_t startup_timing = 0;
+    unsigned requested_machine=0,requested_present=0,original_machine=0,machine_branch=0;
+    struct ios_process_arch arch={0};
 #endif
 
     if (thread_flags & THREAD_CREATE_FLAGS_HIDE_FROM_DEBUGGER)
@@ -1671,6 +1755,9 @@ NTSTATUS WINAPI NtCreateUserProcess( HANDLE *process_handle_ptr, HANDLE *thread_
             break;
         case PS_ATTRIBUTE_MACHINE_TYPE:
             machine = ps_attr->Attributes[i].Value;
+#ifdef WINE_IOS
+            requested_machine=machine;requested_present=1;
+#endif
             break;
         default:
             if (ps_attr->Attributes[i].Attribute & PS_ATTRIBUTE_INPUT)
@@ -2550,6 +2637,14 @@ NTSTATUS WINAPI NtCreateUserProcess( HANDLE *process_handle_ptr, HANDLE *thread_
             machine = ios_cur_image_info()->Machine;
     }
 #ifdef WINE_IOS
+    original_machine=pe_info.machine;
+    arch.token=__atomic_add_fetch(&ios_arch_sequence,1,__ATOMIC_RELAXED);
+    arch.requested=requested_machine;arch.explicit=requested_present;arch.original=original_machine;arch.server=machine;
+    arch.parent_owner=(uintptr_t)NtCurrentTeb()->Peb;arch.parent_pid=HandleToULong(NtCurrentTeb()->ClientId.UniqueProcess);arch.parent_tid=HandleToULong(NtCurrentTeb()->ClientId.UniqueThread);
+    {extern unsigned long long ios_thread_process_try_observation_lease(void *,unsigned);arch.parent_lease=ios_thread_process_try_observation_lease((void *)(uintptr_t)arch.parent_owner,arch.parent_pid);}
+    status=ios_select_process_image(&attr,&nt_name,&unix_name,&file_handle,&pe_info,machine,&machine_branch);
+    arch.selected=pe_info.machine;arch.effective=ios_machine_process_identity(pe_info.machine,machine,pe_info.image_flags&IMAGE_FLAGS_ComPlusNativeReady,native_machine);arch.branch=machine_branch;
+    ios_arch_emit(&arch,1,status,0);if(status)goto done;
     /* a 32-bit child is about to need a guest window (see ios_wow_session_arm) */
     if (machine == IMAGE_FILE_MACHINE_I386 && !(pe_info.image_flags & IMAGE_FLAGS_ComPlusNativeReady))
         ios_wow_session_arm();
@@ -2678,7 +2773,19 @@ NTSTATUS WINAPI NtCreateUserProcess( HANDLE *process_handle_ptr, HANDLE *thread_
 
     /* create the child process */
 
-    if ((status = spawn_process( params, socketfd[0], unixdir, winedebug, &pe_info, HandleToULong(id.UniqueProcess) ))) goto done;
+    if ((status = spawn_process( params, socketfd[0], unixdir, winedebug, &pe_info,
+#ifdef WINE_IOS
+          ios_machine_process_identity(pe_info.machine,machine,pe_info.image_flags&IMAGE_FLAGS_ComPlusNativeReady,native_machine),
+#else
+          machine,
+#endif
+          HandleToULong(id.UniqueProcess),
+#ifdef WINE_IOS
+          (arch.pid=HandleToULong(id.UniqueProcess),arch.tid=HandleToULong(id.UniqueThread),&arch)
+#else
+          NULL
+#endif
+          ))) goto done;
 
     close( socketfd[0] );
     socketfd[0] = -1;
@@ -2783,6 +2890,7 @@ NTSTATUS WINAPI NtCreateUserProcess( HANDLE *process_handle_ptr, HANDLE *thread_
 done:
 #ifdef WINE_IOS
     ios_startup_process_returned( startup_timing, status, status == STATUS_SUCCESS );
+    ios_arch_emit(&arch,4,status,0);
 #endif
     if (file_handle) NtClose( file_handle );
     if (process_info) NtClose( process_info );
@@ -4761,6 +4869,22 @@ NTSTATUS WINAPI NtSetInformationProcess( HANDLE handle, PROCESSINFOCLASS class, 
     switch (class)
     {
 #ifdef WINE_IOS
+    case (PROCESSINFOCLASS)MADEIRA_REGISTRATION_CLASS:
+    {
+        struct madeira_registration_observation row;
+        if(handle!=GetCurrentProcess())return STATUS_INVALID_HANDLE;
+        if(!info || size!=sizeof(row))return STATUS_INFO_LENGTH_MISMATCH;
+        memcpy(&row,info,sizeof(row));
+        if(row.size!=sizeof(row) || row.version!=1 || row.event<1 || row.event>6 || row.flags>1 || row.module>7 ||
+           row.tid!=HandleToULong(NtCurrentTeb()->ClientId.UniqueThread))return STATUS_INVALID_PARAMETER;
+        struct ios_evidence_record r={{0}};uint64_t native=0;TEB *t=NtCurrentTeb();
+        extern unsigned long long ios_thread_process_try_observation_lease(void *,unsigned);
+        r.w[1]=19;r.w[4]=(uintptr_t)t->Peb;r.w[6]=HandleToULong(t->ClientId.UniqueProcess);r.w[7]=row.tid;
+        r.w[5]=ios_thread_process_try_observation_lease(t->Peb,r.w[6]);pthread_threadid_np(NULL,&native);r.w[8]=native;
+        r.w[9]=row.event;r.w[10]=row.build_machine;r.w[11]=row.requested;r.w[12]=row.status;r.w[13]=row.error;r.w[14]=row.module;
+        r.w[15]=row.child_pid;r.w[16]=row.child_tid;r.w[17]=row.exit_code;r.w[18]=row.flags;
+        ios_evidence_emit(&r);return STATUS_SUCCESS;
+    }
     case (PROCESSINFOCLASS)0x4d4c4702u:
     {
         extern NTSTATUS ios_loader_wait_observe(const void *,unsigned);

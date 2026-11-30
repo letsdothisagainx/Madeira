@@ -29,7 +29,10 @@ a='static struct{void*Instrumentation[12];struct{void*UniqueThread;}ClientId;}te
 b='''typedef unsigned long long ULONGLONG;typedef unsigned PROCESSINFOCLASS;
 typedef struct{HANDLE OwningThread;}RTL_CRITICAL_SECTION;
 static RTL_CRITICAL_SECTION loader_lock={(HANDLE)4};
-static struct{RTL_CRITICAL_SECTION*LoaderLock;}peb={&loader_lock};
+typedef unsigned short WCHAR;typedef struct{unsigned short Length;WCHAR*Buffer;}UNICODE_STRING;
+static struct{UNICODE_STRING ImagePathName;}params;
+ULONG MadeiraUIWaitThreadV1;
+static struct{RTL_CRITICAL_SECTION*LoaderLock;typeof(params)*ProcessParameters;}peb={&loader_lock,&params};
 static struct{void*Instrumentation[12];struct{void*UniqueThread;}ClientId;typeof(peb)*Peb;ULONG LastErrorValue,LastStatusValue;}teb={.ClientId={(HANDLE)4},.Peb=&peb,.LastErrorValue=123,.LastStatusValue=456};'''
 assert a in pre;pre=pre.replace(a,b)
 a=function(pre,'static NTSTATUS NtWaitForAlertByThreadId(')
@@ -43,7 +46,7 @@ pre+='''
 #define ReadPointerAcquire(p) __atomic_load_n(p,__ATOMIC_ACQUIRE)
 static NTSTATUS NtSetInformationProcess(HANDLE,PROCESSINFOCLASS,void*,ULONG);
 #define MADEIRA_LOADER_PE 1
-#include "loader_progress_abi.h"
+#include "fixture_loader_progress.h"
 static struct madeira_loader_wait_observation rows[64];static unsigned row_n;
 '''
 helpers=sync[sync.index('struct futex_entry\n'):sync.index('/***********************************************************************\n *           RtlWaitOnAddress',sync.index('struct futex_entry\n'))]
@@ -69,6 +72,11 @@ int main(void){
  assert(RtlWaitOnAddress(&value,&comparison,3,NULL)==STATUS_INVALID_PARAMETER);
  loader_lock.OwningThread=(HANDLE)8;row_n=0;memset((void*)madeira_wait_addresses,0,sizeof(madeira_wait_addresses));
  assert(RtlWaitOnAddress(&value,&comparison,4,NULL)==STATUS_SUCCESS&&row_n==0);
+ loader_lock.OwningThread=(HANDLE)8;MadeiraUIWaitThreadV1=4;row_n=0;value=2;comparison=2;
+ assert(RtlWaitOnAddress(&value,&comparison,2,NULL)==STATUS_SUCCESS);
+ assert(row_n==4&&rows[0].event==8&&rows[1].event==2&&rows[1].flags==3&&rows[2].event==5&&rows[3].event==3);
+ row_n=0;value=3;assert(RtlWaitOnAddress(&value,&comparison,2,NULL)==STATUS_SUCCESS&&row_n==0);
+ puts("PASS targeted UI main wait records without loader ownership; mismatch has no observer calls; real wait/wake result and stack join unchanged");
  puts("PASS actual staged wait/wake: original status/bytes and lifetime join, sizes 1/2/4/8, mismatch/invalid size, existing comparison values only, fixed metadata outside queue lock, caller status restored, foreign-loader-owner not observed");return 0;
 }
 '''
@@ -86,6 +94,7 @@ typedef struct{void*Peb;struct{void*UniqueProcess,*UniqueThread;}ClientId;}TEB;
 static TEB t={(void*)0x7200310000,{(void*)0x98,(void*)0x214}};
 #define NtCurrentTeb() (&t)
 #include "loader_watch.h"
+static unsigned md_ui_armed;
 static uint64_t ios_evidence_now(void){return 123456;}
 static uint64_t ios_wow_base_for_peb(void*p){return p==t.Peb?0x7200000000ull:0;}
 static uint64_t ios_thread_process_try_observation_lease(void*p,unsigned pid){return p==t.Peb&&pid==0x98?7:0;}
@@ -107,8 +116,11 @@ int main(void){struct madeira_loader_wait_observation r={.size=96,.version=1,.ev
 '''
 with tempfile.TemporaryDirectory(prefix='loader-wait-normal-') as temp:
  d=Path(temp)
+ # Compile the exact guest32 observation branch on the host's ordinary stack;
+ # do not execute guest code or alter the real vendor headers.
+ (d/'fixture_loader_progress.h').write_text((ROOT/'build/ntdll-unix/loader_progress_abi.h').read_text().replace('#ifdef __i386__','#if 1 /* guest32 metadata fixture */'))
  for name,text in [('pe',pre+body+post),('native',native_pre+native_body+native_post)]:
   p=d/(name+'.c');p.write_text(text)
-  subprocess.run([CC,'-std=gnu11','-I'+str(ROOT/'wine/include'),'-I'+str(ROOT/'build/ntdll-unix'),str(p),'-pthread','-o',str(d/name)],check=True)
+  subprocess.run([CC,'-std=gnu11','-I'+str(d),'-I'+str(ROOT/'wine/include'),'-I'+str(ROOT/'build/ntdll-unix'),str(p),'-pthread','-o',str(d/name)],check=True)
   subprocess.run([str(d/name)],check=True)
 print('PASS source layering and distinct attach phases; no threads suspended, waits forced, payload probes or captured instructions executed')

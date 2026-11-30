@@ -10,7 +10,7 @@ def replace(s,a,b):
  return s.replace(a,b,1)
 def stage(sources):
  out=dict(sources);s=out[FILES[0]]
- s=replace(s,'WINE_DEFAULT_DEBUG_CHANNEL(module);','WINE_DEFAULT_DEBUG_CHANNEL(module);\nDECLSPEC_ALIGN(8) ULONGLONG MadeiraLoaderCleanupABIV1=0x4d4c430100000001ull;')
+ s=replace(s,'WINE_DEFAULT_DEBUG_CHANNEL(module);','WINE_DEFAULT_DEBUG_CHANNEL(module);\nDECLSPEC_ALIGN(8) ULONGLONG MadeiraLoaderCleanupABIV1=0x4d4c430100000001ull;\nULONG MadeiraUIWaitThreadV1;')
  s=replace(s,'    void **pointers;\n\n    TRACE("()\\n");','    void **pointers, *fls, *expansion;\n    UINT detached_count;\n\n    TRACE("()\\n");')
  s=replace(s,'    RtlProcessFlsData( NtCurrentTeb()->FlsSlots, 1 );\n\n    RtlEnterCriticalSection( &loader_section );','    madeira_loader_phase(1);\n    RtlProcessFlsData( NtCurrentTeb()->FlsSlots, 1 );\n    madeira_loader_phase(2);\n\n    RtlEnterCriticalSection( &loader_section );\n    madeira_loader_phase(3);')
  a='''    RtlAcquirePebLock();
@@ -65,6 +65,7 @@ def stage(sources):
  prefix,body,tail=s[:start],s[start:end],s[end:]
  body=replace(body,'    RtlEnterCriticalSection( &loader_section );',
      '    madeira_loader_phase(7);\n    RtlEnterCriticalSection( &loader_section );\n    madeira_loader_phase(8);')
+ body=replace(body,'        init_user_process_params();','        init_user_process_params();\n        madeira_wait_ui_initialize();')
  body=replace(body,'        thread_attach();','        madeira_loader_phase(9);\n        thread_attach();')
  body=replace(body,'    RtlLeaveCriticalSection( &loader_section );\n}',
      '    madeira_loader_phase(10);\n    RtlLeaveCriticalSection( &loader_section );\n    madeira_loader_phase(11);\n}')
@@ -95,7 +96,7 @@ def stage(sources):
 ''' +s[b:]
  a=s.index('NTSTATUS WINAPI RtlWaitOnAddress(');b=s.index('\n}',a)+2
  body=s[a:b]
- body=replace(body,'    NTSTATUS ret;','    NTSTATUS ret;\n    int md_watch=madeira_loader_owned();\n    struct madeira_loader_wait_observation md_wait={0};')
+ body=replace(body,'    NTSTATUS ret;','    NTSTATUS ret;\n    int md_loader=madeira_loader_owned(),md_ui=madeira_wait_ui_thread();\n    int md_watch=md_loader || (md_ui && (!timeout || timeout->QuadPart<=-50000000));\n    struct madeira_loader_wait_observation md_wait={0};')
  body=replace(body,'    entry.tid = GetCurrentThreadId();\n\n    spin_lock( &queue->lock );','''    entry.tid = GetCurrentThreadId();
 
     if(md_watch)
@@ -103,14 +104,14 @@ def stage(sources):
         md_wait.event=1;md_wait.width=size;md_wait.address=(ULONG_PTR)addr;
         md_wait.queue=(ULONG_PTR)queue;md_wait.copy=(ULONG_PTR)futex_queues;
         md_wait.caller=(ULONG_PTR)__builtin_return_address(0);md_wait.entry=(ULONG_PTR)&entry;
-        madeira_wait_track(addr);madeira_wait_send(&md_wait);
+        madeira_wait_track(addr);if(md_ui)md_wait.flags=2;if(md_loader)madeira_wait_send(&md_wait);
     }
     spin_lock( &queue->lock );''')
  body=replace(body,'compare_addr( addr, cmp, size )','compare_addr( addr, cmp, size, md_watch ? &md_wait.observed_value : NULL, md_watch ? &md_wait.compare_value : NULL )')
  body=replace(body,'        spin_unlock( &queue->lock );\n        return STATUS_SUCCESS;',
-     '        spin_unlock( &queue->lock );\n        if(md_watch){md_wait.event=3;md_wait.flags=1;md_wait.status=STATUS_SUCCESS;madeira_wait_send(&md_wait); }\n        return STATUS_SUCCESS;')
+     '        spin_unlock( &queue->lock );\n        if(md_loader){md_wait.event=3;md_wait.flags|=1;md_wait.status=STATUS_SUCCESS;madeira_wait_send(&md_wait); }\n        return STATUS_SUCCESS;')
  body=replace(body,'    ret = NtWaitForAlertByThreadId( addr, timeout );',
-     '    if(md_watch){md_wait.event=2;md_wait.flags=1;madeira_wait_send(&md_wait); }\n    ret = NtWaitForAlertByThreadId( addr, timeout );\n    if(md_watch){md_wait.event=3;md_wait.status=ret;madeira_wait_send(&md_wait); }')
+     '    if(md_watch){if(md_ui){struct madeira_loader_wait_observation timing=md_wait;timing.event=8;timing.flags=2;timing.compare_value=timeout?(ULONGLONG)timeout->QuadPart:0;timing.observed_value=0;madeira_wait_send(&timing);}md_wait.event=2;md_wait.flags|=1;madeira_wait_send(&md_wait); }\n    ret = NtWaitForAlertByThreadId( addr, timeout );\n    if(md_watch){md_wait.event=3;md_wait.status=ret;madeira_wait_send(&md_wait); }')
  s=s[:a]+body+s[b:]
  s=replace(s,'        RtlWaitOnAddress( &u.s->owners, &new.s.owners, sizeof(short), NULL );',
      '        madeira_wait_srw(lock,1,__builtin_return_address(0));\n        RtlWaitOnAddress( &u.s->owners, &new.s.owners, sizeof(short), NULL );')

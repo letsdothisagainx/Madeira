@@ -2,7 +2,7 @@
 """Run the real utility build transaction with explicit make/strip adapters.
 
 The adapters supply owned PE fixtures, not executable compilation. This proves
-target selection, unchanged I386 utilities, source restoration and error paths;
+target selection, rebuilt i386 registration observer, source restoration and error paths;
 the Actions worker must still compile and validate the actual Wine programs.
 """
 from pathlib import Path
@@ -26,7 +26,8 @@ def setup(directory):
     stage,source,unused_app,unused_ipa=fixture.fixture_tree(directory/'fixtures')
     shutil.copytree(stage,root/'app/Madeira');shutil.copytree(source,root/'wine')
     for relative in ('build/wine-pe/build-system-programs.sh','build/wine-pe/process_lookup_trace.h',
-                     'tools/build/stage-process-lookup.py','tools/check-system-programs.py'):
+                     'tools/build/stage-process-lookup.py','tools/check-system-programs.py',
+                     'tools/build/stage-registration-evidence.py','build/ntdll-unix/registration_observation.h','tools/check-io-abi-package.py'):
         target=root/relative;target.parent.mkdir(parents=True,exist_ok=True);shutil.copyfile(ROOT/relative,target)
     process=root/'wine/dlls/kernelbase/process.c';process.parent.mkdir(parents=True)
     process.write_bytes((ROOT/'wine/dlls/kernelbase/process.c').read_bytes())
@@ -97,10 +98,11 @@ with tempfile.TemporaryDirectory(prefix='madeira-system-program-build-') as dire
     calls=[json.loads(line) for line in(root/'calls.jsonl').read_text().splitlines()]
     assert len(calls)==3
     targets=[argument for call in calls for argument in call if argument.endswith(('.exe','.dll'))]
-    assert len(targets)==7
+    assert len(targets)==8
     for farm in ('aarch64-windows','arm64ec-windows'):
         for program in ('regsvr32','rundll32'):assert 'programs/'+program+'/'+farm+'/'+program+'.exe' in targets
-    assert not any('/i386-windows/' in t and t.endswith('.exe') for t in targets)
+    assert 'programs/regsvr32/i386-windows/regsvr32.exe' in targets
+    assert 'programs/rundll32/i386-windows/rundll32.exe' not in targets
     assert all((root/'app/Madeira/i386-windows'/name).read_bytes()==data for name,data in i386.items())
     assert process.read_bytes()==before and not(process.parent/'madeira_process_lookup_trace.h').exists()
     fixture.check(root/'app/Madeira',root/'wine')
@@ -122,5 +124,5 @@ with tempfile.TemporaryDirectory(prefix='madeira-system-program-build-') as dire
     stock=root/'wine/programs/regsvr32/regsvr32.c';stock.write_bytes(stock.read_bytes()+b'\n/* owned mutation */\n')
     result=run(root);assert result.returncode and b'Refusing modified stock registration program' in result.stdout
     assert not(root/'calls.jsonl').exists() and process.read_bytes()==before
-print('PASS actual registration build transaction: warm-cache I386 configure-only recovery, stale process object/DLL removal, four native stock program targets + three kernelbase targets, preserved I386 tools, strict PE/package checks, exact source restoration after successful/failed builds, modified stock sources refused')
+print('PASS actual registration build transaction: warm-cache I386 configure-only recovery, stale process object/DLL removal, all-three registration producers + two native rundll targets + three kernelbase targets, preserved I386 rundll, strict PE/package checks, exact source restoration after successful/failed builds, modified stock sources refused')
 print('Make/strip are explicit adapters; actual cross-compilation and official DirectX execution remain Actions/device checks')

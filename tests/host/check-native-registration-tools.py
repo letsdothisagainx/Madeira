@@ -79,6 +79,13 @@ def fixture(farm, program=None):
         struct.pack_into('<II', data, 0xd40, 0x1001, 0x100)
     if not program:
         data[0xe00:0xe00+len(CHECKER.MARKER)] = CHECKER.MARKER
+    if program=='regsvr32':
+        struct.pack_into('<II',data,dirs,0x2800,0x100)
+        struct.pack_into('<IIHHIIIIIII',data,0xe00,0,0,0,0,0x2870,1,1,1,0x2840,0x2850,0x2860)
+        struct.pack_into('<I',data,0xe40,0x3000);struct.pack_into('<I',data,0xe50,0x2880);struct.pack_into('<H',data,0xe60,0)
+        data[0xe70:0xe70+14]=b'regsvr32.exe\0\0'
+        name=b'MadeiraRegistrationABIV1\0';data[0xe80:0xe80+len(name)]=name
+        struct.pack_into('<Q',data,0x1600,0x4d52470100400001)
     return bytes(data)
 
 

@@ -61,6 +61,7 @@ struct md_wait_state {
     uint64_t srw_caller,srw_lock,srw_ns,kernel_entry,park_ns;
     uint64_t selections,selection_ns,selection_queue,selection_copy,selection_caller,selection_native;
     uint64_t alerts,alert_errors,issued,alert_ns,waker_owner,waker_lease,waker_native;
+    uint64_t ui_timeout;unsigned ui_timeout_known;
     unsigned pid,tid,active,srw_function,selection_count,selection_tid,api_status,waker_pid,waker_tid;
 };
 static struct md_wait_state md_wait_states[MD_WAIT_SLOTS];
@@ -83,7 +84,7 @@ static int md_wait_record(struct madeira_loader_wait_observation r,uint64_t owne
 {
     unsigned slot=MD_WAIT_SLOTS;uint64_t oldest=UINT64_MAX;
     if(!owner || !lease || !native || !pid || !r.tid || r.version!=1 || r.size!=sizeof(r) ||
-       r.event<1 || r.event>6 || (r.abi!=32 && r.abi!=64) || r.flags>1)return 0;
+       r.event<1 || r.event>8 || (r.abi!=32 && r.abi!=64) || r.flags>3)return 0;
     if(!md_wait_enter())return 0;
     if(r.event==5 || r.event==6) {
         for(unsigned i=0;i<MD_WAIT_SLOTS;i++) {
@@ -105,9 +106,10 @@ static int md_wait_record(struct madeira_loader_wait_observation r,uint64_t owne
     struct md_wait_state *p=&md_wait_states[slot];
     if(p->owner!=owner || p->lease!=lease || p->tid!=r.tid || p->native!=native)memset(p,0,sizeof(*p));
     p->owner=owner;p->lease=lease;p->pid=pid;p->tid=r.tid;p->teb=teb;p->native=native;p->window=window;p->ns=ns;p->seq=++md_wait_sequence;
-    if(r.event==4){p->srw_caller=r.caller;p->srw_lock=r.address;p->srw_function=r.function;p->srw_ns=ns;}
+    if(r.event==8){p->ui_timeout=r.compare_value;p->ui_timeout_known=1;}
+    else if(r.event==4){p->srw_caller=r.caller;p->srw_lock=r.address;p->srw_function=r.function;p->srw_ns=ns;}
     else {
-        if(r.event==1){
+        if(r.event==1 || (r.event==2 && (r.flags&2))){
             p->prepare_ns=ns;p->alerts=p->alert_errors=p->issued=p->selections=0;
             p->selection_ns=p->alert_ns=p->park_ns=p->kernel_entry=0;
             if(p->srw_lock!=r.address && (p->srw_lock>UINT64_MAX-2 || p->srw_lock+2!=r.address))p->srw_caller=p->srw_ns=p->srw_function=0;
