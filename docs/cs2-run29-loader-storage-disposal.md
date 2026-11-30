@@ -65,7 +65,8 @@ loads after unlock. FLS pass1 unlinks its data before pass2; pass2 only frees
 owned chunk/storage allocations and invokes no FLS callbacks. No shared/live
 mapping is reclaimed, foreign thread is touched or completion state advanced.
 An inherited outer loader-lock recursion remains the caller's ownership: this
-routine does not drop it. All callbacks still execute under the loader lock.
+routine does not drop it. DLL/TLS detach callbacks retain loader-lock ordering;
+FLS callback pass1 retains its original position before lock acquisition.
 
 This is a source-supported corrective candidate for unnecessary shutdown lock
 retention. It does not prove the missing0320 inner dependency or repair a
@@ -140,3 +141,28 @@ Build identities, publication verification and phone-only acceptance are added
 after CI completes. The next phone run must separately establish Steam launch
 completion/CS2 start, survival of the previous winhttp point, then responsive
 remote gameplay and actual observed controller movement/aim/buttons.
+
+## Verified candidate build
+
+App source `da0f38a5dacb0e8fd56cb8423310c39bb6a60eb1` passed the normal-only
+[IPA build and compiled package gates](https://github.com/letsdothisagainx/Madeira/actions/runs/46324670758)
+and [Linux/macOS/iPhone SDK/export checks](https://github.com/letsdothisagainx/Madeira/actions/runs/46324673770).
+Packaged native UUID: `0F497C3C-06C8-3CD3-8090-CEADC306BD31`.
+Both actual native ntdll cleanup ABI exports, native/JIT source hashes,
+768/384-MiB partition, checked alias protocol672 and retained recovery/TSO
+contracts passed. Matching symbols: `Madeira-native-symbols:46324670758`.
+
+The immutable Actions IPA ZIP is artifact15336341473 with SHA256
+`baf2fea54eacf0db9fbb8b8e6d592691ee6e1a573df6c1b7c08fc1980e9719be`.
+This is the archive digest, not the contained IPA digest. Publication pins that
+exact archive and source, computes the contained IPA checksum after verifying
+the archive, verifies the retained dSYM UUID, publishes the same IPA, and compares
+the unauthenticated public asset byte-for-byte. Public per-IPA checksums and the
+symbol receipt accompany [release ipa-da0f38a5](https://github.com/letsdothisagainx/Madeira/releases/tag/ipa-da0f38a5).
+
+The selected workspace cannot access the Actions artifact CDN under its current
+HTTP policy; artifact verification runs in the established CI publisher, followed
+by a separate public-asset download and checksum check. No user settings or
+installation changes are required. Host/SDK/package success does not establish
+phone launch completion, previous winhttp survival, playable graphics/input,
+or removal of the older kernel-heavy gameplay stall.

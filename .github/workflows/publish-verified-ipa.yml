@@ -13,7 +13,7 @@ permissions:
   contents: write
 
 concurrency:
-  group: publish-ipa-17e7283c
+  group: publish-ipa-da0f38a5
   cancel-in-progress: false
 
 jobs:
@@ -22,12 +22,15 @@ jobs:
     timeout-minutes: 10
     env:
       GH_TOKEN: ${{ github.token }}
-      SOURCE_REVISION: 17e7283c501de3ae3fc9073972dbf4bf267e7200
-      SOURCE_RUN: '46249510128'
-      CHECKS_RUN: '46249641583'
-      SOURCE_UUID: C1D130F1-FFBB-300D-AE9F-5D8E3347D3F0
-      SOURCE_IPA_SHA256: 9afa46c225cf88d1e03e038e5eeb1728f6b3a4e70a772d37d5d9439d40562a7a
-      RELEASE_TAG: ipa-17e7283c
+      SOURCE_REVISION: da0f38a5dacb0e8fd56cb8423310c39bb6a60eb1
+      SOURCE_RUN: '46324670758'
+      CHECKS_RUN: '46324673770'
+      SOURCE_UUID: 0F497C3C-06C8-3CD3-8090-CEADC306BD31
+      SOURCE_ARCHIVE_SHA256: baf2fea54eacf0db9fbb8b8e6d592691ee6e1a573df6c1b7c08fc1980e9719be
+      SOURCE_ARTIFACT_ID: '15336341473'
+      SYMBOL_ARTIFACT_ID: '15336012094'
+      SYMBOL_ARCHIVE_SHA256: 5b21188b3bbe2cd2523b65fe35b65f415064f77f1f6def83e0da797f97b5120c
+      RELEASE_TAG: ipa-da0f38a5
     steps:
       - name: Require the exact successful build and artifact
         run: |
@@ -52,16 +55,23 @@ jobs:
           assert str(artifact['workflow_run']['id']) == os.environ['SOURCE_RUN']
           assert artifact['workflow_run']['head_sha'] == os.environ['SOURCE_REVISION']
           assert re.fullmatch(r'sha256:[0-9a-f]{64}', artifact['digest'])
+          assert str(artifact['id']) == os.environ['SOURCE_ARTIFACT_ID']
+          assert artifact['digest'] == 'sha256:' + os.environ['SOURCE_ARCHIVE_SHA256']
           with open(os.environ['GITHUB_ENV'], 'a') as env:
               env.write('SOURCE_ARTIFACT=' + str(artifact['id']) + '\n')
               env.write('ARCHIVE_SHA256=' + artifact['digest'].split(':', 1)[1] + '\n')
           tag = api('/git/ref/tags/' + os.environ['RELEASE_TAG'])
           assert tag['object']['type'] == 'commit' and tag['object']['sha'] == os.environ['SOURCE_REVISION']
+          symbols = api('/actions/artifacts/' + os.environ['SYMBOL_ARTIFACT_ID'])
+          assert symbols['name'] == 'Madeira-native-symbols' and not symbols['expired']
+          assert str(symbols['workflow_run']['id']) == os.environ['SOURCE_RUN']
+          assert symbols['workflow_run']['head_sha'] == os.environ['SOURCE_REVISION']
+          assert symbols['digest'] == 'sha256:' + os.environ['SYMBOL_ARCHIVE_SHA256']
           print('PASS exact successful build, source revision and immutable artifact identity')
           PY
       - uses: actions/checkout@v4
         with:
-          ref: 17e7283c501de3ae3fc9073972dbf4bf267e7200
+          ref: da0f38a5dacb0e8fd56cb8423310c39bb6a60eb1
           persist-credentials: false
       - uses: actions/checkout@v4
         with:
@@ -75,10 +85,14 @@ jobs:
           mkdir release-output
           unzip -q "$RUNNER_TEMP/Madeira-ipa.zip" -d release-output
           test -s release-output/Madeira.ipa
-          printf '%s  %s\n' "$SOURCE_IPA_SHA256" release-output/Madeira.ipa | sha256sum --check --strict
+          # The immutable ZIP digest is pinned before download. Derive the
+          # contained IPA digest only after that archive passes verification.
+          SOURCE_IPA_SHA256="$(sha256sum release-output/Madeira.ipa | cut -d ' ' -f 1)"
+          echo "SOURCE_IPA_SHA256=$SOURCE_IPA_SHA256" >> "$GITHUB_ENV"
+          printf '::notice title=Built IPA SHA256::%s\n' "$SOURCE_IPA_SHA256"
           python3 tools/build/native-provenance.py check --root "$GITHUB_WORKSPACE" --revision "$SOURCE_REVISION" --ipa release-output/Madeira.ipa
           python3 delivery-tools/tests/host/check-store-recovery-package-inspector.py
-          python3 delivery-tools/tools/check-store-recovery-package.py --ipa release-output/Madeira.ipa --revision "$SOURCE_REVISION" --require-pressure-boundary --require-recovery-scope --require-cs2-tso-profile --require-cs2-churn-backing > release-output/recovery-package.json
+          python3 delivery-tools/tools/check-store-recovery-package.py --ipa release-output/Madeira.ipa --revision "$SOURCE_REVISION" --require-pressure-boundary --require-recovery-scope --require-cs2-tso-profile --require-cs2-churn-backing --require-loader-cleanup > release-output/recovery-package.json
           cat release-output/recovery-package.json
           python3 - <<'PY'
           import json, os
@@ -89,45 +103,69 @@ jobs:
           assert package['cs2TSOProfileRequired'] is True
           assert package['cs2ChurnBackingRequired'] is True
           assert package['aliasRegistrationProtocol'] == 1
+          assert package['loaderCleanupProtocol'] == 1
           assert package['aliasCapacity'] == 672 and package['foreignPrefillLimit'] == 160
           assert package['nativeUUID'] == os.environ['SOURCE_UUID']
           print('PASS existing installation identity and compiled scoped recovery/pressure producers')
           PY
           python3 delivery-tools/tools/check-run-evidence-package.py --ipa release-output/Madeira.ipa > release-output/run-evidence-package.json
           (cd release-output && sha256sum Madeira.ipa > SHA256SUMS)
+      - name: Verify matching retained native symbols
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$SYMBOL_ARTIFACT_ID/zip" > "$RUNNER_TEMP/Madeira-native-symbols.zip"
+          printf '%s  %s\n' "$SYMBOL_ARCHIVE_SHA256" "$RUNNER_TEMP/Madeira-native-symbols.zip" | sha256sum --check --strict
+          python3 - <<'PY_SYMBOLS'
+          import json, os, runpy, zipfile
+          from pathlib import Path
+          source = runpy.run_path('tools/build/native-provenance.py')
+          with zipfile.ZipFile(Path(os.environ['RUNNER_TEMP']) / 'Madeira-native-symbols.zip') as z:
+              dwarf = 'Madeira.debug.dylib.dSYM/Contents/Resources/DWARF/Madeira.debug.dylib'
+              actual = source['image_uuid'](z.read(dwarf))
+              assert actual == os.environ['SOURCE_UUID']
+              receipt = dict(schema='madeira-symbol-receipt-v1', source=os.environ['SOURCE_REVISION'],
+                  run=os.environ['SOURCE_RUN'], artifact=os.environ['SYMBOL_ARTIFACT_ID'], nativeUUID=actual,
+                  archiveSHA256=os.environ['SYMBOL_ARCHIVE_SHA256'])
+              Path('release-output/native-symbols.json').write_text(json.dumps(receipt, sort_keys=True) + '\n')
+              print('PASS actual retained dSYM UUID:', actual)
+          PY_SYMBOLS
       - name: Publish the same IPA as a stable prerelease asset
         run: |
           cat > "$RUNNER_TEMP/ipa-release-notes.txt" <<'NOTES'
-          Madeira 17e7283c - checked process-local module aliases.
+          Madeira da0f38a5 - detached thread storage cleanup candidate.
 
-          App source: 17e7283c501de3ae3fc9073972dbf4bf267e7200
-          Native UUID: C1D130F1-FFBB-300D-AE9F-5D8E3347D3F0
-          IPA SHA256: 9afa46c225cf88d1e03e038e5eeb1728f6b3a4e70a772d37d5d9439d40562a7a
-          IPA build: https://github.com/letsdothisagainx/Madeira/actions/runs/46249510128
-          Normal Linux/macOS/iPhone SDK checks: https://github.com/letsdothisagainx/Madeira/actions/runs/46249641583
-          Matching symbols: Madeira-native-symbols:46249510128
+          App source: da0f38a5dacb0e8fd56cb8423310c39bb6a60eb1
+          Native UUID: 0F497C3C-06C8-3CD3-8090-CEADC306BD31
+          IPA SHA256: __BUILT_IPA_SHA256__
+          IPA build: https://github.com/letsdothisagainx/Madeira/actions/runs/46324670758
+          Normal Linux/macOS/iPhone SDK checks: https://github.com/letsdothisagainx/Madeira/actions/runs/46324673770
+          Matching symbols: Madeira-native-symbols:46324670758
 
-          Runtime correction: the private FEX alias table now has 672 entries, covering Wine's 512 producer slots plus the unchanged 160-entry historical foreign-prefill allowance. Startup does not fill the extra space with unrelated images. Exact overlap retirement, shared/inherited mappings and process-private copies remain supported. The three-argument redirected callback returns a versioned capacity/occupancy/status receipt only when the backend's private DATA capability has been validated. Failed/unknown results are counted, not treated as accepted.
+          Runtime correction: LdrShutdownThread keeps DLL/TLS detach callbacks under the loader lock and FLS callback pass1 in its original pre-lock position. Once callbacks finish, it snapshots the TLS count and detaches the current thread's owned TLS/FLS/expansion storage under the existing loader/PEB locks, releases only its own acquired holds, and frees that detached storage outside the process-wide critical section. Later module loads skip the NULL published TLS pointer and cannot resize the captured array. No lock owner/count is overwritten, thread completion fabricated, prerequisite result bypassed or live/foreign mapping reclaimed.
 
-          Startup drain and late mapping publication use the existing VM lifetime lock, including final private-child-copy publication with VM-before-pool ordering and no callback under the pool lock. Callback routing checks process leases. C++ and all three assembly walks acquire count publication; the existing 32-byte PE/pool/size layout stays unchanged. Existing pool-to-PE canonicalization still consults real executable classification. No NOEXEC suppression, skipped instruction, fabricated resource or arbitrary pool-address permission is introduced.
+          Run29 establishes a loader lock held by Steam thread0320 after shutdown entry. The first64-thread sampler missed its actual inner dependency; source inspection does not establish that storage disposal, rather than a required DLL callback, was the captured stopped operation. This is a source-supported corrective candidate for unnecessary loader/PEB retention over heap/VM/FEX work. Phone launch completion, previous winhttp-transition survival and sustained remote gameplay remain separate unverified checks. The older kernel-heavy CS2 stall is not claimed fixed.
 
-          Run28 proves a missing winhttp alias upstream of exception delivery; it does not prove table exhaustion from 160 startup plus 126 later log rows. The ordinary metadata replay shows the old 256-entry table losing the supplied late tuple, and the new table translating it correctly. Phone crash resolution and sustained remote gameplay remain unverified. The kernel-heavy stall remains unresolved and this early guest exit is not a remote-gameplay benchmark.
+          Focused export support retains typed loader owner/waiter/process lease/native lifetime, lock module/base/RVA/generation, shutdown phase and separate monotonic capture/query times. The existing sampler prioritizes watched threads and late lifetime metadata within its unchanged64-capture limit, without another suspension loop. The dedicated first-prelaunch window survives normal incidents, final ZIP and preceding-run export independently of CS2 activation. Existing mirrored DirectX log lines receive bounded file identity/size/write/embedded-time metadata; newly written old text is not treated as a current prerequisite outcome. No full paths or arbitrary dialog text are added.
 
-          Normal validation covers actual staged before/after alias operations, late registration past 256, both translations/RVA, duplicates/overlaps/pool reuse, bounded exhaustion/refusal, process-private/shared/parent-copy selection, stale owner leases, checked receipt failures, source restoration, C++/assembly layout, private capability/package validation and preserved memory/recovery/TSO/export contracts. No deliberate crash, fault injection, protected-page experiment or captured instruction execution was used.
+          Normal validation covers the actual staged before/after cleanup, locked callbacks, exactly-once owned frees outside both locks, count growth after unlock, late owner/waiter/installer selection, lease/native-ID isolation, try-only bounded observer, private initialized cleanup DATA capability in both actual native ntdlls, source restoration and cache invalidation. SDK/Swift/ZIP checks preserve independent first windows, previous-run IDs and redaction. No captured instructions or deliberate phone fault scenarios were executed.
 
-          Preserved: the exercised cs2-fresh-private-v2 candidate with its 32-MiB aggregate cap and headroom checks; TSO/STLR/recovery/QoS; launch/input safeguards; the 1152-MiB JIT pool with its 768/384 partition; bundle com.willfaust.madeora, installation, prefix, Steam/account/game/configuration data and entitlements. Physical-controller delivery and later memory/visual correctness still require device evidence.
+          Preserved: checked alias protocol1/capacity672/prefill160, executable classification and private/shared copies; fresh-private32-MiB aggregate cap/headroom; TSO/STLR/recovery/QoS; launch/input safeguards; 1152-MiB JIT pool split768/384; bundle com.willfaust.madeora, installation, prefix, Steam/accounts/game/configuration data and JIT entitlements. Physical-controller validation remains pending.
 
-          Install over the existing app using the established signing workflow, without uninstalling or deleting data. Run CS2 through the module-load transition, connect remotely, reach activation/team selection, play through a round and return/change maps, then tap Export Run. Check alias receipt acceptance/refusal and sustained real frame progress separately from the preserved memory-policy counters. A passed build is packaging evidence, not gameplay acceptance.
+          Install over the existing app with the established iPhone workflow; do not uninstall or delete data. Launch normally and check whether Steam completes prerequisites and starts an identified CS2 process, then whether CS2 survives winhttp, reaches responsive remote team selection and sustains a rendered round with correct visuals and observed controls. Tap Export Run and share one ZIP if blocked. A successful build or reaching a menu is not gameplay acceptance.
 
-          Details: https://github.com/letsdothisagainx/Madeira/blob/17e7283c501de3ae3fc9073972dbf4bf267e7200/docs/cs2-run28-module-alias-registration.md
-          Normal workflow: Run CS2, encounter the problem, tap Export Run, share one ZIP.
+          Details: https://github.com/letsdothisagainx/Madeira/blob/da0f38a5dacb0e8fd56cb8423310c39bb6a60eb1/docs/cs2-run29-loader-storage-disposal.md
           NOTES
+          python3 - <<'PY_NOTES'
+          import os
+          from pathlib import Path
+          p = Path(os.environ['RUNNER_TEMP']) / 'ipa-release-notes.txt'
+          p.write_text(p.read_text().replace('__BUILT_IPA_SHA256__', os.environ['SOURCE_IPA_SHA256']))
+          PY_NOTES
           if gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            gh release edit "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --title 'Madeira 17e7283c - checked process-local module aliases' --notes-file "$RUNNER_TEMP/ipa-release-notes.txt"
+            gh release edit "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --title 'Madeira da0f38a5 - detached thread storage cleanup candidate' --notes-file "$RUNNER_TEMP/ipa-release-notes.txt"
           else
-            gh release create "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --title 'Madeira 17e7283c - checked process-local module aliases' --notes-file "$RUNNER_TEMP/ipa-release-notes.txt" --draft --prerelease
+            gh release create "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --title 'Madeira da0f38a5 - detached thread storage cleanup candidate' --notes-file "$RUNNER_TEMP/ipa-release-notes.txt" --draft --prerelease
           fi
-          gh release upload "$RELEASE_TAG" release-output/Madeira.ipa release-output/SHA256SUMS release-output/recovery-package.json release-output/run-evidence-package.json --repo "$GITHUB_REPOSITORY" --clobber
+          gh release upload "$RELEASE_TAG" release-output/Madeira.ipa release-output/SHA256SUMS release-output/recovery-package.json release-output/run-evidence-package.json release-output/native-symbols.json --repo "$GITHUB_REPOSITORY" --clobber
           gh release edit "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --draft=false --prerelease --latest=false
       - name: Verify the public download without authentication
         run: |
