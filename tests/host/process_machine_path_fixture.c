@@ -108,6 +108,12 @@ static unsigned select_image(OBJECT_ATTRIBUTES*a,UNICODE_STRING*n,char**u,HANDLE
  return ios_select_process_image(a,n,u,h,i,req,b,obs);
 #endif
 }
+static RTL_USER_PROCESS_PARAMETERS ordinary_params(void){
+ RTL_USER_PROCESS_PARAMETERS p={.Flags=PROCESS_PARAMS_FLAG_NORMALIZED};
+ UNICODE_STRING *strings[]={&p.CurrentDirectory.DosPath,&p.DllPath,&p.CommandLine,&p.WindowTitle,&p.Desktop,&p.ShellInfo,&p.RuntimeInfo};
+ for(unsigned i=0;i<ARRAY_SIZE(strings);i++)init_unicode_string(strings[i],u"");
+ return p;
+}
 static void run(unsigned original,unsigned requested,unsigned hybrid,unsigned managed,unsigned builtin,const WCHAR*name,unsigned expected,unsigned wanted){
  struct pe_image_info on_disk={original,hybrid,managed,builtin,2,2};int original_fd=open(original_file,O_WRONLY|O_CREAT|O_TRUNC,0600);assert(original_fd>=0 && write(original_fd,&on_disk,sizeof(on_disk))==sizeof(on_disk));close(original_fd);UNICODE_STRING path,nt;init_unicode_string(&path,name);init_unicode_string(&nt,uclone(name));
  OBJECT_ATTRIBUTES attr={&path,0};char *unix_name=strdup(original_file);HANDLE handle;struct pe_image_info dummy;assert(metadata_open(original_file,&handle,&dummy)==0);HANDLE old_handle=handle;WCHAR*old_name=nt.Buffer;char*old_unix=unix_name;
@@ -117,11 +123,11 @@ static void run(unsigned original,unsigned requested,unsigned hybrid,unsigned ma
   assert(info.machine==wanted);assert(ios_machine_process_identity(info.machine,requested,managed,0xaa64)==(managed?0xaa64:requested?requested:wanted));
 #ifdef BASELINE
   assert(!nt.Buffer && attr.ObjectName==&nt && !nt.Length);
-  RTL_USER_PROCESS_PARAMETERS params={.Flags=PROCESS_PARAMS_FLAG_NORMALIZED};DWORD bytes=0;UNICODE_STRING empty={0,2,(WCHAR*)u""};struct startup_info_data*wire=create_startup_info(&empty,0,&params,&info,&bytes);assert(wire && wire->imagepath_len==0);free(wire);
+  RTL_USER_PROCESS_PARAMETERS params=ordinary_params();DWORD bytes=0;UNICODE_STRING empty={0,2,(WCHAR*)u""};struct startup_info_data*wire=create_startup_info(&empty,0,&params,&info,&bytes);assert(wire && wire->imagepath_len==0);free(wire);
   puts("BASELINE reproduced: successful real Wine no-rewrite lookup loses the only NT name; startup cannot serialize the selected executable (no invalid memory access)");
 #else
   assert(ios_process_name_valid(attr.ObjectName));
-  RTL_USER_PROCESS_PARAMETERS params={.Flags=PROCESS_PARAMS_FLAG_NORMALIZED};init_unicode_string(&params.CommandLine,u"original arguments /s unchanged");
+  RTL_USER_PROCESS_PARAMETERS params=ordinary_params();init_unicode_string(&params.CommandLine,u"original arguments /s unchanged");
   DWORD size;struct startup_info_data*wire=create_startup_info(attr.ObjectName,0,&params,&info,&size);assert(wire && wire->imagepath_len==attr.ObjectName->Length && wire->imagepath_len>0 && wire->cmdline_len==params.CommandLine.Length);
   WCHAR *src=(WCHAR*)(wire+1),storage[2048],*dst=storage;UNICODE_STRING dos={0},child={0};assert(copy_dos_path_string(&src,&dst,&dos,&child,wire->imagepath_len)==0);assert(child.Length==attr.ObjectName->Length && !memcmp(child.Buffer,attr.ObjectName->Buffer,child.Length));assert(!memcmp(src,params.CommandLine.Buffer,wire->cmdline_len));
   void *module=NULL;lookup_failure=STATUS_OBJECT_NAME_NOT_FOUND;assert(load_main_exe(&child,requested?requested:original,&module)==STATUS_DLL_NOT_FOUND && child_resolution_status==STATUS_OBJECT_NAME_NOT_FOUND && !module);lookup_failure=0;assert(load_main_exe(&child,requested?requested:original,&module)==0 && module);assert(main_image_info.Machine==wanted);
@@ -147,7 +153,7 @@ int main(int argc,char**argv){assert(argc==2);snprintf(root,sizeof(root),"%s",ar
   // The first two allocations belong to caller fixture setup; later wire/child allocations are tested separately.
   for(unsigned n=3;n<=(rewrite_mode?7:6);n++){allocation_calls=0;fail_at=n;run(0xaa64,0x8664,0,0,1,system,STATUS_NO_MEMORY,0);fail_at=0;} (void)total;
  }
- RTL_USER_PROCESS_PARAMETERS params={.Flags=PROCESS_PARAMS_FLAG_NORMALIZED};struct pe_image_info pe={0};UNICODE_STRING valid;init_unicode_string(&valid,system);DWORD wire_size=0;allocation_calls=0;fail_at=1;assert(!create_startup_info(&valid,0,&params,&pe,&wire_size));fail_at=0;clear_allocations();
+ RTL_USER_PROCESS_PARAMETERS params=ordinary_params();struct pe_image_info pe={0};UNICODE_STRING valid;init_unicode_string(&valid,system);DWORD wire_size=0;allocation_calls=0;fail_at=1;assert(!create_startup_info(&valid,0,&params,&pe,&wire_size));fail_at=0;clear_allocations();
  WCHAR *src=(WCHAR*)system,buffer[128],*dst=buffer;UNICODE_STRING child={0},dos={0};allocation_calls=0;fail_at=1;assert(copy_dos_path_string(&src,&dst,&dos,&child,24)==STATUS_NO_MEMORY && src==system && dst==buffer && !child.Buffer);fail_at=0;clear_allocations();
  UNICODE_STRING invalid={3,3,(WCHAR*)system};UNICODE_STRING copy={0};assert(ios_copy_process_name(&invalid,&copy)==STATUS_INVALID_PARAMETER && !copy.Buffer);invalid.Length=10;invalid.MaximumLength=8;assert(ios_copy_process_name(&invalid,&copy)==STATUS_INVALID_PARAMETER);invalid.Buffer=NULL;assert(ios_copy_process_name(&invalid,&copy)==STATUS_INVALID_PARAMETER);
  puts("PASS real Wine optional-output resolution -> actual selector -> actual startup serialization -> actual child NT reconstruction -> actual load_main_exe/open_main_image on owned files; no rewrite/rewrite, every required ABI, transactional allocation/lookup failure and exact cleanup");
