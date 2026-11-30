@@ -190,6 +190,8 @@ enum RunEvidenceSchema {
             if w[26]==1 {
                 r["pathnamePolicy"]="effective-object-name-owned-v1"
                 r["pathnameResolutionStatus"]=w[27]>0 ? hex(w[28]):NSNull()
+                if w[27]>0 && w[43]==1 {r["selectedPathResolutionStatus"]=hex(w[28])}
+                if w[27]>0 && w[43]==2 {r["mainPathResolutionStatus"]=hex(w[28])}
                 r["pathnameResolutionScope"]=[UInt64(1):"parent-selected-builtin",2:"child-main-image"][w[43]] as Any? ?? NSNull()
                 r["selectedNameRewritten"]=w[29]>0 ? w[30] != 0:NSNull()
                 r["selectedNamePresent"]=w[31]>0;r["selectedNameBytes"]=w[31]
@@ -501,7 +503,7 @@ final class RunEvidenceStore {
         var helpers=next["helpers"] as? [[String:Any]] ?? []
         var exits=next["prerequisiteExits"] as? [[String:Any]] ?? []
         if event=="process-architecture" {
-            var row=compact(value,["requestID","stage","nativeMonotonicNS","nativeSequence","parentOwner","parentLease","parentPID","parentTID","childPID","childTID","childOwner","childLease","childNativeThreadLifetimeID","requestedMachine","originalFileMachine","selectedFileMachine","effectiveMachine","serverMachine","selectionBranch","explicitMachineRequested","status","mappingStatus","creationStatus","startupStatus","finalImageMachine","finalMachineAvailability","pathnamePolicy","pathnameResolutionStatus","pathnameResolutionScope","selectedNameRewritten","selectedNamePresent","selectedNameBytes","serializedNameBytes","reconstructedNameBytes","reconstructionStatus","publicExecutableVariant","reconstructedNameMatchesSelection","resolvedUnixNameMatchesSelection","lookupInputMatchesSelection","lookupNameBytes","lookupNameRewritten"])
+            var row=compact(value,["requestID","stage","nativeMonotonicNS","nativeSequence","parentOwner","parentLease","parentPID","parentTID","childPID","childTID","childOwner","childLease","childNativeThreadLifetimeID","requestedMachine","originalFileMachine","selectedFileMachine","effectiveMachine","serverMachine","selectionBranch","explicitMachineRequested","status","mappingStatus","creationStatus","startupStatus","finalImageMachine","finalMachineAvailability","pathnamePolicy","pathnameResolutionStatus","selectedPathResolutionStatus","mainPathResolutionStatus","pathnameResolutionScope","selectedNameRewritten","selectedNamePresent","selectedNameBytes","serializedNameBytes","reconstructedNameBytes","reconstructionStatus","publicExecutableVariant","reconstructedNameMatchesSelection","resolvedUnixNameMatchesSelection","lookupInputMatchesSelection","lookupNameBytes","lookupNameRewritten"])
             if value["stage"] as? String=="selected-before-server" {row["selectionNS"]=value["nativeMonotonicNS"]}
             if same(value["pid"],value["parentPID"]) && same(value["owner"],value["parentOwner"]) && same(value["lease"],value["parentLease"]) {row["parentNativeThreadLifetimeID"]=value["nativeThreadLifetimeID"]}
             if let id=row["requestID"] as? String,let i=requests.firstIndex(where:{$0["requestID"] as? String==id}) {

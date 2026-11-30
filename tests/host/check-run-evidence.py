@@ -124,7 +124,7 @@ func verify(_ ok:@autoclosure ()->Bool,_ file:StaticString=#file,_ line:Int=#lin
   try verify((regCoverage["omittedUpdates"] as! NSNumber).intValue==0 && regBytes.count<=16384)
   var pathWire=[UInt64](repeating:0,count:48);pathWire[0]=1;pathWire[1]=18;pathWire[10]=9;pathWire[26]=1;pathWire[27]=1;pathWire[28]=0xc0000034;pathWire[29]=1;pathWire[31]=184;pathWire[32]=184;pathWire[33]=184;pathWire[34]=1;pathWire[35]=1;pathWire[36]=2;pathWire[39]=1;pathWire[40]=1;pathWire[43]=2
   let pathRecord=RunEvidenceSchema.native(pathWire)!.1
-  try verify(pathRecord["pathnameResolutionStatus"] as? String=="0xc0000034" && pathRecord["publicExecutableVariant"] as? String=="regsvr32.exe" && pathRecord["reconstructedNameMatchesSelection"] as? Bool==true)
+  try verify(pathRecord["mainPathResolutionStatus"] as? String=="0xc0000034" && pathRecord["pathnameResolutionStatus"] as? String=="0xc0000034" && pathRecord["publicExecutableVariant"] as? String=="regsvr32.exe" && pathRecord["reconstructedNameMatchesSelection"] as? Bool==true)
   try verify(pathRecord["resolvedUnixNameMatchesSelection"] as? Bool==false && pathRecord["serializedNameBytes"] as? UInt64==184)
   print("Run32 actual typed rows: retry request32 correlated with zero returned child PID via parent lifetime/thread/time; known final machine retained; DXSETUP -9 retained after250 routine updates; compact summary <16KiB PASS")
   let uiFields=RunEvidenceSchema.fields("pid=008c tid=0090 attached=1 native-found=1 compositor-hidden=0 frame-age-ms=18000 poll-age-ms=17000",keys:["pid","tid","attached","native-found","compositor-hidden","frame-age-ms","poll-age-ms"])
