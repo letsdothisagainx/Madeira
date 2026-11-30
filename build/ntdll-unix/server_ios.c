@@ -1260,7 +1260,7 @@ static void md_loader_emit(const struct md_loader_state *w,const struct md_loade
     wine_log_write("[loader-wait-v1] owner=%#llx lease=%llu pid=%04x lock=%#llx raw-lock=%#llx abi=%u owner-tid=%04x waiter-tid=%04x timeout-seq=%llu capture-ns=%llu module=%s rva=%#llx module-base=%#llx module-status=%u phase=%u phase-ns=%llu phase-known=%u drops=%llu class=loader source=producer-timeout owner-native=%llu waiter-native=%llu",
         (unsigned long long)w->owner,(unsigned long long)w->lease,w->pid,(unsigned long long)w->lock,(unsigned long long)w->raw_lock,w->abi,
         w->wait_owner,w->waiter,(unsigned long long)w->seq,(unsigned long long)w->ns,name?name:"unknown",(unsigned long long)rva,
-        (unsigned long long)(name?pe-rva:0),name!=NULL,p->phase,(unsigned long long)p->ns,p->seq!=0,
+        (unsigned long long)(name?pe-rva:0),name!=NULL,p->phase,(unsigned long long)p->ns,p->kind==1 && p->phase>=1 && p->phase<=11,
         (unsigned long long)__atomic_load_n(&md_loader_drops,__ATOMIC_RELAXED),(unsigned long long)p->native,(unsigned long long)w->native);
 }
 static void ios_thread_sampler_pass(int burst)
