@@ -545,7 +545,7 @@ void ios_process_arch_reconstructed(unsigned status,const UNICODE_STRING *name)
     struct ios_process_path *p=&ios_child_arch.path;p->reconstruction_known=1;p->reconstruction_status=status;
     p->reconstructed_bytes=name?name->Length:0;
     p->reconstructed_match=p->expected_name && ios_process_name_valid(name) ? (p->expected_name==ios_process_path_hash(name->Buffer,name->Length)?1:2):0;
-    ios_arch_emit(&ios_child_arch,8,status,0);
+    if(status)ios_arch_emit(&ios_child_arch,8,status,0);
 }
 void ios_process_arch_lookup(unsigned status,const UNICODE_STRING *input,const UNICODE_STRING *effective,const char *unix_name)
 {
@@ -554,7 +554,6 @@ void ios_process_arch_lookup(unsigned status,const UNICODE_STRING *input,const U
     p->lookup_rewritten=effective!=input;
     p->lookup_match=p->expected_name && ios_process_name_valid(input)?(p->expected_name==ios_process_path_hash(input->Buffer,input->Length)?1:2):0;
     p->unix_match=!status && p->expected_unix && unix_name?(p->expected_unix==ios_process_path_hash(unix_name,strlen(unix_name))?1:2):0;
-    ios_arch_emit(&ios_child_arch,9,status,0);
 }
 void ios_process_arch_mapped(unsigned status,unsigned machine){if(ios_arch_mapping_scope)ios_arch_emit(&ios_child_arch,3,status,machine);}
 void ios_process_arch_map_scope(unsigned on,unsigned status,unsigned machine){ios_arch_mapping_scope=on;if(!on)ios_arch_emit(&ios_child_arch,6,status,machine);}
@@ -2716,7 +2715,7 @@ NTSTATUS WINAPI NtCreateUserProcess( HANDLE *process_handle_ptr, HANDLE *thread_
     if (!(startup_info = create_startup_info( attr.ObjectName, process_flags, params, &pe_info, &startup_info_size )))
     { status=STATUS_NO_MEMORY;goto done; }
 #ifdef WINE_IOS
-    arch.path.serialized_bytes=startup_info->imagepath_len;ios_arch_emit(&arch,7,STATUS_SUCCESS,0);
+    arch.path.serialized_bytes=startup_info->imagepath_len;
 #endif
     env_size = get_env_size( params, &winedebug );
 

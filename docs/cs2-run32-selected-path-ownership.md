@@ -60,7 +60,9 @@ raw resolution status/scope, checked reconstruction status, finite public exe
 variant and internal fingerprint equality results. Paths and fingerprints are
 not exported. Equality is correlation of selected spelling/Unix lookup, not a
 file-inode query. Request, process/parent IDs and owner/leases remain separate.
-No guest payload read, new sampling loop, protection change or filesystem log
+Successful paths carry these fields in the existing architecture stages; only
+a failed early reconstruction adds a record. No guest payload read, new sampling
+loop, protection change or filesystem log
 is added to these producers.
 
 The16KiB summary stores compact canonical requests and helper references instead
