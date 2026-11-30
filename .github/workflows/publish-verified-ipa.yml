@@ -13,7 +13,7 @@ permissions:
   contents: write
 
 concurrency:
-  group: publish-ipa-25de507a
+  group: publish-ipa-a2a1dbd3
   cancel-in-progress: false
 
 jobs:
@@ -22,15 +22,15 @@ jobs:
     timeout-minutes: 10
     env:
       GH_TOKEN: ${{ github.token }}
-      SOURCE_REVISION: 25de507a5fc2561c37990e1194cfa48009e0b404
-      SOURCE_RUN: '46338763282'
-      CHECKS_RUN: '46338767003'
-      SOURCE_UUID: 48D444CB-496D-30B5-AA70-0D1B1BA797E4
-      SOURCE_ARCHIVE_SHA256: 89bb7b1a534c3b0106bad9a4714aeac902259f4be9056c4141f1e24c0e1b810c
-      SOURCE_ARTIFACT_ID: '15341777938'
-      SYMBOL_ARTIFACT_ID: '15341359713'
-      SYMBOL_ARCHIVE_SHA256: 59fc9b6a3d74b98284bd96425e43c330255c30301361932599f35af64df45a8d
-      RELEASE_TAG: ipa-25de507a
+      SOURCE_REVISION: a2a1dbd38eb5f9863ce7783d5a6f5965b191a8e7
+      SOURCE_RUN: '46394819868'
+      CHECKS_RUN: '46394815367'
+      SOURCE_UUID: F6E61C27-5A5B-377F-8AFB-FB047E5A1EE1
+      SOURCE_ARCHIVE_SHA256: 15af6e15502e723cb89c83bcbd739d32fa674ab28acf38ac8d979b386211aa99
+      SOURCE_ARTIFACT_ID: '15369452653'
+      SYMBOL_ARTIFACT_ID: '15368643061'
+      SYMBOL_ARCHIVE_SHA256: c8a14b6d941b15c873b4cddb2aac67b55840e6a6e505e2a321dbaf29ec78b6d9
+      RELEASE_TAG: ipa-a2a1dbd3
     steps:
       - name: Require the exact successful build and artifact
         run: |
@@ -71,7 +71,7 @@ jobs:
           PY
       - uses: actions/checkout@v4
         with:
-          ref: 25de507a5fc2561c37990e1194cfa48009e0b404
+          ref: a2a1dbd38eb5f9863ce7783d5a6f5965b191a8e7
           persist-credentials: false
       - uses: actions/checkout@v4
         with:
@@ -110,6 +110,26 @@ jobs:
           assert package['nativeUUID'] == os.environ['SOURCE_UUID']
           print('PASS existing installation identity and compiled scoped recovery/pressure producers')
           PY
+          python3 - <<'PY_PROGRAMS'
+          import hashlib, json, runpy, zipfile
+          from pathlib import Path
+          inspect = runpy.run_path('tools/check-system-programs.py')
+          abi = runpy.run_path('tools/check-io-abi-package.py')
+          with zipfile.ZipFile('release-output/Madeira.ipa') as z:
+              prefix = 'Payload/Madeira.app/'
+              manifest = json.loads(z.read(prefix + inspect['MANIFEST']))
+              assert manifest['recipe'] == 1
+              for farm in inspect['FARMS']:
+                  for program in inspect['PROGRAMS']:
+                      key = farm + '/' + program + '.exe'
+                      image = z.read(prefix + key)
+                      assert inspect['inspect'](image, farm, program) == manifest['programs'][key]
+                      if program == 'regsvr32':
+                          abi['fex_arena_exports'](image, data_exports={b'MadeiraRegistrationABIV1':0x4d52470100400001}, require_arena=False, allow_pe32=True)
+              for key in ('tools/build/stage-registration-evidence.py', 'build/ntdll-unix/registration_observation.h', 'build/wine-pe/build-system-programs.sh'):
+                  assert manifest['sources']['overlay/' + key] == hashlib.sha256(Path(key).read_bytes()).hexdigest()
+          print('PASS actual A64/ARM64EC/i386 registration executables, initialized ABI and source/image receipts')
+          PY_PROGRAMS
           python3 delivery-tools/tools/check-run-evidence-package.py --ipa release-output/Madeira.ipa > release-output/run-evidence-package.json
           (cd release-output && sha256sum Madeira.ipa > SHA256SUMS)
       - name: Verify matching retained native symbols
@@ -133,30 +153,28 @@ jobs:
       - name: Publish the same IPA as a stable prerelease asset
         run: |
           cat > "$RUNNER_TEMP/ipa-release-notes.txt" <<'NOTES'
-          Madeira 25de507a - guest32 loader cleanup and WOW64 bridge candidate
+          Madeira a2a1dbd3 - requested-machine builtin startup candidate
 
-          App source: 25de507a5fc2561c37990e1194cfa48009e0b404
-          Native UUID: 48D444CB-496D-30B5-AA70-0D1B1BA797E4
+          App source: a2a1dbd38eb5f9863ce7783d5a6f5965b191a8e7
+          Native UUID: F6E61C27-5A5B-377F-8AFB-FB047E5A1EE1
           IPA SHA256: __BUILT_IPA_SHA256__
-          Build: https://github.com/letsdothisagainx/Madeira/actions/runs/46338763282
-          Normal Linux/macOS/iPhone SDK checks: https://github.com/letsdothisagainx/Madeira/actions/runs/46338767003
-          Matching symbols: Madeira-native-symbols:46338763282
+          Build: https://github.com/letsdothisagainx/Madeira/actions/runs/46394819868
+          Normal Linux/macOS/iPhone SDK checks: https://github.com/letsdothisagainx/Madeira/actions/runs/46394815367
+          Matching symbols: Madeira-native-symbols:46394819868
 
-          Runtime correction: the independent i386 ntdll producer now receives the previously native-only loader cleanup. DLL/TLS detach callbacks and FLS callback pass1 keep their original order; owned TLS/FLS/expansion storage and its count are detached under loader/PEB locks and disposed after releasing the function's own holds. Live/foreign storage and outer recursive holds are untouched. The existing WaitOnAddress stack-node lifetime fix remains layered underneath.
+          Runtime correction: explicit requested-machine builtin retries now select and reopen the compatible bundled executable before creating the server process or allocating architecture-dependent child state. The selected handle, startup image, effective machine, early guest window/TEB/PEB and final image agree. Application images, disabled/native-only overrides and incompatible bundled files are not silently replaced. Final image validation, genuine hybrid images, .NET promotion, registration failures and installer outcomes remain intact. No prefix links or user files are changed.
 
-          The real native ARM64 WOW64 process-information dispatcher now forwards only the private fixed-width loader records (40-byte v1 and separate96-byte wait detail). It validates version/size/current process and thread identity, converts embedded guest32 pointers through the current window once, leaves numeric values unchanged and propagates native status. The PE observer preserves caller LastError/LastStatus. All affected i386 loader/sync and ARM64 WOW64 process objects are rebuilt.
+          Run31's registration retry reached ARM64 startup with no guest window and failed main mapping c00000bb. The target DLL and requested machine were not visible in that run. This source-supported candidate corrects the inconsistent normal producer; phone evidence must establish the actual requested/selected/final machines and prerequisite result. Successful host fixtures are not proof of device launch.
 
-          Run30 did not start CS2. Its helper loader owner was newly created and parked in a libcef address wait; shutdown entry, the exact guest dependency and expected waker were not established. Completing missing32-bit cleanup coverage does not prove that attach-path hang is fixed. No force-unlock, fabricated wake, shortened wait, skipped callback or false resource success is introduced. Older kernel-heavy gameplay, graphics and physical-controller acceptance remain unverified.
+          The separate CEF UI wait remains unresolved. Focused capture watches only the actual i386 web-helper initial thread's queued long waits, independently of loader ownership, through the existing bounded sampler. It records real wait/queue/copy/wake metadata and lifetime-validated attribution after resume. A pending launch plus stale window/poll progress can retain one first UI incident (128KiB, with one detail upgrade), including current/preceding ZIP copies. No force wake, prompt acceptance, extra suspension loop, broad tracing or guessed lock owner is introduced. Registration records use a checked64-byte bridge and retain public basenames only from a finite allowlist. Actual phone observer latency and allocator overhead remain unmeasured.
 
-          Focused evidence: distinct attach/shutdown phases; producer return caller and SRW path; values reused from the original comparison; queue/copy identity; real selection and alert status with waker identity when observed. Post-resume bounded guest32 loader metadata resolution retains separate timestamps and unavailable/change states. The existing64-capture ceiling remains. The independent first WOW64 prelaunch incident is at most128KiB and survives later incidents and final ZIP export, including a preceding run under its own identity. Fixed native loader arrays together are below16KiB; phone observer time and allocator overhead remain unmeasured.
+          Validation: normal owned metadata fixtures execute the actual image selector and caller-order checks, original registration failure paths, staged WaitOnAddress/queue lifetime behavior, native64/WOW64 private-wire validation and recycled-lifetime refusals. Linux/macOS, iPhone SDK and final package gates validate actual compiled architectures, initialized registration ABI data in all3 regsvr32 executables, existing3-architecture loader proofs and the real ARM64 WOW64 bridge. Recorder -> snapshot -> final ZIP/manifest checks preserve first UI incidents and separate preceding-run identities. No deliberate crash, fault injection, protected-page, page-revocation or captured instruction execution was used.
 
-          Validation: actual staged before/after cleanup, real WOW64 dispatcher/private cases and native receiver fixtures; exact40/96-byte wire sizes under32/64 compilation; pointer/window and lifetime checks; unchanged wait bytes/results and stack-node join; bounded module metadata/capacity; source restoration/cache invalidation; iPhone SDK checks; recorder -> snapshot -> actual ZIP/manifest with separate current/preceding identities. Final package gates require initialized ABI data in all3 ntdlls, ARM64 bridge code export, exact source/image receipts and relocation-masked rebuilt-object-to-linked-code matching. No deliberate crash/fault/protected-page experiment or captured instruction execution was used.
+          Preserved: bundle com.willfaust.madeora, installation/prefix/accounts/game/configuration/entitlements; alias protocol1/capacity672/prefill160; fresh-private32MiB aggregate cap/headroom; memory reserve; TSO/STLR/recovery/QoS; existing guest32 loader cleanup and WaitOnAddress lifetime correction; launch/input safeguards;1152MiB JIT split768/384. No controller rewrite.
 
-          Preserved: installation/bundle com.willfaust.madeora, prefix/accounts/game/configuration/JIT entitlements; alias protocol1/capacity672/prefill160; fresh-private32MiB aggregate cap/headroom; TSO/STLR/recovery/QoS; launch/input safeguards;1152MiB JIT split768/384. No controller rewrite.
+          Install over the existing app with the established iPhone workflow. Launch CS2 normally. Check whether the prerequisite retry maps a compatible image and Steam advances to CS2; if a response is pending, check whether the actual Steam window is usable. Tap Export Run after any blockage. Surviving the prior winhttp transition, responsive remote activation, sustained rendered play, correct visuals and physically observed movement/aim/buttons remain separate device acceptance checks. The older kernel-heavy gameplay stall is not claimed repaired.
 
-          Install over the existing app using the established iPhone workflow. Launch normally. Check separately: Steam advances and starts CS2; CS2 survives the previous winhttp alias point; remote activation leads to responsive rendered play with correct graphics and physically observed movement/aim/buttons. If blocked, tap Export Run and share one ZIP. Build success is not gameplay acceptance.
-
-          Details: https://github.com/letsdothisagainx/Madeira/blob/25de507a5fc2561c37990e1194cfa48009e0b404/docs/cs2-run30-wow64-loader-coverage.md
+          Details: https://github.com/letsdothisagainx/Madeira/blob/a2a1dbd38eb5f9863ce7783d5a6f5965b191a8e7/docs/cs2-run31-requested-machine-startup.md
           NOTES
           python3 - <<'PY_NOTES'
           import os
@@ -165,9 +183,9 @@ jobs:
           p.write_text(p.read_text().replace('__BUILT_IPA_SHA256__', os.environ['SOURCE_IPA_SHA256']))
           PY_NOTES
           if gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            gh release edit "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --title 'Madeira 25de507a - guest32 loader cleanup and WOW64 bridge candidate' --notes-file "$RUNNER_TEMP/ipa-release-notes.txt"
+            gh release edit "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --title 'Madeira a2a1dbd3 - requested-machine builtin startup candidate' --notes-file "$RUNNER_TEMP/ipa-release-notes.txt"
           else
-            gh release create "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --title 'Madeira 25de507a - guest32 loader cleanup and WOW64 bridge candidate' --notes-file "$RUNNER_TEMP/ipa-release-notes.txt" --draft --prerelease
+            gh release create "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --title 'Madeira a2a1dbd3 - requested-machine builtin startup candidate' --notes-file "$RUNNER_TEMP/ipa-release-notes.txt" --draft --prerelease
           fi
           gh release upload "$RELEASE_TAG" release-output/Madeira.ipa release-output/SHA256SUMS release-output/recovery-package.json release-output/run-evidence-package.json release-output/native-symbols.json --repo "$GITHUB_REPOSITORY" --clobber
           gh release edit "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --draft=false --prerelease --latest=false
