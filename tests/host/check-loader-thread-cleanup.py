@@ -137,9 +137,16 @@ int main(void){unsigned tcount=170,k,burst=0,tlist[170];for(k=0;k<tcount;k++)tli
  md_ui_capture.wait=(struct md_wait_state){.owner=10,.lease=5,.pid=104,.tid=769,.native=1169};md_ui_capture.pending=1;md_ui_capture.requested=333;
  struct madeira_loader_wait_observation uirow={.size=96,.version=1,.event=2,.tid=769,.width=2,.abi=32,.flags=3};
  md_wait_record(uirow,10,5,104,0x100000+169*4096,1169,0x7200000000ull,332);
+ md_wait_snapshot(10,5,769,&md_ui_capture.wait);
+#ifdef UI_LIFETIME_CHANGED
+ md_ui_capture.wait.native=7777;
+#endif
 #endif
 '''+selection+r'''
-#ifdef UI_MAIN
+#if defined(UI_LIFETIME_CHANGED)
+ if(selected_n>24 || ui_emissions!=0 || selected[0]!=169)return 3;
+ puts("PASS stale UI native lifetime refuses targeted attribution; no owner guessed from a reused TEB");
+#elif defined(UI_MAIN)
  if(selected_n>24 || selected[0]!=168 || ui_emissions!=1)return 3;
  puts("PASS UI main selected by matching native lifetime and lease without loader ownership; same 64 capture ceiling");
 #elif defined(NO_OWNER_LIFETIME)
@@ -157,7 +164,7 @@ int main(void){unsigned tcount=170,k,burst=0,tlist[170];for(k=0;k<tcount;k++)tli
  return 0;}
 '''
  (d/'select.c').write_text(code)
- for flags in [[],['-DNO_OWNER_LIFETIME'],['-DUI_MAIN']]:
+ for flags in [[],['-DNO_OWNER_LIFETIME'],['-DUI_MAIN'],['-DUI_MAIN','-DUI_LIFETIME_CHANGED']]:
   subprocess.run([os.environ.get('CC','cc'),'-std=gnu11',*flags,'-I'+str(ROOT/'build/ntdll-unix'),str(d/'select.c'),'-o',str(d/'select')],check=True);subprocess.run([str(d/'select')],check=True)
 assert 'printed<64' in server and 'k<1024' in server and 'selected_n<8' in server and 'newest_id[16]' in server
 assert 'waits[j].native==identity.thread_id' in server and 'phases[j].native==identity.thread_id' in server

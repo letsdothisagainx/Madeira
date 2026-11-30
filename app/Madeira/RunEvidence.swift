@@ -1240,7 +1240,7 @@ final class RunEvidenceRecorder {
 #if os(iOS)
                 if let pid=UInt32(f["pid"] ?? "",radix:16),let tid=UInt32(f["tid"] ?? "",radix:16){status=nativeUIWaitRequest(pid,tid)}
 #endif
-                row["captureRequestStatus"]=status;row["captureStatusMeaning"]="0=queued 1=not-armed 2=identity-unavailable 3=no-active-producer-detail 4=busy 5=already-requested 6=cap -1=host-fixture-unavailable"
+                row["captureRequestStatus"]=status;row["captureStatusMeaning"]="0=queued 1=not-armed 2=identity-unavailable 3=no-active-producer-detail 4=busy 5=already-requested 6=cap 7=sampler-disabled -1=host-fixture-unavailable"
                 store.record("timeline",row);store.fact("lastPrelaunchUIStall",row);incident("prelaunch-UI-stall")
             } else {store.record("timeline",row)}
             return

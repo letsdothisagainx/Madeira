@@ -1171,6 +1171,7 @@ NTSTATUS ios_loader_observe(const void *info, unsigned size)
 }
 static const char *md_module_name(unsigned);
 
+static int ios_lean_diag;
 static unsigned md_ui_armed,md_ui_gate;
 static struct {struct md_wait_state wait;uint64_t requested;unsigned pending,matched;} md_ui_capture;
 static uint64_t md_ui_drops,md_ui_captures;
@@ -1179,6 +1180,7 @@ int ios_ui_wait_request(unsigned pid,unsigned tid)
 {
     uintptr_t owner=0;unsigned long long lease=0;struct md_wait_state wait;
     extern int ios_thread_process_try_pid_identity(unsigned,uintptr_t*,unsigned long long*);
+    if(ios_lean_diag)return 7;
     if(!__atomic_load_n(&md_ui_armed,__ATOMIC_ACQUIRE))return 1;
     if(!ios_thread_process_try_pid_identity(pid,&owner,&lease))return 2;
     if(md_wait_snapshot(owner,lease,tid,&wait)!=1 || !(wait.row.flags&2) || !wait.active)return 3;
@@ -3457,7 +3459,7 @@ static void ios_wprof_main( void )
  * abline, bucket, xptphase, energyfit, clampstats and apitop read the same
  * fields; tstime has no [thread-sample] lines to tag. The memory walks of
  * virtual_ios.c's warmer thread run every ~10 min instead of every minute. */
-static int ios_lean_diag;
+/* ios_lean_diag is declared with the focused observer state above. */
 
 /* ml1288: stuck page-crossing store detector, ml1292: and its fix (Ori and the
  * Will of the Wisps, 2026-10-06/07).
