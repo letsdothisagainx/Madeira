@@ -73,6 +73,8 @@
 #include "windef.h"
 #include "winternl.h"
 #include "winioctl.h"
+#include "process_image_path.h"
+static _Thread_local struct ios_process_path *ios_path_resolution;
 #include "ddk/ntddk.h"
 #include "unix_private.h"
 #include "ios_wow.h"
@@ -298,7 +300,13 @@ static unsigned int get_pe_file_info( OBJECT_ATTRIBUTES *attr, UNICODE_STRING *n
 
     *handle = 0;
     memset( info, 0, sizeof(*info) );
-    if (!(status = get_nt_and_unix_names( attr, nt_name, unix_name, FILE_OPEN, FALSE )))
+    UNICODE_STRING *input_name=attr->ObjectName;
+    status=get_nt_and_unix_names(attr,nt_name,unix_name,FILE_OPEN,FALSE);
+    if(ios_path_resolution) {
+        ios_path_resolution->resolution_known=1;ios_path_resolution->resolution_status=status;ios_path_resolution->resolution_scope=1;
+        ios_path_resolution->rewrite_known=1;ios_path_resolution->rewritten=attr->ObjectName!=input_name;
+    }
+    if (!status)
     {
         status = open_unix_file( handle, *unix_name, GENERIC_READ, attr, 0,
                                  FILE_SHARE_READ | FILE_SHARE_DELETE,
@@ -349,7 +357,7 @@ static unsigned int get_pe_file_info( OBJECT_ATTRIBUTES *attr, UNICODE_STRING *n
  * selected file is reopened and queried before server creation or TEB/PEB
  * allocation. Neither caller-owned parameters nor installed links are changed. */
 static NTSTATUS ios_select_process_image(OBJECT_ATTRIBUTES *attr,UNICODE_STRING *nt_name,char **unix_name,
-                                        HANDLE *handle,struct pe_image_info *info,USHORT machine,unsigned *branch)
+                                        HANDLE *handle,struct pe_image_info *info,USHORT machine,unsigned *branch,struct ios_process_path *path_info)
 {
     extern const WCHAR *ios_process_system_directory(WORD);
     extern const char *ios_process_bundle_root(void);
@@ -373,9 +381,9 @@ static NTSTATUS ios_select_process_image(OBJECT_ATTRIBUTES *attr,UNICODE_STRING 
         info->image_flags&IMAGE_FLAGS_ComPlusNativeReady,info->wine_builtin,
         (info->image_charact&IMAGE_FILE_EXECUTABLE_IMAGE) && !(info->image_charact&IMAGE_FILE_DLL),
         system_path,order==LO_DISABLED,order==LO_NATIVE);
-    if(*branch==IOS_MACHINE_KEEP)return STATUS_SUCCESS;
+    if(*branch==IOS_MACHINE_KEEP)return ios_process_name_valid(attr->ObjectName)?STATUS_SUCCESS:STATUS_INVALID_PARAMETER;
     if(*branch!=IOS_MACHINE_BUNDLE)return order==LO_DISABLED ? STATUS_DLL_NOT_FOUND:STATUS_NOT_SUPPORTED;
-    char *file=NULL,*selected_unix=NULL;WCHAR *input=NULL;UNICODE_STRING input_name,selected_name={0};
+    char *file=NULL,*selected_unix=NULL;WCHAR *input=NULL;UNICODE_STRING input_name,selected_name={0},retained_name={0};
     struct pe_image_info selected;HANDLE selected_handle=0;OBJECT_ATTRIBUTES selected_attr;
     NTSTATUS status;
     const char *farm=ios_machine_bundle_farm(machine);
@@ -384,14 +392,23 @@ static NTSTATUS ios_select_process_image(OBJECT_ATTRIBUTES *attr,UNICODE_STRING 
     if(status){free(input);return status;}
     init_unicode_string(&input_name,input);
     InitializeObjectAttributes(&selected_attr,&input_name,OBJ_CASE_INSENSITIVE,0,NULL);
+    struct ios_process_path *previous_observer=ios_path_resolution;
+    ios_path_resolution=path_info;
     status=get_pe_file_info(&selected_attr,&selected_name,&selected_unix,&selected_handle,&selected);
-    free(input);
+    ios_path_resolution=previous_observer;
     if(!status && (!selected.wine_builtin || !(selected.image_charact&IMAGE_FILE_EXECUTABLE_IMAGE) ||
         (selected.image_charact&IMAGE_FILE_DLL) || !ios_machine_image_compatible(selected.machine,selected.is_hybrid,machine,0)))
         status=STATUS_NOT_SUPPORTED;
-    if(status){if(selected_handle)NtClose(selected_handle);free(selected_name.Buffer);free(selected_unix);return status;}
-    if(*handle)NtClose(*handle);free(nt_name->Buffer);free(*unix_name);
-    *handle=selected_handle;*nt_name=selected_name;*unix_name=selected_unix;*info=selected;
+    /* The optional output can remain NULL. ObjectName is the effective name,
+     * including a possible rewrite; own a bounded copy before freeing either
+     * input or replacement. No caller state changes until all work succeeds. */
+    if(!status)status=ios_copy_process_name(selected_attr.ObjectName,&retained_name);
+    if(selected_name.Buffer!=input)free(selected_name.Buffer);
+    free(input);
+    if(status){if(selected_handle)NtClose(selected_handle);free(selected_unix);return status;}
+    if(*handle)NtClose(*handle);
+    free(nt_name->Buffer);free(*unix_name);
+    *handle=selected_handle;*nt_name=retained_name;*unix_name=selected_unix;*info=selected;
     attr->ObjectName=nt_name; /* startup path, open handle and image information agree */
     return STATUS_SUCCESS;
 }
@@ -501,7 +518,7 @@ extern _Thread_local int wine_ios_exit_initialized;
 
 #include "run_evidence.h"
 #include "registration_observation.h"
-struct ios_process_arch {uint64_t token,parent_owner,parent_lease;unsigned parent_pid,parent_tid,pid,tid,requested,original,selected,effective,branch,explicit,server;};
+struct ios_process_arch {uint64_t token,parent_owner,parent_lease;unsigned parent_pid,parent_tid,pid,tid,requested,original,selected,effective,branch,explicit,server;struct ios_process_path path;};
 static uint64_t ios_arch_sequence;
 _Thread_local struct ios_process_arch ios_child_arch;
 static _Thread_local unsigned ios_arch_mapping_scope;
@@ -515,7 +532,29 @@ static void ios_arch_emit(const struct ios_process_arch *a,unsigned event,unsign
     r.w[9]=a->token;r.w[10]=event;r.w[11]=a->parent_owner;r.w[12]=a->parent_lease;
     r.w[13]=a->parent_pid;r.w[14]=a->parent_tid;r.w[15]=a->pid;r.w[16]=a->tid;
     r.w[17]=a->requested;r.w[18]=a->original;r.w[19]=a->selected;r.w[20]=a->effective;
-    r.w[21]=a->branch;r.w[22]=status;r.w[23]=final;r.w[24]=a->explicit;r.w[25]=a->server;ios_evidence_emit(&r);
+    r.w[21]=a->branch;r.w[22]=status;r.w[23]=final;r.w[24]=a->explicit;r.w[25]=a->server;
+    r.w[26]=1;r.w[27]=a->path.resolution_known;r.w[28]=a->path.resolution_status;
+    r.w[29]=a->path.rewrite_known;r.w[30]=a->path.rewritten;r.w[31]=a->path.selected_bytes;
+    r.w[32]=a->path.serialized_bytes;r.w[33]=a->path.reconstructed_bytes;r.w[34]=a->path.variant;
+    r.w[35]=a->path.reconstructed_match;r.w[36]=a->path.unix_match;r.w[37]=a->path.lookup_bytes;
+    r.w[38]=a->path.lookup_rewritten;r.w[39]=a->path.lookup_match;
+    r.w[40]=a->path.reconstruction_known;r.w[41]=a->path.reconstruction_status;r.w[43]=a->path.resolution_scope;ios_evidence_emit(&r);
+}
+void ios_process_arch_reconstructed(unsigned status,const UNICODE_STRING *name)
+{
+    struct ios_process_path *p=&ios_child_arch.path;p->reconstruction_known=1;p->reconstruction_status=status;
+    p->reconstructed_bytes=name?name->Length:0;
+    p->reconstructed_match=p->expected_name && ios_process_name_valid(name) ? (p->expected_name==ios_process_path_hash(name->Buffer,name->Length)?1:2):0;
+    ios_arch_emit(&ios_child_arch,8,status,0);
+}
+void ios_process_arch_lookup(unsigned status,const UNICODE_STRING *input,const UNICODE_STRING *effective,const char *unix_name)
+{
+    struct ios_process_path *p=&ios_child_arch.path;
+    p->resolution_known=1;p->resolution_status=status;p->resolution_scope=2;p->lookup_bytes=input?input->Length:0;
+    p->lookup_rewritten=effective!=input;
+    p->lookup_match=p->expected_name && ios_process_name_valid(input)?(p->expected_name==ios_process_path_hash(input->Buffer,input->Length)?1:2):0;
+    p->unix_match=!status && p->expected_unix && unix_name?(p->expected_unix==ios_process_path_hash(unix_name,strlen(unix_name))?1:2):0;
+    ios_arch_emit(&ios_child_arch,9,status,0);
 }
 void ios_process_arch_mapped(unsigned status,unsigned machine){if(ios_arch_mapping_scope)ios_arch_emit(&ios_child_arch,3,status,machine);}
 void ios_process_arch_map_scope(unsigned on,unsigned status,unsigned machine){ios_arch_mapping_scope=on;if(!on)ios_arch_emit(&ios_child_arch,6,status,machine);}
@@ -2642,7 +2681,17 @@ NTSTATUS WINAPI NtCreateUserProcess( HANDLE *process_handle_ptr, HANDLE *thread_
     arch.requested=requested_machine;arch.explicit=requested_present;arch.original=original_machine;arch.server=machine;
     arch.parent_owner=(uintptr_t)NtCurrentTeb()->Peb;arch.parent_pid=HandleToULong(NtCurrentTeb()->ClientId.UniqueProcess);arch.parent_tid=HandleToULong(NtCurrentTeb()->ClientId.UniqueThread);
     {extern unsigned long long ios_thread_process_try_observation_lease(void *,unsigned);arch.parent_lease=ios_thread_process_try_observation_lease((void *)(uintptr_t)arch.parent_owner,arch.parent_pid);}
-    status=ios_select_process_image(&attr,&nt_name,&unix_name,&file_handle,&pe_info,machine,&machine_branch);
+    status=ios_select_process_image(&attr,&nt_name,&unix_name,&file_handle,&pe_info,machine,&machine_branch,&arch.path);
+    if(!status && ios_process_name_valid(attr.ObjectName)) {
+        arch.path.selected_bytes=attr.ObjectName->Length;
+        arch.path.expected_name=ios_process_path_hash(attr.ObjectName->Buffer,attr.ObjectName->Length);
+        if(unix_name)arch.path.expected_unix=ios_process_path_hash(unix_name,strlen(unix_name));
+        /* Finite public identity; never export the path or its hash. */
+        const WCHAR *n=attr.ObjectName->Buffer;unsigned units=attr.ObjectName->Length/sizeof(WCHAR),base=0;
+        for(unsigned q=0;q<units;q++)if(n[q]=='\\'||n[q]=='/')base=q+1;
+        if(units-base==12 && !wcsnicmp(n+base,L"regsvr32.exe",12))arch.path.variant=1;
+        if(units-base==12 && !wcsnicmp(n+base,L"rundll32.exe",12))arch.path.variant=2;
+    }
     arch.selected=pe_info.machine;arch.effective=ios_machine_process_identity(pe_info.machine,machine,pe_info.image_flags&IMAGE_FLAGS_ComPlusNativeReady,native_machine);arch.branch=machine_branch;
     ios_arch_emit(&arch,1,status,0);if(status)goto done;
     /* a 32-bit child is about to need a guest window (see ios_wow_session_arm) */
@@ -2663,8 +2712,12 @@ NTSTATUS WINAPI NtCreateUserProcess( HANDLE *process_handle_ptr, HANDLE *thread_
         }
     }
 #endif
+    if(!ios_process_name_valid(attr.ObjectName)){status=STATUS_INVALID_PARAMETER;goto done;}
     if (!(startup_info = create_startup_info( attr.ObjectName, process_flags, params, &pe_info, &startup_info_size )))
-        goto done;
+    { status=STATUS_NO_MEMORY;goto done; }
+#ifdef WINE_IOS
+    arch.path.serialized_bytes=startup_info->imagepath_len;ios_arch_emit(&arch,7,STATUS_SUCCESS,0);
+#endif
     env_size = get_env_size( params, &winedebug );
 
     if ((status = alloc_object_attributes( process_attr, &objattr, &attr_len ))) goto done;

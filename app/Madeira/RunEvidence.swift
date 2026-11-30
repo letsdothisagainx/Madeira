@@ -181,12 +181,26 @@ enum RunEvidenceSchema {
         if ![UInt64(1),2,3,10,11,18,19].contains(w[1]) {r["nativeThreadLifetimeID"]=NSNull()}
         switch w[1] {
         case 18:
-            r["event"]="process-architecture";r["requestID"]=String(w[9]);r["stage"]=[1:"selected-before-server",2:"before-child-furniture",3:"main-image-map-result",4:"create-process-return",6:"main-image-load-return"][w[10]] ?? "unknown"
+            r["event"]="process-architecture";r["requestID"]=String(w[9]);r["stage"]=[1:"selected-before-server",2:"before-child-furniture",3:"main-image-map-result",4:"create-process-return",6:"main-image-load-return",7:"startup-serialized",8:"startup-reconstructed",9:"main-path-resolution"][w[10]] ?? "unknown"
             for (i,key) in [(11,"parentOwner"),(12,"parentLease"),(13,"parentPID"),(14,"parentTID"),(15,"childPID"),(16,"childTID"),(17,"requestedMachine"),(18,"originalFileMachine"),(19,"selectedFileMachine"),(20,"effectiveMachine"),(21,"selectionBranch"),(22,"status"),(23,"finalImageMachine")] {r[key]=hex(w[i])}
             r["finalImageMachine"]=w[23]>0 ? hex(w[23]):NSNull();r["finalMachineAvailability"]=w[23]>0 ? "actual-map-metadata" : "unavailable-before-or-on-load-failure"
             if w[6]==w[15] && w[4]>0 && w[5]>0 {r["childOwner"]=hex(w[4]);r["childLease"]=String(w[5]);r["childNativeThreadLifetimeID"]=String(w[8])}
             if w[10]==3 {r["mappingStatus"]=hex(w[22])};if w[10]==4 {r["creationStatus"]=hex(w[22])};if w[10]==6 {r["startupStatus"]=hex(w[22])}
             r["explicitMachineRequested"]=w[24] != 0;r["serverMachine"]=hex(w[25]);r["policy"]="requested-builtin-machine-v1";r["selectionMeaning"]="0=original-compatible 1=compatible-bundled-builtin 2=rejected; final map status remains authoritative"
+            if w[26]==1 {
+                r["pathnamePolicy"]="effective-object-name-owned-v1"
+                r["pathnameResolutionStatus"]=w[27]>0 ? hex(w[28]):NSNull()
+                r["pathnameResolutionScope"]=[UInt64(1):"parent-selected-builtin",2:"child-main-image"][w[43]] as Any? ?? NSNull()
+                r["selectedNameRewritten"]=w[29]>0 ? w[30] != 0:NSNull()
+                r["selectedNamePresent"]=w[31]>0;r["selectedNameBytes"]=w[31]
+                r["serializedNameBytes"]=(w[10]==7 || w[32]>0) ? w[32]:NSNull()
+                r["reconstructedNameBytes"]=w[40]>0 ? w[33]:NSNull()
+                r["reconstructionStatus"]=w[40]>0 ? hex(w[41]):NSNull()
+                r["publicExecutableVariant"]=[UInt64(1):"regsvr32.exe",2:"rundll32.exe"][w[34]] as Any? ?? NSNull()
+                for(i,key) in [(35,"reconstructedNameMatchesSelection"),(36,"resolvedUnixNameMatchesSelection"),(39,"lookupInputMatchesSelection")] {r[key]=w[i]>0 ? w[i]==1:NSNull()}
+                if w[43]==2 {r["lookupNameBytes"]=w[37];r["lookupNameRewritten"]=w[38] != 0}
+                r["pathnameIdentityScope"]="internal-equality-of-parent-selected-and-child-input/lookup; hashes-and-paths-not-exported; not-an-inode-query"
+            }
             r["source"]="actual-process-producer; image-metadata-before-allocation; actor-identity-separate-from-child"
             return ("timeline",r)
         case 19:
@@ -472,36 +486,73 @@ final class RunEvidenceStore {
     private func retainRegistration(_ value:[String:Any]) {
         let event=value["event"] as? String ?? ""
         guard ["process-architecture","registration-helper","prerequisite-exit"].contains(event) else{return}
+        func compact(_ row:[String:Any],_ keys:[String])->[String:Any] {
+            var result:[String:Any]=[:]
+            for k in keys {if let v=row[k],!(v is NSNull){result[k]=v}}
+            return result
+        }
+        func number(_ v:Any?)->UInt64? {
+            guard let s=v as? String else{return nil}
+            return s.hasPrefix("0x") ? UInt64(s.dropFirst(2),radix:16):UInt64(s)
+        }
+        func same(_ a:Any?,_ b:Any?)->Bool {guard let x=number(a),let y=number(b),x>0,y>0 else{return false};return x==y}
         var next=registrationSummary
+        var requests=next["requests"] as? [[String:Any]] ?? []
+        var helpers=next["helpers"] as? [[String:Any]] ?? []
+        var exits=next["prerequisiteExits"] as? [[String:Any]] ?? []
         if event=="process-architecture" {
-            var requests=next["requests"] as? [[String:Any]] ?? []
-            let id=value["requestID"] as? String
-            if let i=requests.firstIndex(where:{$0["requestID"] as? String==id}) {requests[i].merge(value){old,new in new is NSNull ? old:new}}
-            else {requests.append(value);if requests.count>8{requests.removeFirst();registrationSummaryOverwritten+=1}}
-            next["requests"]=requests
+            var row=compact(value,["requestID","stage","nativeMonotonicNS","nativeSequence","parentOwner","parentLease","parentPID","parentTID","childPID","childTID","childOwner","childLease","childNativeThreadLifetimeID","requestedMachine","originalFileMachine","selectedFileMachine","effectiveMachine","serverMachine","selectionBranch","explicitMachineRequested","status","mappingStatus","creationStatus","startupStatus","finalImageMachine","finalMachineAvailability","pathnamePolicy","pathnameResolutionStatus","pathnameResolutionScope","selectedNameRewritten","selectedNamePresent","selectedNameBytes","serializedNameBytes","reconstructedNameBytes","reconstructionStatus","publicExecutableVariant","reconstructedNameMatchesSelection","resolvedUnixNameMatchesSelection","lookupInputMatchesSelection","lookupNameBytes","lookupNameRewritten"])
+            if value["stage"] as? String=="selected-before-server" {row["selectionNS"]=value["nativeMonotonicNS"]}
+            if same(value["pid"],value["parentPID"]) && same(value["owner"],value["parentOwner"]) && same(value["lease"],value["parentLease"]) {row["parentNativeThreadLifetimeID"]=value["nativeThreadLifetimeID"]}
+            if let id=row["requestID"] as? String,let i=requests.firstIndex(where:{$0["requestID"] as? String==id}) {
+                var update=row
+                if row["finalImageMachine"]==nil && requests[i]["finalImageMachine"] != nil {update.removeValue(forKey:"finalMachineAvailability")}
+                requests[i].merge(update){_,new in new}
+            } else {requests.append(row)}
         } else if event=="prerequisite-exit" {
-            var exits=next["prerequisiteExits"] as? [[String:Any]] ?? [];exits.append(value);if exits.count>4{exits.removeFirst();registrationSummaryOverwritten+=1};next["prerequisiteExits"]=exits
+            var row=compact(value,["sequence","captureNS","receivedMonotonicNS","receivedUTC","source"])
+            let fields=value["fields"] as? [String:String] ?? [:]
+            for key in ["pid","status","attempt","duration-ms","t-ms"] {if let v=fields[key]{row[key]=v}}
+            exits.append(row)
         } else {
-            var helpers=next["helpers"] as? [[String:Any]] ?? []
-            let pid=value["pid"] as? String,owner=value["owner"] as? String,lease=value["lease"] as? String
-            let index=helpers.firstIndex{$0["pid"] as? String==pid && $0["owner"] as? String==owner && $0["lease"] as? String==lease}
-            var helper=index.map{helpers[$0]} ?? ["pid":pid as Any? ?? NSNull(),"owner":owner as Any? ?? NSNull(),"lease":lease as Any? ?? NSNull()]
+            guard (number(value["pid"]) ?? 0)>0,(number(value["owner"]) ?? 0)>0,(number(value["lease"]) ?? 0)>0 else{registrationSummaryDrops+=1;return}
+            let index=helpers.firstIndex{same($0["pid"],value["pid"]) && same($0["owner"],value["owner"]) && same($0["lease"],value["lease"])}
+            var helper=index.map{helpers[$0]} ?? compact(value,["pid","owner","lease"])
             let stage=value["stage"] as? String ?? "unknown"
-            helper[stage]=value
-            if let index {helpers[index]=helper}else{helpers.append(helper);if helpers.count>4{helpers.removeFirst();registrationSummaryOverwritten+=1}}
-            next["helpers"]=helpers
+            if stage=="retry-request" {helper.removeValue(forKey:"retryArchitecture")}
+            helper[stage]=compact(value,["nativeMonotonicNS","nativeSequence","nativeThreadLifetimeID","tid","requestedMachine","lastNTStatus","lastWin32Error","childPID","childTID","exitStatus","APIResult","publicModule"])
+            if let index {helpers[index]=helper}else{helpers.append(helper)}
         }
-        if let requests=next["requests"] as? [[String:Any]],var helpers=next["helpers"] as? [[String:Any]] {
-            let exits=next["prerequisiteExits"] as? [[String:Any]] ?? []
-            for i in helpers.indices {
-                if let a=requests.last(where:{$0["childPID"] as? String==helpers[i]["pid"] as? String && $0["childOwner"] as? String==helpers[i]["owner"] as? String && $0["childLease"] as? String==helpers[i]["lease"] as? String}) {
-                    helpers[i]["initialArchitecture"]=a
-                    if let parent=a["parentPID"] as? String {helpers[i]["prerequisiteExit"]=exits.last{UInt64(($0["fields"] as? [String:String])?["pid"] ?? "",radix:16)==UInt64(parent.replacingOccurrences(of:"0x",with:""),radix:16)} as Any? ?? NSNull()}
+        for i in helpers.indices {
+            if let a=requests.last(where:{same($0["childPID"],helpers[i]["pid"]) && same($0["childOwner"],helpers[i]["owner"]) && same($0["childLease"],helpers[i]["lease"])}) {
+                helpers[i]["initialArchitecture"]=["requestID":a["requestID"] ?? NSNull()]
+                if let parent=a["parentPID"] as? String,let exit=exits.last(where:{UInt64(($0["pid"] as? String ?? ""),radix:16)==number(parent)}) {
+                    helpers[i]["prerequisiteExit"]=["sequence":exit["sequence"] as Any? ?? NSNull(),"status":exit["status"] as Any? ?? NSNull()]
                 }
-                if let retry=helpers[i]["retry-create-return"] as? [String:Any],let pid=retry["childPID"] as? String {helpers[i]["retryArchitecture"]=requests.last{$0["childPID"] as? String==pid} as Any? ?? NSNull()}
-            };next["helpers"]=helpers
+            }
+            if let retry=helpers[i]["retry-request"] as? [String:Any] {
+                let begin=number(retry["nativeMonotonicNS"]) ?? 0
+                let end=number((helpers[i]["retry-create-return"] as? [String:Any])?["nativeMonotonicNS"]) ?? UInt64.max
+                let candidates=requests.filter {a in
+                    guard same(a["parentOwner"],helpers[i]["owner"]),same(a["parentLease"],helpers[i]["lease"]),same(a["parentPID"],helpers[i]["pid"]),same(a["parentTID"],retry["tid"]),same(a["requestedMachine"],retry["requestedMachine"]),a["explicitMachineRequested"] as? Bool==true,let time=number(a["selectionNS"]) else{return false}
+                    if let native=number(a["parentNativeThreadLifetimeID"]),let retryNative=number(retry["nativeThreadLifetimeID"]),native != retryNative{return false}
+                    let returned=(helpers[i]["retry-create-return"] as? [String:Any])?["childPID"]
+                    if (number(returned) ?? 0)>0 && !same(a["childPID"],returned){return false}
+                    return time>=begin && time<=end
+                }
+                if candidates.count==1 {helpers[i]["retryArchitecture"]=["requestID":candidates[0]["requestID"] ?? NSNull(),"correlation":"explicit-request-parent-lifetime-thread-and-interval"]}
+            }
         }
-        if let bytes=try? RunEvidenceSchema.json(next),bytes.count<=16384 {registrationSummary=next}else{registrationSummaryDrops+=1}
+        let pinned=Set(helpers.flatMap {h in ["initialArchitecture","retryArchitecture"].compactMap{(h[$0] as? [String:Any])?["requestID"] as? String}})
+        while requests.count>8 || ((try? RunEvidenceSchema.json(["rows":requests]).count) ?? Int.max)>7168 {
+            guard !requests.isEmpty else{break}
+            let i=requests.firstIndex{!pinned.contains($0["requestID"] as? String ?? "")} ?? 0
+            requests.remove(at:i);registrationSummaryOverwritten+=1
+        }
+        while helpers.count>4 || ((try? RunEvidenceSchema.json(["rows":helpers]).count) ?? Int.max)>5632 {guard !helpers.isEmpty else{break};helpers.removeFirst();registrationSummaryOverwritten+=1}
+        while exits.count>4 || ((try? RunEvidenceSchema.json(["rows":exits]).count) ?? Int.max)>2048 {guard !exits.isEmpty else{break};exits.removeFirst();registrationSummaryOverwritten+=1}
+        next["requests"]=requests;next["helpers"]=helpers;next["prerequisiteExits"]=exits
+        registrationSummary=next
     }
     private var facts: [String:Any] = [:]
     func fact(_ key:String,_ value:Any) { if facts.count<32 || facts[key] != nil { facts[key]=value } }
@@ -713,7 +764,7 @@ final class RunEvidenceStore {
             "observerCoverage":"native-samples-rolling; input-route-and-counters-on-utility-tick; console-and-text-bounded-polling; unavailable-is-not-zero",
             "systemReports":"only-reports-actually-delivered; export-does-not-wait",
             "guestCrashReports":"app-owned-report-metadata-only; no-memory-minidumps-or-kernel-stacks"]
-        coverage["registrationArchitecture"]=["snapshot":registrationSummary,"omittedUpdates":registrationSummaryDrops,"overwrittenRows":registrationSummaryOverwritten,"serializedLimitBytes":16384,"scope":"current-run native producer rows; missing identities/outcomes remain unavailable; PIDs correlated only inside recorded ancestry"]
+        coverage["registrationArchitecture"]=["snapshot":registrationSummary,"omittedUpdates":registrationSummaryDrops,"overwrittenRows":registrationSummaryOverwritten,"serializedLimitBytes":16384,"requestsBudgetBytes":7168,"helpersBudgetBytes":5632,"outcomesReservedBytes":2048,"scope":"current-run compact producer facts; helper architecture references resolve into requests; zero PID is never an identity; parent lifetime/thread/selection interval correlation; per-stage originals retained in timeline"]
         coverage["gameplayMetrics"]=cs2Observed ? ["state":"process-observed; inspect-sample-and-phase-coverage; not-playability"] : ["state":"unavailable","reason":"no-CS2-process-start-observed; historical-logs-are-not-current-gameplay"]
         coverage["resourceFailureCoverage"]=["state":firstFailureRecords>0 ? "detailed-failure-retained" : !cs2Observed ? "game-workload-not-reached" : resourceCountersObserved ? "no-qualifying-direct-failure-detail-observed; inspect-counters-and-drops" : "direct-observer-unavailable-or-not-reached", "gameProcessObserved":cs2Observed,"directCountersObserved":resourceCountersObserved,"detailedRecords":firstFailureRecords,"droppedFirstDetail":firstFailureDropped]
         try persist(coverage,"run-summary.json")

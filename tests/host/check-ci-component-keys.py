@@ -47,6 +47,7 @@ cases = {
     'loader-cleanup-abi': ('build/ntdll-unix/loader_progress_abi.h', {'ipa'}),
     'loader-watch': ('build/ntdll-unix/loader_watch.h', {'ipa'}),
     'loader-wow-module': ('build/ntdll-unix/loader_wow_module.h', {'ipa'}),
+    'process-image-path': ('build/ntdll-unix/process_image_path.h', {'ipa'}),
     'process-machine-policy': ('build/ntdll-unix/process_machine_policy.h', {'ipa'}),
     'registration-wire': ('build/ntdll-unix/registration_observation.h', {'ipa'}),
     'registration-observer-stage': ('tools/build/stage-registration-evidence.py', {'ipa'}),

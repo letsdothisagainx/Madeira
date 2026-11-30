@@ -2144,9 +2144,15 @@ static NTSTATUS open_main_image( UNICODE_STRING *nt_name, void **module, SECTION
     if (loadorder == LO_DISABLED) NtTerminateProcess( GetCurrentProcess(), STATUS_DLL_NOT_FOUND );
 
     InitializeObjectAttributes( &attr, nt_name, OBJ_CASE_INSENSITIVE, 0, NULL );
-    if (get_nt_and_unix_names( &attr, &true_nt_name, &unix_name, FILE_OPEN, FALSE ))
+    status=get_nt_and_unix_names(&attr,&true_nt_name,&unix_name,FILE_OPEN,FALSE);
+#ifdef WINE_IOS
+    extern void ios_process_arch_lookup(unsigned,const UNICODE_STRING *,const UNICODE_STRING *,const char *);
+    ios_process_arch_lookup(status,nt_name,attr.ObjectName,unix_name);
+#endif
+    if(status)
     {
         dprintf(2, "[main-exe] get_nt_and_unix_names FAILED for main image\n");
+        free(unix_name);free(true_nt_name.Buffer);
         return STATUS_DLL_NOT_FOUND;
     }
 

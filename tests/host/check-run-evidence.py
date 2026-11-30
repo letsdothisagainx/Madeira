@@ -106,6 +106,27 @@ func verify(_ ok:@autoclosure ()->Bool,_ file:StaticString=#file,_ line:Int=#lin
   let wowExport=try RunEvidenceStore.snapshotRun(prelaunch.store.directory,destination:root.appendingPathComponent("wow-prelaunch-export"),hostRunning:true)
   let wowExportBytes=try Data(contentsOf:wowExport["incident-prelaunch-wow64-first.jsonl"]!);try verify(wowExportBytes==wowBytes)
   print("Run30 typed guest32 owner/wait/comparison/wake evidence retained independently of higher-priority failures and activation; generic sampler is not owner evidence PASS")
+  let run32=try JSONSerialization.jsonObject(with:Data(contentsOf:URL(fileURLWithPath:CommandLine.arguments[4]))) as! [String:Any]
+  let registration=try RunEvidenceStore(root:root.appendingPathComponent("registration"),runID:run32["runID"] as! String)
+  for row in run32["rows"] as! [[String:Any]] {registration.record("timeline",row)}
+  for i in 0..<250 {registration.record("timeline",["event":"process-architecture","requestID":"routine-\(i)","nativeMonotonicNS":"451210000000000","parentPID":"0x10","parentOwner":"0x10000","parentLease":"1","selectedFileMachine":"0x14c"])}
+  try registration.checkpoint()
+  let regSummary=try JSONSerialization.jsonObject(with:Data(contentsOf:registration.directory.appendingPathComponent("run-summary.json"))) as! [String:Any]
+  let regCoverage=regSummary["registrationArchitecture"] as! [String:Any], reg=regCoverage["snapshot"] as! [String:Any]
+  let helpers=reg["helpers"] as! [[String:Any]], requests=reg["requests"] as! [[String:Any]], exits=reg["prerequisiteExits"] as! [[String:Any]]
+  let helper=helpers.first{$0["pid"] as? String=="0x394"}!
+  try verify((helper["retryArchitecture"] as? [String:Any])?["requestID"] as? String=="32")
+  let retry=requests.first{$0["requestID"] as? String=="32"}!,initial=requests.first{$0["requestID"] as? String=="31"}!
+  try verify(retry["childPID"] as? String=="0x39c" && retry["startupStatus"] as? String=="0xc0000135")
+  try verify(initial["finalImageMachine"] as? String=="0xaa64" && initial["finalMachineAvailability"] as? String=="actual-map-metadata")
+  try verify(exits.last?["status"] as? String=="fffffff7" && (helper["prerequisiteExit"] as? [String:Any])?["status"] as? String=="fffffff7")
+  let regBytes=try RunEvidenceSchema.json(reg)
+  try verify((regCoverage["omittedUpdates"] as! NSNumber).intValue==0 && regBytes.count<=16384)
+  var pathWire=[UInt64](repeating:0,count:48);pathWire[0]=1;pathWire[1]=18;pathWire[10]=9;pathWire[26]=1;pathWire[27]=1;pathWire[28]=0xc0000034;pathWire[29]=1;pathWire[31]=184;pathWire[32]=184;pathWire[33]=184;pathWire[34]=1;pathWire[35]=1;pathWire[36]=2;pathWire[39]=1;pathWire[40]=1;pathWire[43]=2
+  let pathRecord=RunEvidenceSchema.native(pathWire)!.1
+  try verify(pathRecord["pathnameResolutionStatus"] as? String=="0xc0000034" && pathRecord["publicExecutableVariant"] as? String=="regsvr32.exe" && pathRecord["reconstructedNameMatchesSelection"] as? Bool==true)
+  try verify(pathRecord["resolvedUnixNameMatchesSelection"] as? Bool==false && pathRecord["serializedNameBytes"] as? UInt64==184)
+  print("Run32 actual typed rows: retry request32 correlated with zero returned child PID via parent lifetime/thread/time; known final machine retained; DXSETUP -9 retained after250 routine updates; compact summary <16KiB PASS")
   let uiFields=RunEvidenceSchema.fields("pid=008c tid=0090 attached=1 native-found=1 compositor-hidden=0 frame-age-ms=18000 poll-age-ms=17000",keys:["pid","tid","attached","native-found","compositor-hidden","frame-age-ms","poll-age-ms"])
   try verify(uiFields["pid"]=="008c" && RunEvidenceRecorder.uiStallEligible(uiFields,pending:true,foreground:true))
   try verify(!RunEvidenceRecorder.uiStallEligible(uiFields,pending:false,foreground:true) && !RunEvidenceRecorder.uiStallEligible(uiFields,pending:true,foreground:false))
@@ -289,4 +310,4 @@ func verify(_ ok:@autoclosure ()->Bool,_ file:StaticString=#file,_ line:Int=#lin
  }
 }''')
     subprocess.run([swift,'-swift-version','5',str(r/'app/Madeira/RunEvidence.swift'),str(t/'Stubs.swift'),str(t/'Check.swift'),'-o',str(t/'check')],check=True)
-    subprocess.run([str(t/'check'),str(t/'fixture'),str(r/'tests/fixtures/run19-resource-failure.json'),str(r/'tests/fixtures/run20-failure-retention.json')],check=True)
+    subprocess.run([str(t/'check'),str(t/'fixture'),str(r/'tests/fixtures/run19-resource-failure.json'),str(r/'tests/fixtures/run20-failure-retention.json'),str(r/'tests/fixtures/run32-registration-path.json')],check=True)

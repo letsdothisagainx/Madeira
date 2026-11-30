@@ -51,6 +51,7 @@ EXTRA_SOURCES = {
                 'build/ntdll-unix/loader_progress_abi.h',
                 'build/ntdll-unix/process_ios.c',
                 'build/ntdll-unix/process_machine_policy.h',
+                'build/ntdll-unix/process_image_path.h',
                 'build/ntdll-unix/registration_observation.h',
                 'tools/build/stage-registration-evidence.py',
                 'build/ntdll-unix/env_ios.c',

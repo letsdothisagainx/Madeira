@@ -59,6 +59,7 @@
 #include "wine/condrv.h"
 #include "wine/debug.h"
 #include "unix_private.h"
+#include "process_image_path.h"
 #include "ios_wow.h"
 #include "locale_private.h"
 #include "error.h"
@@ -1790,15 +1791,16 @@ static inline void put_unicode_string( WCHAR *src, WCHAR **dst, UNICODE_STRING *
     copy_unicode_string( &src, dst, str, wcslen(src) * sizeof(WCHAR) );
 }
 
-static void copy_dos_path_string( WCHAR **src, WCHAR **dst, UNICODE_STRING *str,
+static NTSTATUS copy_dos_path_string( WCHAR **src, WCHAR **dst, UNICODE_STRING *str,
                                   UNICODE_STRING *nt_str, UINT len )
 {
-    /* copy the original string into nt_str */
-    nt_str->Buffer = malloc( len + sizeof(WCHAR) );
-    memcpy( nt_str->Buffer, *src, len );
-    nt_str->Buffer[len / sizeof(WCHAR)] = 0;
-    nt_str->Length = len;
-    nt_str->MaximumLength = len + sizeof(WCHAR);
+    /* Validate and own the NT name before changing source/destination cursors. */
+    UNICODE_STRING source={0};
+    memset(nt_str,0,sizeof(*nt_str));
+    if(len>65535-sizeof(WCHAR))return STATUS_INVALID_PARAMETER;
+    source.Buffer=*src;source.Length=len;source.MaximumLength=len;
+    NTSTATUS status=ios_copy_process_name(&source,nt_str);
+    if(status)return status;
 
     if (len > 5 * sizeof(WCHAR) && (*src)[5] == ':') /* skip the \??\ prefix */
     {
@@ -1812,6 +1814,7 @@ static void copy_dos_path_string( WCHAR **src, WCHAR **dst, UNICODE_STRING *str,
         copy_unicode_string( src, dst, str, len );
         ptr[1] = '\\'; /* change \??\ to \\?\ */
     }
+    return STATUS_SUCCESS;
 }
 
 static inline WCHAR *get_dos_path( WCHAR *nt_path )
@@ -2429,7 +2432,12 @@ void unix_init_startup_info(void)
     dst = (WCHAR *)((char *)params->CurrentDirectory.DosPath.Buffer + curdir_size);
 
     if (info->dllpath_len) copy_unicode_string( &src, &dst, &params->DllPath, info->dllpath_len );
-    copy_dos_path_string( &src, &dst, &params->ImagePathName, &nt_name, info->imagepath_len );
+    status=copy_dos_path_string(&src,&dst,&params->ImagePathName,&nt_name,info->imagepath_len);
+#ifdef WINE_IOS
+    extern void ios_process_arch_reconstructed(unsigned,const UNICODE_STRING *);
+    ios_process_arch_reconstructed(status,&nt_name);
+#endif
+    if(status) { free(env);free(info);NtTerminateProcess(GetCurrentProcess(),status);return; }
     copy_unicode_string( &src, &dst, &params->CommandLine, info->cmdline_len );
     copy_unicode_string( &src, &dst, &params->WindowTitle, info->title_len );
     copy_unicode_string( &src, &dst, &params->Desktop, info->desktop_len );
@@ -2494,6 +2502,7 @@ void *create_startup_info( const UNICODE_STRING *nt_image, ULONG process_flags,
     DWORD size;
     void *ptr;
 
+    if(!ios_process_name_valid(nt_image))return NULL;
     size = sizeof(*info);
     size += params->CurrentDirectory.DosPath.Length;
     size += params->DllPath.Length;
