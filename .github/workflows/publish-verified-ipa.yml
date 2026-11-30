@@ -13,7 +13,7 @@ permissions:
   contents: write
 
 concurrency:
-  group: publish-ipa-da0f38a5
+  group: publish-ipa-25de507a
   cancel-in-progress: false
 
 jobs:
@@ -22,15 +22,15 @@ jobs:
     timeout-minutes: 10
     env:
       GH_TOKEN: ${{ github.token }}
-      SOURCE_REVISION: da0f38a5dacb0e8fd56cb8423310c39bb6a60eb1
-      SOURCE_RUN: '46324670758'
-      CHECKS_RUN: '46324673770'
-      SOURCE_UUID: 0F497C3C-06C8-3CD3-8090-CEADC306BD31
-      SOURCE_ARCHIVE_SHA256: baf2fea54eacf0db9fbb8b8e6d592691ee6e1a573df6c1b7c08fc1980e9719be
-      SOURCE_ARTIFACT_ID: '15336341473'
-      SYMBOL_ARTIFACT_ID: '15336012094'
-      SYMBOL_ARCHIVE_SHA256: 5b21188b3bbe2cd2523b65fe35b65f415064f77f1f6def83e0da797f97b5120c
-      RELEASE_TAG: ipa-da0f38a5
+      SOURCE_REVISION: 25de507a5fc2561c37990e1194cfa48009e0b404
+      SOURCE_RUN: '46338763282'
+      CHECKS_RUN: '46338767003'
+      SOURCE_UUID: 48D444CB-496D-30B5-AA70-0D1B1BA797E4
+      SOURCE_ARCHIVE_SHA256: 89bb7b1a534c3b0106bad9a4714aeac902259f4be9056c4141f1e24c0e1b810c
+      SOURCE_ARTIFACT_ID: '15341777938'
+      SYMBOL_ARTIFACT_ID: '15341359713'
+      SYMBOL_ARCHIVE_SHA256: 59fc9b6a3d74b98284bd96425e43c330255c30301361932599f35af64df45a8d
+      RELEASE_TAG: ipa-25de507a
     steps:
       - name: Require the exact successful build and artifact
         run: |
@@ -71,7 +71,7 @@ jobs:
           PY
       - uses: actions/checkout@v4
         with:
-          ref: da0f38a5dacb0e8fd56cb8423310c39bb6a60eb1
+          ref: 25de507a5fc2561c37990e1194cfa48009e0b404
           persist-credentials: false
       - uses: actions/checkout@v4
         with:
@@ -104,6 +104,8 @@ jobs:
           assert package['cs2ChurnBackingRequired'] is True
           assert package['aliasRegistrationProtocol'] == 1
           assert package['loaderCleanupProtocol'] == 1
+          assert package['loaderCleanupArchitectures'] == ['aarch64','arm64ec','i386']
+          assert package['loaderObservationBridgeProtocol'] == 1
           assert package['aliasCapacity'] == 672 and package['foreignPrefillLimit'] == 160
           assert package['nativeUUID'] == os.environ['SOURCE_UUID']
           print('PASS existing installation identity and compiled scoped recovery/pressure producers')
@@ -131,28 +133,30 @@ jobs:
       - name: Publish the same IPA as a stable prerelease asset
         run: |
           cat > "$RUNNER_TEMP/ipa-release-notes.txt" <<'NOTES'
-          Madeira da0f38a5 - detached thread storage cleanup candidate.
+          Madeira 25de507a - guest32 loader cleanup and WOW64 bridge candidate
 
-          App source: da0f38a5dacb0e8fd56cb8423310c39bb6a60eb1
-          Native UUID: 0F497C3C-06C8-3CD3-8090-CEADC306BD31
+          App source: 25de507a5fc2561c37990e1194cfa48009e0b404
+          Native UUID: 48D444CB-496D-30B5-AA70-0D1B1BA797E4
           IPA SHA256: __BUILT_IPA_SHA256__
-          IPA build: https://github.com/letsdothisagainx/Madeira/actions/runs/46324670758
-          Normal Linux/macOS/iPhone SDK checks: https://github.com/letsdothisagainx/Madeira/actions/runs/46324673770
-          Matching symbols: Madeira-native-symbols:46324670758
+          Build: https://github.com/letsdothisagainx/Madeira/actions/runs/46338763282
+          Normal Linux/macOS/iPhone SDK checks: https://github.com/letsdothisagainx/Madeira/actions/runs/46338767003
+          Matching symbols: Madeira-native-symbols:46338763282
 
-          Runtime correction: LdrShutdownThread keeps DLL/TLS detach callbacks under the loader lock and FLS callback pass1 in its original pre-lock position. Once callbacks finish, it snapshots the TLS count and detaches the current thread's owned TLS/FLS/expansion storage under the existing loader/PEB locks, releases only its own acquired holds, and frees that detached storage outside the process-wide critical section. Later module loads skip the NULL published TLS pointer and cannot resize the captured array. No lock owner/count is overwritten, thread completion fabricated, prerequisite result bypassed or live/foreign mapping reclaimed.
+          Runtime correction: the independent i386 ntdll producer now receives the previously native-only loader cleanup. DLL/TLS detach callbacks and FLS callback pass1 keep their original order; owned TLS/FLS/expansion storage and its count are detached under loader/PEB locks and disposed after releasing the function's own holds. Live/foreign storage and outer recursive holds are untouched. The existing WaitOnAddress stack-node lifetime fix remains layered underneath.
 
-          Run29 establishes a loader lock held by Steam thread0320 after shutdown entry. The first64-thread sampler missed its actual inner dependency; source inspection does not establish that storage disposal, rather than a required DLL callback, was the captured stopped operation. This is a source-supported corrective candidate for unnecessary loader/PEB retention over heap/VM/FEX work. Phone launch completion, previous winhttp-transition survival and sustained remote gameplay remain separate unverified checks. The older kernel-heavy CS2 stall is not claimed fixed.
+          The real native ARM64 WOW64 process-information dispatcher now forwards only the private fixed-width loader records (40-byte v1 and separate96-byte wait detail). It validates version/size/current process and thread identity, converts embedded guest32 pointers through the current window once, leaves numeric values unchanged and propagates native status. The PE observer preserves caller LastError/LastStatus. All affected i386 loader/sync and ARM64 WOW64 process objects are rebuilt.
 
-          Focused export support retains typed loader owner/waiter/process lease/native lifetime, lock module/base/RVA/generation, shutdown phase and separate monotonic capture/query times. The existing sampler prioritizes watched threads and late lifetime metadata within its unchanged64-capture limit, without another suspension loop. The dedicated first-prelaunch window survives normal incidents, final ZIP and preceding-run export independently of CS2 activation. Existing mirrored DirectX log lines receive bounded file identity/size/write/embedded-time metadata; newly written old text is not treated as a current prerequisite outcome. No full paths or arbitrary dialog text are added.
+          Run30 did not start CS2. Its helper loader owner was newly created and parked in a libcef address wait; shutdown entry, the exact guest dependency and expected waker were not established. Completing missing32-bit cleanup coverage does not prove that attach-path hang is fixed. No force-unlock, fabricated wake, shortened wait, skipped callback or false resource success is introduced. Older kernel-heavy gameplay, graphics and physical-controller acceptance remain unverified.
 
-          Normal validation covers the actual staged before/after cleanup, locked callbacks, exactly-once owned frees outside both locks, count growth after unlock, late owner/waiter/installer selection, lease/native-ID isolation, try-only bounded observer, private initialized cleanup DATA capability in both actual native ntdlls, source restoration and cache invalidation. SDK/Swift/ZIP checks preserve independent first windows, previous-run IDs and redaction. No captured instructions or deliberate phone fault scenarios were executed.
+          Focused evidence: distinct attach/shutdown phases; producer return caller and SRW path; values reused from the original comparison; queue/copy identity; real selection and alert status with waker identity when observed. Post-resume bounded guest32 loader metadata resolution retains separate timestamps and unavailable/change states. The existing64-capture ceiling remains. The independent first WOW64 prelaunch incident is at most128KiB and survives later incidents and final ZIP export, including a preceding run under its own identity. Fixed native loader arrays together are below16KiB; phone observer time and allocator overhead remain unmeasured.
 
-          Preserved: checked alias protocol1/capacity672/prefill160, executable classification and private/shared copies; fresh-private32-MiB aggregate cap/headroom; TSO/STLR/recovery/QoS; launch/input safeguards; 1152-MiB JIT pool split768/384; bundle com.willfaust.madeora, installation, prefix, Steam/accounts/game/configuration data and JIT entitlements. Physical-controller validation remains pending.
+          Validation: actual staged before/after cleanup, real WOW64 dispatcher/private cases and native receiver fixtures; exact40/96-byte wire sizes under32/64 compilation; pointer/window and lifetime checks; unchanged wait bytes/results and stack-node join; bounded module metadata/capacity; source restoration/cache invalidation; iPhone SDK checks; recorder -> snapshot -> actual ZIP/manifest with separate current/preceding identities. Final package gates require initialized ABI data in all3 ntdlls, ARM64 bridge code export, exact source/image receipts and relocation-masked rebuilt-object-to-linked-code matching. No deliberate crash/fault/protected-page experiment or captured instruction execution was used.
 
-          Install over the existing app with the established iPhone workflow; do not uninstall or delete data. Launch normally and check whether Steam completes prerequisites and starts an identified CS2 process, then whether CS2 survives winhttp, reaches responsive remote team selection and sustains a rendered round with correct visuals and observed controls. Tap Export Run and share one ZIP if blocked. A successful build or reaching a menu is not gameplay acceptance.
+          Preserved: installation/bundle com.willfaust.madeora, prefix/accounts/game/configuration/JIT entitlements; alias protocol1/capacity672/prefill160; fresh-private32MiB aggregate cap/headroom; TSO/STLR/recovery/QoS; launch/input safeguards;1152MiB JIT split768/384. No controller rewrite.
 
-          Details: https://github.com/letsdothisagainx/Madeira/blob/da0f38a5dacb0e8fd56cb8423310c39bb6a60eb1/docs/cs2-run29-loader-storage-disposal.md
+          Install over the existing app using the established iPhone workflow. Launch normally. Check separately: Steam advances and starts CS2; CS2 survives the previous winhttp alias point; remote activation leads to responsive rendered play with correct graphics and physically observed movement/aim/buttons. If blocked, tap Export Run and share one ZIP. Build success is not gameplay acceptance.
+
+          Details: https://github.com/letsdothisagainx/Madeira/blob/25de507a5fc2561c37990e1194cfa48009e0b404/docs/cs2-run30-wow64-loader-coverage.md
           NOTES
           python3 - <<'PY_NOTES'
           import os
@@ -161,9 +165,9 @@ jobs:
           p.write_text(p.read_text().replace('__BUILT_IPA_SHA256__', os.environ['SOURCE_IPA_SHA256']))
           PY_NOTES
           if gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            gh release edit "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --title 'Madeira da0f38a5 - detached thread storage cleanup candidate' --notes-file "$RUNNER_TEMP/ipa-release-notes.txt"
+            gh release edit "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --title 'Madeira 25de507a - guest32 loader cleanup and WOW64 bridge candidate' --notes-file "$RUNNER_TEMP/ipa-release-notes.txt"
           else
-            gh release create "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --title 'Madeira da0f38a5 - detached thread storage cleanup candidate' --notes-file "$RUNNER_TEMP/ipa-release-notes.txt" --draft --prerelease
+            gh release create "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --title 'Madeira 25de507a - guest32 loader cleanup and WOW64 bridge candidate' --notes-file "$RUNNER_TEMP/ipa-release-notes.txt" --draft --prerelease
           fi
           gh release upload "$RELEASE_TAG" release-output/Madeira.ipa release-output/SHA256SUMS release-output/recovery-package.json release-output/run-evidence-package.json release-output/native-symbols.json --repo "$GITHUB_REPOSITORY" --clobber
           gh release edit "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --draft=false --prerelease --latest=false
