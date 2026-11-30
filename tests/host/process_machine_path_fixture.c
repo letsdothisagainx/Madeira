@@ -10,7 +10,6 @@
 #include <fcntl.h>
 #include <assert.h>
 #include <stdarg.h>
-#include <uchar.h>
 #undef assert
 #define assert(x) do {if(!(x)){fprintf(stderr,"fixture check failed at line %d: %s\n",__LINE__,#x);exit(1);}}while(0)
 typedef uint16_t WCHAR,WORD,USHORT;typedef uint32_t NTSTATUS,ULONG,UINT,DWORD,obj_handle_t,process_id_t,data_size_t;typedef uintptr_t UINT_PTR;typedef int BOOL;typedef void *HANDLE;
