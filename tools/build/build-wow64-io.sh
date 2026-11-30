@@ -3,6 +3,21 @@ set -euo pipefail
 ROOT="${ROOT:-$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)}"
 export PATH="$ROOT/toolchains/llvm-mingw-20260421-ucrt-macos-universal/bin:$PATH"
 test -f "$ROOT/wine/include/wine/ios_io_abi.h"
+# Both private observation classes and the existing IOSB bridge are compiled
+# into the real native AArch64 wow64 producer, with the parent IOSB edits kept.
+BRIDGE_TMP="$(mktemp -d)"
+cleanup_loader_bridge() {
+  local status=$?
+  python3 "$ROOT/tools/build/stage-loader-wow64.py" restore --wine "$ROOT/wine" --backup "$BRIDGE_TMP/source" || return 1
+  rm -rf "$BRIDGE_TMP"
+  return "$status"
+}
+trap cleanup_loader_bridge EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+python3 "$ROOT/tools/build/stage-loader-wow64.py" apply --wine "$ROOT/wine" --backup "$BRIDGE_TMP/source"
+rm -f "$ROOT/wine/build-macos/dlls/wow64/aarch64-windows/process.o" \
+      "$ROOT/wine/build-macos/dlls/wow64/aarch64-windows/wow64.dll"
 # The i386 backend imports the native aarch64 wow64 DLL; it is not an i386
 # image or an ARM64EC DLL. Rebuild the actual producer, not a replacement API.
 make -C "$ROOT/wine/build-macos" -j"${JOBS:-8}" dlls/wow64/aarch64-windows/wow64.dll
@@ -21,6 +36,10 @@ if len(data) < size: path.write_bytes(data + bytes(size - len(data)))
 print('PASS native ARM64 WoW64 IOSB producer rebuilt')
 PY
 
+python3 "$ROOT/tools/check-loader-cleanup-package.py" --bridge-image "$output"
+cleanup_loader_bridge
+trap - EXIT INT TERM
+
 # Rebuild the actual guest32 caller so query/protect failures are visible even
 # when WriteProcessMemory never reaches the native NtWriteVirtualMemory path.
 if [[ ! -f "$ROOT/wine/build-i386/Makefile" ]]; then
@@ -30,12 +49,13 @@ if [[ ! -f "$ROOT/wine/build-i386/Makefile" ]]; then
 fi
 # The native A64/EC source-built ntdll images receive this same small lifetime
 # correction through stage-native-counter-writes. Rebuild the real guest32
-# producer too, independently of the cached complete i386 farm. The sole
-# source overlay is restored even if compilation/validation fails.
+# producer too, independently of the cached complete i386 farm. Nested
+# lifetime/cleanup overlays restore in reverse even if compilation fails.
 WAIT_TMP="$(mktemp -d)"
 WAIT_STAGE="$ROOT/tools/build/stage-wait-address-lifetime.py"
 cleanup_wait_lifetime() {
   local status=$?
+  python3 "$ROOT/tools/build/stage-loader-thread-cleanup.py" restore --wine "$ROOT/wine" --backup "$WAIT_TMP/loader" || return 1
   if ! python3 "$WAIT_STAGE" restore --wine "$ROOT/wine" --backup "$WAIT_TMP/source"; then
     echo "WaitOnAddress source restoration failed; preserving $WAIT_TMP" >&2
     return 1
@@ -47,7 +67,9 @@ trap cleanup_wait_lifetime EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 python3 "$WAIT_STAGE" apply --wine "$ROOT/wine" --backup "$WAIT_TMP/source"
+python3 "$ROOT/tools/build/stage-loader-thread-cleanup.py" apply --wine "$ROOT/wine" --backup "$WAIT_TMP/loader"
 rm -f "$ROOT/wine/build-i386/dlls/ntdll/i386-windows/sync.o" \
+      "$ROOT/wine/build-i386/dlls/ntdll/i386-windows/loader.o" \
       "$ROOT/wine/build-i386/dlls/ntdll/i386-windows/ntdll.dll"
 make -C "$ROOT/wine/build-i386" -j"${JOBS:-8}" dlls/ntdll/i386-windows/ntdll.dll
 cp "$ROOT/wine/build-i386/dlls/ntdll/i386-windows/ntdll.dll" "$WAIT_TMP/ntdll.dll"
@@ -62,6 +84,7 @@ assert struct.unpack_from('<H', data, pe+4)[0] == 0x14c
 assert b'[wait-address-lifetime-v1]' in data, 'stale guest32 WaitOnAddress lifetime'
 print('PASS rebuilt guest32 WaitOnAddress retains stack nodes through waker unlink')
 PY
+python3 "$ROOT/tools/check-loader-cleanup-package.py" --image "$WAIT_TMP/ntdll.dll"
 mv "$WAIT_TMP/ntdll.dll" "$ROOT/app/Madeira/i386-windows/ntdll.dll"
 cleanup_wait_lifetime
 trap - EXIT INT TERM

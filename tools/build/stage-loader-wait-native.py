@@ -1,0 +1,30 @@
+#!/usr/bin/env python3
+"""Passive hooks around the existing native alert, no new wait or wake."""
+from pathlib import Path
+import sys
+
+def stage(s):
+ a='NTSTATUS WINAPI NtAlertThreadByThreadId( HANDLE tid )\n'
+ assert s.count(a)==1
+ s=s.replace(a,'extern void ios_loader_alert_observe(unsigned,unsigned,unsigned);\nextern void ios_loader_alert_park(const void *,const void *);\n\n'+a,1)
+ start=s.index(a);end=s.index('\n#if defined(USE_FUTEX)',start)
+ body=s[start:end]
+ a='    if (!entry) return STATUS_INVALID_CID;'
+ assert body.count(a)==1
+ body=body.replace(a,'    if (!entry) { ios_loader_alert_observe((unsigned)(ULONG_PTR)tid,STATUS_INVALID_CID,0); return STATUS_INVALID_CID; }',1)
+ a='''        if (!InterlockedExchange( futex, 1 ))
+            futex_wake_one( futex );
+        return STATUS_SUCCESS;'''
+ b='''        int ios_issued = !InterlockedExchange( futex, 1 );
+        if (ios_issued) futex_wake_one( futex );
+        ios_loader_alert_observe((unsigned)(ULONG_PTR)tid,STATUS_SUCCESS,ios_issued);
+        return STATUS_SUCCESS;'''
+ assert body.count(a)==1;body=body.replace(a,b,1)
+ s=s[:start]+body+s[end:]
+ start=s.index('NTSTATUS WINAPI NtWaitForAlertByThreadId(')
+ a='    if (!entry) return STATUS_INVALID_CID;'
+ tail=s[start:];assert tail.count(a)>=1
+ tail=tail.replace(a,a+'\n    ios_loader_alert_park(address,entry);',1)
+ return s[:start]+tail
+if __name__=='__main__':
+ p=Path(sys.argv[1]);p.write_text(stage(p.read_text()))

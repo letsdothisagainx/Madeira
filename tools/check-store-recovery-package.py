@@ -211,9 +211,12 @@ def main():
         if args.require_loader_cleanup:
             import runpy
             checker=runpy.run_path(str(Path(__file__).with_name('check-loader-cleanup-package.py')))['check']
-            for arch in ('aarch64','arm64ec'):checker(ipa.read('Payload/Madeira.app/'+arch+'-windows/ntdll.dll'))
+            for arch in ('aarch64','arm64ec','i386'):checker(ipa.read('Payload/Madeira.app/'+arch+'-windows/ntdll.dll'))
+            runpy.run_path(str(Path(__file__).with_name('check-loader-cleanup-package.py')))['verify_ipa'](args.ipa)
             if b'[loader-wait-v1]' not in native:raise ValueError('native loader observer missing')
             result['loaderCleanupProtocol']=1
+            result['loaderCleanupArchitectures']=['aarch64','arm64ec','i386']
+            result['loaderObservationBridgeProtocol']=1
         result.update(source=args.revision, bundleIdentifier=info['CFBundleIdentifier'],
                       nativeUUID=info['MadeiraNativeBuildProvenance']['nativeImageUUID'])
     print(json.dumps(result, indent=2))

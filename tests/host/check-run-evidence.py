@@ -90,6 +90,22 @@ func verify(_ ok:@autoclosure ()->Bool,_ file:StaticString=#file,_ line:Int=#lin
   let exportedPrelaunch=try Data(contentsOf:prelaunchExport["incident-prelaunch-first.jsonl"]!)
   try verify(exportedPrelaunch == prelaunchBytes)
   try verify(RunEvidenceRecorder.prerequisiteStamp("embedded=11/29/26T08:29:40 outcome=unverified") == "11/29/26T08:29:40")
+  // Producer details precede the typed timeout trigger, with raw and canonical
+  // guest32 pointers distinct. A generic sampler row alone does not capture.
+  prelaunch.observe("[loader-sampler-v1] printed=64 limit=64",console:false)
+  let wowFile=prelaunch.store.directory.appendingPathComponent("incident-prelaunch-wow64-first.jsonl")
+  try verify(!fm.fileExists(atPath:wowFile.path))
+  prelaunch.observe("[loader-inner-wait-v1] owner=0x7200310000 lease=7 pid=0098 tid=0214 native=123 abi=32 seq=45 address=0x7279924102 raw-address=0x79924102 width=2 compare=0x2 observed=0x2 compare-known=1 caller-module=ntdll.dll caller-rva=0x1234 source=producer-return-context",console:false)
+  prelaunch.observe("[loader-wake-v1] owner=0x7200310000 lease=7 tid=0214 native=123 selections=0 alerts=0 consumption=unverified",console:false)
+  prelaunch.observe("[loader-wait-v1] owner=0x7200310000 lease=7 pid=0098 abi=32 lock=0x72fffc91d8 raw-lock=0xfffc91d8 owner-tid=0214 waiter-tid=009c timeout-seq=46 capture-ns=500 module=ntdll.dll rva=0x891d8 module-status=1 phase=9 phase-known=1 owner-native=123 waiter-native=124",console:false)
+  let wowBytes=try Data(contentsOf:wowFile),wowText=String(decoding:wowBytes,as:UTF8.self)
+  try verify(wowText.contains("loader-owned-address-wait") && wowText.contains("loader-address-wake-progress") && wowText.contains("0x79924102") && wowText.contains("0x7279924102") && wowText.contains("0x891d8"))
+  prelaunch.store.incident("resource-admission-failure");prelaunch.store.incident("disconnect-timeout")
+  let laterWow=try Data(contentsOf:wowFile);try verify(wowBytes==laterWow && wowBytes.count<=128<<10)
+  try prelaunch.store.checkpoint()
+  let wowExport=try RunEvidenceStore.snapshotRun(prelaunch.store.directory,destination:root.appendingPathComponent("wow-prelaunch-export"),hostRunning:true)
+  let wowExportBytes=try Data(contentsOf:wowExport["incident-prelaunch-wow64-first.jsonl"]!);try verify(wowExportBytes==wowBytes)
+  print("Run30 typed guest32 owner/wait/comparison/wake evidence retained independently of higher-priority failures and activation; generic sampler is not owner evidence PASS")
   print("Run29 prelaunch wait preserved independently of CS2 start/activation and later incidents PASS")
   }
   let stallRetention=try RunEvidenceStore(root:root.appendingPathComponent("first-play-stall"))

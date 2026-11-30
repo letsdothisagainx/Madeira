@@ -10,7 +10,7 @@ def replace(s,a,b):
  return s.replace(a,b,1)
 def stage(sources):
  out=dict(sources);s=out[FILES[0]]
- s=replace(s,'WINE_DEFAULT_DEBUG_CHANNEL(module);','WINE_DEFAULT_DEBUG_CHANNEL(module);\nULONGLONG MadeiraLoaderCleanupABIV1=0x4d4c430100000001ull;')
+ s=replace(s,'WINE_DEFAULT_DEBUG_CHANNEL(module);','WINE_DEFAULT_DEBUG_CHANNEL(module);\nDECLSPEC_ALIGN(8) ULONGLONG MadeiraLoaderCleanupABIV1=0x4d4c430100000001ull;')
  s=replace(s,'    void **pointers;\n\n    TRACE("()\\n");','    void **pointers, *fls, *expansion;\n    UINT detached_count;\n\n    TRACE("()\\n");')
  s=replace(s,'    RtlProcessFlsData( NtCurrentTeb()->FlsSlots, 1 );\n\n    RtlEnterCriticalSection( &loader_section );','    madeira_loader_phase(1);\n    RtlProcessFlsData( NtCurrentTeb()->FlsSlots, 1 );\n    madeira_loader_phase(2);\n\n    RtlEnterCriticalSection( &loader_section );\n    madeira_loader_phase(3);')
  a='''    RtlAcquirePebLock();
@@ -58,11 +58,75 @@ def stage(sources):
  # Definition comes after ntdll headers, before the actual shutdown routine.
  anchor='void WINAPI LdrShutdownThread(void)\n'
  s=replace(s,anchor,'#define MADEIRA_LOADER_PE 1\n#include "madeira_loader_progress.h"\n\n'+anchor)
+ # Thread initialization is distinct from thread shutdown. Preserve every
+ # original TLS/DLL attach and lock operation; only publish its phase.
+ start=s.index('void loader_init( CONTEXT *context, void **entry )')
+ end=s.index('\n}',start)+2
+ prefix,body,tail=s[:start],s[start:end],s[end:]
+ body=replace(body,'    RtlEnterCriticalSection( &loader_section );',
+     '    madeira_loader_phase(7);\n    RtlEnterCriticalSection( &loader_section );\n    madeira_loader_phase(8);')
+ body=replace(body,'        thread_attach();','        madeira_loader_phase(9);\n        thread_attach();')
+ body=replace(body,'    RtlLeaveCriticalSection( &loader_section );\n}',
+     '    madeira_loader_phase(10);\n    RtlLeaveCriticalSection( &loader_section );\n    madeira_loader_phase(11);\n}')
+ s=prefix+body+tail
  out[FILES[0]]=s
  s=out[FILES[1]];anchor='NTSTATUS WINAPI RtlpWaitForCriticalSection( RTL_CRITICAL_SECTION *crit )\n'
  s=replace(s,anchor,'#define MADEIRA_LOADER_PE 1\n#include "madeira_loader_progress.h"\n\n'+anchor)
  anchor='''        timeout = (TRACE_ON(relay) ? 300 : 60);'''
  s=replace(s,anchor,anchor+'''\n        if (crit == NtCurrentTeb()->Peb->LoaderLock)\n            madeira_loader_wait(crit,HandleToULong(crit->OwningThread));''')
+ # Capture only loader-owned address waits, reusing the existing reads.
+ a=s.index('static BOOL compare_addr(');b=s.index('\n/***********************************************************************',a)
+ s=s[:a]+'''static BOOL compare_addr( const void *addr, const void *cmp, SIZE_T size,
+                          ULONGLONG *observed, ULONGLONG *expected )
+{
+    ULONGLONG a,b;
+    switch(size)
+    {
+        case 1: a=*(const UCHAR*)addr; b=*(const UCHAR*)cmp; break;
+        case 2: a=*(const USHORT*)addr; b=*(const USHORT*)cmp; break;
+        case 4: a=*(const ULONG*)addr; b=*(const ULONG*)cmp; break;
+        case 8: a=*(const ULONG64*)addr; b=*(const ULONG64*)cmp; break;
+        default: return FALSE;
+    }
+    if(observed)*observed=a;
+    if(expected)*expected=b;
+    return a==b;
+}
+''' +s[b:]
+ a=s.index('NTSTATUS WINAPI RtlWaitOnAddress(');b=s.index('\n}',a)+2
+ body=s[a:b]
+ body=replace(body,'    NTSTATUS ret;','    NTSTATUS ret;\n    int md_watch=madeira_loader_owned();\n    struct madeira_loader_wait_observation md_wait={0};')
+ body=replace(body,'    entry.tid = GetCurrentThreadId();\n\n    spin_lock( &queue->lock );','''    entry.tid = GetCurrentThreadId();
+
+    if(md_watch)
+    {
+        md_wait.event=1;md_wait.width=size;md_wait.address=(ULONG_PTR)addr;
+        md_wait.queue=(ULONG_PTR)queue;md_wait.copy=(ULONG_PTR)futex_queues;
+        md_wait.caller=(ULONG_PTR)__builtin_return_address(0);md_wait.entry=(ULONG_PTR)&entry;
+        madeira_wait_track(addr);madeira_wait_send(&md_wait);
+    }
+    spin_lock( &queue->lock );''')
+ body=replace(body,'compare_addr( addr, cmp, size )','compare_addr( addr, cmp, size, md_watch ? &md_wait.observed_value : NULL, md_watch ? &md_wait.compare_value : NULL )')
+ body=replace(body,'        spin_unlock( &queue->lock );\n        return STATUS_SUCCESS;',
+     '        spin_unlock( &queue->lock );\n        if(md_watch){md_wait.event=3;md_wait.flags=1;md_wait.status=STATUS_SUCCESS;madeira_wait_send(&md_wait); }\n        return STATUS_SUCCESS;')
+ body=replace(body,'    ret = NtWaitForAlertByThreadId( addr, timeout );',
+     '    if(md_watch){md_wait.event=2;md_wait.flags=1;madeira_wait_send(&md_wait); }\n    ret = NtWaitForAlertByThreadId( addr, timeout );\n    if(md_watch){md_wait.event=3;md_wait.status=ret;madeira_wait_send(&md_wait); }')
+ s=s[:a]+body+s[b:]
+ s=replace(s,'        RtlWaitOnAddress( &u.s->owners, &new.s.owners, sizeof(short), NULL );',
+     '        madeira_wait_srw(lock,1,__builtin_return_address(0));\n        RtlWaitOnAddress( &u.s->owners, &new.s.owners, sizeof(short), NULL );')
+ s=replace(s,'        RtlWaitOnAddress( u.s, &new.s, sizeof(struct srw_lock), NULL );',
+     '        madeira_wait_srw(lock,2,__builtin_return_address(0));\n        RtlWaitOnAddress( u.s, &new.s, sizeof(struct srw_lock), NULL );')
+ for how,event,target in [('single',5,'tid'),('all',6,'0')]:
+  anchor='    ios_futex_note_wake( "'+how+'", addr, queue, '+('tid != 0' if how=='single' else 'count')+' );'
+  s=replace(s,anchor,anchor+'''
+    if(madeira_wait_known(addr))
+    {
+        struct madeira_loader_wait_observation row={0};
+        row.event='''+str(event)+''';row.address=(ULONG_PTR)addr;row.queue=(ULONG_PTR)queue;
+        row.copy=(ULONG_PTR)futex_queues;row.caller=(ULONG_PTR)__builtin_return_address(0);
+        row.target_tid='''+target+''';row.width='''+('tid!=0' if how=='single' else 'count')+''';
+        madeira_wait_send(&row);
+    }''')
  out[FILES[1]]=s;out[FILES[2]]+='\n@ extern -private MadeiraLoaderCleanupABIV1\n';return out
 def sha(b):return hashlib.sha256(b).hexdigest()
 def apply(wine,backup):

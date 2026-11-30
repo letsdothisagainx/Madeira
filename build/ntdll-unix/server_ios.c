@@ -1147,34 +1147,118 @@ static void ios_ts_print_copy(struct ios_ts_copy_capture *copy, uint64_t mapped_
     }
 }
 
+#include "loader_wow_module.h"
+static int md_loader_host_pointer(uint64_t base,uint64_t pointer)
+{ return !pointer || (pointer>=base && pointer-base<0x100000000ull); }
 NTSTATUS ios_loader_observe(const void *info, unsigned size)
 {
     struct madeira_loader_observation row;
     TEB *teb=NtCurrentTeb();
     extern unsigned long long ios_thread_process_try_observation_lease(void *,unsigned);
     if(!info || size!=sizeof(row) || !teb || !teb->Peb)return STATUS_INVALID_PARAMETER;
-    memcpy(&row,info,sizeof(row)); /* typed caller-owned fixed stack record */
-    if(row.tid!=(unsigned)(uintptr_t)teb->ClientId.UniqueThread)return STATUS_INVALID_PARAMETER;
+    memcpy(&row,info,sizeof(row));
+    if(row.tid!=(unsigned)(uintptr_t)teb->ClientId.UniqueThread || row.waiter_tid!=row.tid ||
+       (row.classification!=1 && row.classification!=0x10001u))return STATUS_INVALID_PARAMETER;
+    if(row.classification==0x10001u) {
+        uint64_t base=ios_wow_base_for_peb(teb->Peb);
+        if(!base || (base&0xffffffffull) || !md_loader_host_pointer(base,row.lock))return STATUS_INVALID_PARAMETER;
+    }
     uint64_t native=0;pthread_threadid_np(NULL,&native);
     int accepted=md_loader_record(row,(uintptr_t)teb->Peb,
         ios_thread_process_try_observation_lease(teb->Peb,(unsigned)(uintptr_t)teb->ClientId.UniqueProcess),
         (unsigned)(uintptr_t)teb->ClientId.UniqueProcess,(uintptr_t)teb,ios_evidence_now(),native);
-    return accepted ? STATUS_SUCCESS : STATUS_RETRY; /* observation status only, never thread completion */
+    return accepted ? STATUS_SUCCESS : STATUS_RETRY;
+}
+NTSTATUS ios_loader_wait_observe(const void *info,unsigned size)
+{
+    struct madeira_loader_wait_observation row;TEB *teb=NtCurrentTeb();
+    if(!info || size!=sizeof(row) || !teb || !teb->Peb)return STATUS_INVALID_PARAMETER;
+    memcpy(&row,info,sizeof(row));
+    if(row.tid!=(unsigned)(uintptr_t)teb->ClientId.UniqueThread || row.width>256 ||
+       (row.event<=3 && row.width!=1 && row.width!=2 && row.width!=4 && row.width!=8))return STATUS_INVALID_PARAMETER;
+    uint64_t base=0;
+    if(row.abi==32) {
+        base=ios_wow_base_for_peb(teb->Peb);
+        if(!base || (base&0xffffffffull) || !md_loader_host_pointer(base,row.address) || !md_loader_host_pointer(base,row.queue) ||
+           !md_loader_host_pointer(base,row.copy) || !md_loader_host_pointer(base,row.caller) || !md_loader_host_pointer(base,row.entry))return STATUS_INVALID_PARAMETER;
+    } else if(row.abi!=64)return STATUS_INVALID_PARAMETER;
+    unsigned pid=(unsigned)(uintptr_t)teb->ClientId.UniqueProcess;
+    uint64_t lease=ios_thread_process_try_observation_lease(teb->Peb,pid),native=0;pthread_threadid_np(NULL,&native);
+    return md_wait_record(row,(uintptr_t)teb->Peb,lease,pid,(uintptr_t)teb,native,base,ios_evidence_now()) ? STATUS_SUCCESS:STATUS_RETRY;
+}
+/* Called after the real native alert operation. No new alert/wake is issued. */
+void ios_loader_alert_observe(unsigned target,unsigned status,unsigned issued)
+{
+    if(!__atomic_load_n(&md_wait_active,__ATOMIC_RELAXED))return;
+    int saved_errno=errno;
+    TEB *teb=NtCurrentTeb();unsigned pid=0,tid=0;uint64_t owner=0,lease=0,native=0;
+    if(teb){owner=(uintptr_t)teb->Peb;pid=(unsigned)(uintptr_t)teb->ClientId.UniqueProcess;tid=(unsigned)(uintptr_t)teb->ClientId.UniqueThread;lease=ios_thread_process_try_observation_lease((void *)(uintptr_t)owner,pid);}
+    pthread_threadid_np(NULL,&native);md_wait_alert(target,status,issued,owner,lease,pid,tid,native,ios_evidence_now());
+    errno=saved_errno;
+}
+void ios_loader_alert_park(const void *address,const void *entry)
+{
+    if(!__atomic_load_n(&md_wait_active,__ATOMIC_RELAXED))return;
+    int saved_errno=errno;
+    TEB *teb=NtCurrentTeb();uint64_t native=0;if(!teb || !teb->Peb)return;
+    unsigned pid=(unsigned)(uintptr_t)teb->ClientId.UniqueProcess;pthread_threadid_np(NULL,&native);
+    uint64_t lease=ios_thread_process_try_observation_lease(teb->Peb,pid);
+    md_wait_park((uintptr_t)teb->Peb,lease,(unsigned)(uintptr_t)teb->ClientId.UniqueThread,native,(uintptr_t)address,(uintptr_t)entry,ios_evidence_now());
+    errno=saved_errno;
+}
+static const char *md_module_name(unsigned id)
+{
+    static const char *const names[]={"unknown","ntdll.dll","libcef.dll","kernelbase.dll","kernel32.dll","steamwebhelper.exe"};
+    return id<ARRAY_SIZE(names) ? names[id]:names[0];
 }
 static void md_loader_emit(const struct md_loader_state *w,const struct md_loader_state *p)
 {
     extern int ios_jit_pool_image_pc(uintptr_t,uintptr_t *);
+    struct md_wait_state detail;int detail_status=md_wait_snapshot(w->owner,w->lease,w->wait_owner,&detail);int have=detail_status==1;
+    if(have && p->native && detail.native!=p->native){have=0;detail_status=2;}
     uintptr_t pe=0;uint64_t rva=0;const char *name=NULL;
-    struct ios_ts_map *map=ios_ts_map_for_teb(w->teb);
-    if(ios_jit_pool_image_pc(w->lock,&pe))name=ios_ts_mod_for(map,pe,&rva);
+    struct md_wow_module modules[3]={{0}};uint64_t query=ios_evidence_now(),query_end=query;
+    if(w->abi==32) {
+        uint64_t base=ios_wow_base_for_peb((void *)(uintptr_t)w->owner);int32_t offset=0;
+        if(base && ios_thread_process_try_observation_lease((void *)(uintptr_t)w->owner,w->pid)==w->lease &&
+           ios_ts_read(w->teb+offsetof(TEB,WowTebOffset),&offset,sizeof(offset)) && offset) {
+            const uint64_t pcs[3]={w->lock,have?detail.row.caller:0,have?detail.srw_caller:0};
+            md_wow_modules(base,w->teb+offset,pcs,modules,ios_ts_read);
+            if(ios_wow_base_for_peb((void *)(uintptr_t)w->owner)!=base || ios_thread_process_try_observation_lease((void *)(uintptr_t)w->owner,w->pid)!=w->lease)
+                for(unsigned q=0;q<3;q++)modules[q].status=-4;
+        } else for(unsigned q=0;q<3;q++)modules[q].status=-1;
+        if(modules[0].status==1){name=md_module_name(modules[0].module);pe=modules[0].base+modules[0].rva;rva=modules[0].rva;}
+    } else {
+        struct ios_ts_map *map=ios_ts_map_for_teb(w->teb);
+        if(ios_jit_pool_image_pc(w->lock,&pe))name=ios_ts_mod_for(map,pe,&rva);
+    }
+    query_end=ios_evidence_now();
+    if(!have)wine_log_write("[loader-inner-wait-v1] owner=%#llx lease=%llu tid=%04x known=0 lookup-status=%d reason=producer-unavailable-or-identity-changed observed-ns=%llu",
+        (unsigned long long)w->owner,(unsigned long long)w->lease,w->wait_owner,detail_status,(unsigned long long)query_end);
     uint64_t mapping_info[4]={0};
     extern int ios_loader_mapping_metadata(uintptr_t,uintptr_t,uint64_t [4]);
     int mapping=ios_loader_mapping_metadata(w->lock,w->owner,mapping_info);
     wine_log_write("[loader-lock-map-v1] owner=%#llx lease=%llu timeout-seq=%llu status=%d base=%#llx rva=%#llx generation=%llu bytes=%llu query-ns=%llu",
         (unsigned long long)w->owner,(unsigned long long)w->lease,(unsigned long long)w->seq,mapping,
-        (unsigned long long)mapping_info[0],(unsigned long long)mapping_info[1],(unsigned long long)mapping_info[2],(unsigned long long)mapping_info[3],(unsigned long long)ios_evidence_now());
-    wine_log_write("[loader-wait-v1] owner=%#llx lease=%llu pid=%04x lock=%#llx owner-tid=%04x waiter-tid=%04x timeout-seq=%llu capture-ns=%llu module=%s rva=%#llx module-base=%#llx module-status=%u phase=%u phase-ns=%llu phase-known=%u drops=%llu class=loader source=producer-timeout owner-native=%llu waiter-native=%llu",
-        (unsigned long long)w->owner,(unsigned long long)w->lease,w->pid,(unsigned long long)w->lock,
+        (unsigned long long)mapping_info[0],(unsigned long long)mapping_info[1],(unsigned long long)mapping_info[2],(unsigned long long)mapping_info[3],(unsigned long long)query_end);
+    /* Emit details before the timeout row triggers the durable first capture. */
+    if(have) {
+        const struct madeira_loader_wait_observation *r=&detail.row;uint64_t base=detail.window;
+        wine_log_write("[loader-inner-wait-v1] owner=%#llx lease=%llu pid=%04x tid=%04x native=%llu abi=%u seq=%llu active=%u event=%u address=%#llx raw-address=%#llx width=%u compare=%#llx observed=%#llx compare-known=%u queue=%#llx raw-queue=%#llx copy=%#llx raw-copy=%#llx entry=%#llx caller=%#llx raw-caller=%#llx caller-module=%s caller-rva=%#llx caller-status=%d srw-caller=%#llx raw-srw-caller=%#llx srw-function=%u srw-module=%s srw-rva=%#llx srw-status=%d prepare-ns=%llu capture-ns=%llu native-entry-ns=%llu alert-entry=%#llx status=%08x query-ns=%llu query-elapsed-ns=%llu drops=%llu capacity-denied=%llu source=producer-return-context current=false comparison-time=between-prepare-and-capture",
+            (unsigned long long)detail.owner,(unsigned long long)detail.lease,detail.pid,detail.tid,(unsigned long long)detail.native,r->abi,(unsigned long long)detail.seq,detail.active,r->event,
+            (unsigned long long)r->address,(unsigned long long)(r->abi==32 && r->address?r->address-base:r->address),r->width,(unsigned long long)r->compare_value,(unsigned long long)r->observed_value,r->flags&1,
+            (unsigned long long)r->queue,(unsigned long long)(r->abi==32 && r->queue?r->queue-base:r->queue),(unsigned long long)r->copy,(unsigned long long)(r->abi==32 && r->copy?r->copy-base:r->copy),(unsigned long long)r->entry,
+            (unsigned long long)r->caller,(unsigned long long)(r->abi==32 && r->caller?r->caller-base:r->caller),md_module_name(modules[1].module),(unsigned long long)modules[1].rva,modules[1].status,
+            (unsigned long long)detail.srw_caller,(unsigned long long)(r->abi==32 && detail.srw_caller?detail.srw_caller-base:detail.srw_caller),detail.srw_function,md_module_name(modules[2].module),(unsigned long long)modules[2].rva,modules[2].status,
+            (unsigned long long)detail.prepare_ns,(unsigned long long)detail.ns,(unsigned long long)detail.park_ns,(unsigned long long)detail.kernel_entry,r->status,(unsigned long long)query_end,(unsigned long long)(query_end-query),
+            (unsigned long long)__atomic_load_n(&md_wait_drops,__ATOMIC_RELAXED),(unsigned long long)__atomic_load_n(&md_wait_capacity,__ATOMIC_RELAXED));
+        wine_log_write("[loader-wake-v1] owner=%#llx lease=%llu tid=%04x native=%llu wait-seq=%llu selections=%llu selection-ns=%llu selection-queue=%#llx selection-copy=%#llx selection-caller=%#llx selection-native=%llu selection-tid=%04x selected-count=%u alerts=%llu alert-errors=%llu wake-calls-issued=%llu alert-ns=%llu api-status=%08x waker-owner=%#llx waker-lease=%llu waker-pid=%04x waker-tid=%04x waker-native=%llu target-source=active-observed-wait result-source=NtAlertThreadByThreadId consumption=unverified",
+            (unsigned long long)detail.owner,(unsigned long long)detail.lease,detail.tid,(unsigned long long)detail.native,(unsigned long long)detail.seq,(unsigned long long)detail.selections,(unsigned long long)detail.selection_ns,
+            (unsigned long long)detail.selection_queue,(unsigned long long)detail.selection_copy,(unsigned long long)detail.selection_caller,(unsigned long long)detail.selection_native,detail.selection_tid,detail.selection_count,
+            (unsigned long long)detail.alerts,(unsigned long long)detail.alert_errors,(unsigned long long)detail.issued,(unsigned long long)detail.alert_ns,detail.api_status,(unsigned long long)detail.waker_owner,(unsigned long long)detail.waker_lease,detail.waker_pid,detail.waker_tid,(unsigned long long)detail.waker_native);
+    }
+    wine_log_write("[loader-wait-v1] owner=%#llx lease=%llu pid=%04x lock=%#llx raw-lock=%#llx abi=%u owner-tid=%04x waiter-tid=%04x timeout-seq=%llu capture-ns=%llu module=%s rva=%#llx module-base=%#llx module-status=%u phase=%u phase-ns=%llu phase-known=%u drops=%llu class=loader source=producer-timeout owner-native=%llu waiter-native=%llu",
+        (unsigned long long)w->owner,(unsigned long long)w->lease,w->pid,(unsigned long long)w->lock,(unsigned long long)w->raw_lock,w->abi,
         w->wait_owner,w->waiter,(unsigned long long)w->seq,(unsigned long long)w->ns,name?name:"unknown",(unsigned long long)rva,
         (unsigned long long)(name?pe-rva:0),name!=NULL,p->phase,(unsigned long long)p->ns,p->seq!=0,
         (unsigned long long)__atomic_load_n(&md_loader_drops,__ATOMIC_RELAXED),(unsigned long long)p->native,(unsigned long long)w->native);
@@ -1197,6 +1281,13 @@ static void ios_thread_sampler_pass(int burst)
     unsigned selected[24],selected_n=0;uint64_t newest_id[16]={0};unsigned newest[16]={0};
     struct md_loader_state waits[4]={0},phases[4]={0};
     int have_waits=md_loader_snapshot(waits,phases);
+    if(have_waits)for(unsigned j=0;j<4;j++)if(waits[j].seq && !phases[j].native) {
+        struct md_wait_state detail;
+        if(md_wait_snapshot(waits[j].owner,waits[j].lease,waits[j].wait_owner,&detail)==1 && detail.active) {
+            phases[j].native=detail.native; /* identity from producer; phase stays explicitly unknown */
+            phases[j].teb=detail.teb;
+        }
+    }
     for(k=0;!burst && k<tcount && k<1024;k++) {
         pthread_t pt=pthread_from_mach_thread_np(tlist[k]);
         uint64_t teb=ios_ts_teb(pt);CLIENT_ID cid={0};uint64_t owner=0;
@@ -1219,8 +1310,11 @@ static void ios_thread_sampler_pass(int burst)
         unsigned q;for(q=0;q<selected_n;q++)if(selected[q]==newest[j])break;
         if(q==selected_n && selected_n<24)selected[selected_n++]=newest[j];
     }
-    if(!burst && have_waits)for(unsigned j=0;j<4;j++)if(waits[j].seq && (waits[j].seq!=md_loader_reported[j] || phases[j].seq!=md_loader_reported_phase[j])) {
-        md_loader_emit(&waits[j],&phases[j]);md_loader_reported[j]=waits[j].seq;md_loader_reported_phase[j]=phases[j].seq;
+    if(!burst && have_waits)for(unsigned j=0;j<4;j++)if(waits[j].seq) {
+        struct md_wait_state detail;uint64_t seq=md_wait_snapshot(waits[j].owner,waits[j].lease,waits[j].wait_owner,&detail)==1 ? detail.seq:0;
+        if(waits[j].seq!=md_loader_reported[j] || phases[j].seq!=md_loader_reported_phase[j] || seq!=md_loader_reported_detail[j]) {
+            md_loader_emit(&waits[j],&phases[j]);md_loader_reported[j]=waits[j].seq;md_loader_reported_phase[j]=phases[j].seq;md_loader_reported_detail[j]=seq;
+        }
     }
     unsigned selection_scanned=burst ? 0 : k;
     uint64_t selection_elapsed=ios_evidence_now()-selection_start;
@@ -1296,7 +1390,7 @@ static void ios_thread_sampler_pass(int burst)
                 }
                 n += snprintf(line + n, sizeof(line) - n, " ]");
             } else {
-                n += snprintf(line + n, sizeof(line) - n, " NATIVE (%s%s) sp-cand=[", have_bb ? "unresolved: " : "no FEX state", have_bb ? why : "");
+                n += snprintf(line + n, sizeof(line) - n, " HOST-STATE (%s%s) sp-cand=[", have_bb ? "guest decode unresolved: " : "current guest decoder unavailable; producer context separate", have_bb ? why : "");
                 for (i = 0, shown = 0; have_nstk && i < 64 && shown < 12 && n < (int)sizeof(line) - 80; i++) {
                     mn = ios_ts_mod_for(mp, nstk[i], &rva);
                     if (!mn || rva < 0x1000) continue;

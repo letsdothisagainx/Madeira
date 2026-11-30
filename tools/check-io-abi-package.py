@@ -10,18 +10,20 @@ PRODUCER = b'madeira-io-abi-v2'
 CONSUMER = b'[io-abi] v2 native-owned IOSB scopes active'
 
 
-def fex_arena_exports(data, require_hold_release=False, code_exports=(), require_hybrid=False, data_exports=None, require_arena=True):
+def fex_arena_exports(data, require_hold_release=False, code_exports=(), require_hybrid=False, data_exports=None, require_arena=True, allow_pe32=False):
     """Require real DATA/code exports, not matching strings in a stale PE."""
     data_exports = data_exports or {}
     pe = struct.unpack_from('<I', data, 0x3c)[0]
     assert data[:2] == b'MZ' and data[pe:pe + 4] == b'PE\0\0', 'invalid FEX PE headers'
     count = struct.unpack_from('<H', data, pe + 6)[0]
     optional = pe + 24
-    assert struct.unpack_from('<H', data, optional)[0] == 0x20b, 'FEX must be PE32+'
+    magic = struct.unpack_from('<H', data, optional)[0]
+    assert magic == 0x20b or (allow_pe32 and magic == 0x10b and not require_arena and not require_hybrid and not code_exports), 'FEX must be PE32+'
+    directories = 96 if magic == 0x10b else 112
     optional_size = struct.unpack_from('<H', data, pe + 20)[0]
-    assert optional_size >= 240, 'truncated FEX optional header'
+    assert optional_size >= (224 if magic == 0x10b else 240), 'truncated FEX optional header'
     image_size = struct.unpack_from('<I', data, optional + 56)[0]
-    assert image_size and struct.unpack_from('<I', data, optional + 108)[0] >= 11, 'invalid FEX image/directory bounds'
+    assert image_size and struct.unpack_from('<I', data, optional + directories - 4)[0] >= 11, 'invalid FEX image/directory bounds'
     table = optional + optional_size
     assert 0 < count <= 96, 'invalid FEX section count'
     assert table + count * 40 <= len(data), 'truncated FEX section table'
@@ -63,7 +65,7 @@ def fex_arena_exports(data, require_hold_release=False, code_exports=(), require
                 native = True
         assert native, 'ARM64EC FEX has no native ARM64EC code range'
 
-    directory, directory_size = struct.unpack_from('<II', data, optional + 112)
+    directory, directory_size = struct.unpack_from('<II', data, optional + directories)
     assert directory and directory_size >= 40, 'FEX arena DATA exports missing'
     fields = struct.unpack_from('<IIHHIIIIIII', data, offset(directory, 40))
     functions, names, addresses, strings, ordinals = fields[6:]

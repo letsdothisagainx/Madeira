@@ -415,6 +415,7 @@ final class RunEvidenceStore {
     private var routineResource:[String:UInt64]=[:],failureOccurrences:[String]=[]
     private var failureDuplicates:UInt64=0,firstFailureBytes=0,firstFailureRecords:UInt64=0,firstFailureDropped:UInt64=0
     private var firstPrelaunchStallSaved=false,firstPrelaunchCaptureFailures:UInt64=0
+    private var firstWowPrelaunchSaved=false,firstWowPrelaunchFailures:UInt64=0
     private var incidentPriority=0,firstIncidentSaved=false,firstPostActivationStallSaved=false,firstPostActivationCaptureFailures:UInt64=0,lastIncidentNS:UInt64=0,suppressedIncidents:UInt64=0
     static func failedRequest(_ row:[String:Any])->Bool {
         guard row["event"] as? String == "resource-request-result" else{return false}
@@ -430,7 +431,7 @@ final class RunEvidenceStore {
 
     let startWallUnix=Date().timeIntervalSince1970
     func persistenceCounters() -> [String:Any] {
-        ["logicalBytesWritten":logicalBytes,"metadataWrites":metadataWrites,"checkpointCount":checkpointCount,"checkpointDurationNS":checkpointNS,"flushCount":flushCount,"flushDurationNS":flushNS,"fsyncCount":fsyncCount,"fsyncDurationNS":fsyncNS,"fsyncFailures":syncErrors,"rotationCount":overwritten,"rotationDurationNS":rotationNS,"incidentCopies":incidentCount,"firstPrelaunchCaptureSaved":firstPrelaunchStallSaved,"firstPrelaunchCaptureFailures":firstPrelaunchCaptureFailures,"firstPostActivationCaptureFailures":firstPostActivationCaptureFailures,"firstPostActivationCaptureSaved":firstPostActivationStallSaved,"incidentCopyBytes":incidentBytes,"incidentCopyDurationNS":incidentNS,"writeFailures":writeFailures,"scope":"recorder-owned-logical-writes-and-copies; not-physical-device-IO; excludes-export-copy-and-filesystem-metadata","selfMeasurement":"completed-work-before-this-snapshot; counters-may-lag-current-checkpoint","maximumSummaryLagSeconds":5,"unflushedTail":"unknown-after-abrupt-termination"]
+        ["logicalBytesWritten":logicalBytes,"metadataWrites":metadataWrites,"checkpointCount":checkpointCount,"checkpointDurationNS":checkpointNS,"flushCount":flushCount,"flushDurationNS":flushNS,"fsyncCount":fsyncCount,"fsyncDurationNS":fsyncNS,"fsyncFailures":syncErrors,"rotationCount":overwritten,"rotationDurationNS":rotationNS,"incidentCopies":incidentCount,"firstWow64PrelaunchCaptureSaved":firstWowPrelaunchSaved,"firstWow64PrelaunchCaptureFailures":firstWowPrelaunchFailures,"firstPrelaunchCaptureSaved":firstPrelaunchStallSaved,"firstPrelaunchCaptureFailures":firstPrelaunchCaptureFailures,"firstPostActivationCaptureFailures":firstPostActivationCaptureFailures,"firstPostActivationCaptureSaved":firstPostActivationStallSaved,"incidentCopyBytes":incidentBytes,"incidentCopyDurationNS":incidentNS,"writeFailures":writeFailures,"scope":"recorder-owned-logical-writes-and-copies; not-physical-device-IO; excludes-export-copy-and-filesystem-metadata","selfMeasurement":"completed-work-before-this-snapshot; counters-may-lag-current-checkpoint","maximumSummaryLagSeconds":5,"unflushedTail":"unknown-after-abrupt-termination"]
     }
     func monotonic(for wall:Double) -> UInt64? {
         guard let a=anchors.min(by:{abs($0.wall-wall)<abs($1.wall-wall)}) else{return nil}
@@ -553,14 +554,14 @@ final class RunEvidenceStore {
         let priority=reason.contains("disconnect") || reason.contains("guest-process-exit") ? 4 : reason.contains("texture") || reason.contains("resource") ? 3 : 1
         let now=RunEvidenceSchema.mono(),begin=RunEvidenceSchema.mono()
         defer {incidentNS+=RunEvidenceSchema.mono()-begin}
-        func capture(_ name:String,focused:Bool=false) -> Bool {
+        func capture(_ name:String,focused:Bool=false,wow64:Bool=false) -> Bool {
             incidentCount+=1
             let url=directory.appendingPathComponent(name);try? fm.removeItem(at:url)
             let fd=open(url.path,O_WRONLY|O_CREAT|O_EXCL|O_NOFOLLOW|O_CLOEXEC,0o600)
             guard fd>=0 else{writeFailures+=1;return false}
             var failed=false,total=0
             let ordinary=[("resource-failures",192<<10),("input-path",64<<10),("timeline",128<<10),("thread-frame-memory",256<<10),("memory-access",256<<10),("vm-operations",64<<10),("graphics-errors",64<<10)]
-            let budgets=focused ? [("timeline",32<<10),("thread-frame-memory",128<<10),("memory-access",64<<10),("vm-operations",16<<10),("input-path",16<<10)] : ordinary
+            let budgets=wow64 ? [("timeline",64<<10),("thread-frame-memory",64<<10)] : focused ? [("timeline",32<<10),("thread-frame-memory",128<<10),("memory-access",64<<10),("vm-operations",16<<10),("input-path",16<<10)] : ordinary
             for(channel,maximum) in budgets {
                 guard let f=files[channel] else{continue}
                 let copied=Self.copy(directory.appendingPathComponent("\(channel).\(f.slot).jsonl"),to:fd,maximum:maximum,tail:true,onError:{_ in failed=true})
@@ -576,6 +577,10 @@ final class RunEvidenceStore {
         if reason=="post-activation-frame-stall" && !firstPostActivationStallSaved {
             firstPostActivationStallSaved=capture("incident-post-activation-first.jsonl",focused:true)
             if !firstPostActivationStallSaved {firstPostActivationCaptureFailures+=1}
+        }
+        if reason=="prelaunch-wow64-loader-wait" && !firstWowPrelaunchSaved {
+            firstWowPrelaunchSaved=capture("incident-prelaunch-wow64-first.jsonl",wow64:true)
+            if !firstWowPrelaunchSaved {firstWowPrelaunchFailures+=1}
         }
         if reason=="prelaunch-loader-wait" && !firstPrelaunchStallSaved {
             firstPrelaunchStallSaved=capture("incident-prelaunch-first.jsonl",focused:true)
@@ -636,7 +641,7 @@ final class RunEvidenceStore {
             "lastFsyncedSequence":String(syncSequence),"lastFsyncNS":String(syncNS),"fsyncFailures":syncErrors,"persistence":"write-acknowledged-every-tick; fsync-five-seconds-and-export; final-unflushed-tail-unknown",
             "recorderPersistence":persistenceCounters(),"recordsCollectedByChannel":counts,"observedFacts":facts,"samplingSeconds":1,"units":"NS unless suffixed US/Bytes/Pages",
             "perRunDiskCapBytes":RunEvidenceSchema.perRunLimit,"rollingSegmentCapBytes":Self.segmentBytes,"rollingSlots":Self.slots,
-            "limits":"rolling-journals-10.5MiB; incidents-2MiB-plus-first-post-activation-256KiB-plus-prelaunch-256KiB; first-failures-256KiB; system-1MiB; metadata-1.5MiB; total-less-than-16MiB",
+            "limits":"rolling-journals-10.5MiB; incidents-2MiB-plus-first-post-activation-256KiB-plus-prelaunch-256KiB-plus-WOW64-prelaunch-128KiB; first-failures-256KiB; system-1MiB; metadata-1.5MiB; total-less-than-16MiB",
             "failureDetailRetention":["firstBytes":firstFailureBytes,"firstRecords":firstFailureRecords,"firstDetailNotRetained":firstFailureDropped,"duplicateDetailsSuppressed":failureDuplicates,"firstByteLimit":256<<10,"recentByteLimit":1<<20,"nativePriorityBytes":49152],"suppressedLowerPriorityOrRepeatedIncidents":suppressedIncidents,
             "payloadRAM":"native-ring-393216; native-inflight-4608; Swift-native-batch-24576; native-failure-lane-49152; fixed-CPU-history-9216; input-log-window-262144; prefix-65536; copy-16384; record-max-16384; bounded-metadata",
             "allocatorOverhead":"not-measured; payload-bounds-are-not-a-physical-footprint-guarantee",
@@ -698,7 +703,7 @@ final class RunEvidenceStore {
             for file in selected { budget -= copy(source.appendingPathComponent(file),to:fd,maximum:max(0,budget)) }
             close(fd); result[channel+".jsonl"]=path
         }
-        for name in ["run-summary.json","runtime-config.json","modules.json","graphics-summary.json","termination.json","incident.jsonl","incident-first.jsonl","incident-post-activation-first.jsonl","incident-prelaunch-first.jsonl","resource-failures-first.jsonl","source-freshness.json","system.json"] {
+        for name in ["run-summary.json","runtime-config.json","modules.json","graphics-summary.json","termination.json","incident.jsonl","incident-first.jsonl","incident-post-activation-first.jsonl","incident-prelaunch-first.jsonl","incident-prelaunch-wow64-first.jsonl","resource-failures-first.jsonl","source-freshness.json","system.json"] {
             let path=destination.appendingPathComponent(name)
             let fd=open(path.path,O_WRONLY|O_CREAT|O_EXCL|O_NOFOLLOW|O_CLOEXEC,0o600); guard fd>=0 else { continue }
             let bytes=copy(source.appendingPathComponent(name),to:fd,maximum:min(max(0,budget),name=="resource-failures-first.jsonl" ? 256<<10 : 1<<20)); close(fd)
@@ -1148,8 +1153,8 @@ final class RunEvidenceRecorder {
             if event.hasPrefix("disconnect") || event == "texture-allocation-failed" { incident(event) }
             return
         }
-        if line.contains("[loader-wait-v1]") || line.contains("[loader-lock-map-v1]") || line.contains("[loader-sampler-v1]") || line.contains("[prerequisite-source-v1]") {
-            let fields=RunEvidenceSchema.fields(line,keys:["owner","lease","pid","tid","owner-tid","waiter-tid","timeout-seq","capture-ns","rva","module-base","module-status","phase","phase-ns","phase-known","drops","owner-native","waiter-native","generation","base","bytes","query-ns","status","selected","selection-ns","selection-scanned","scanned","printed","limit","scan-limit","dev","ino","source-bytes","write-bytes","fd-position","mtime","observed-ns"])
+        if line.contains("[loader-wait-v1]") || line.contains("[loader-lock-map-v1]") || line.contains("[loader-sampler-v1]") || line.contains("[prerequisite-source-v1]") || line.contains("[loader-inner-wait-v1]") || line.contains("[loader-wake-v1]") {
+            let fields=RunEvidenceSchema.fields(line,keys:["owner","lease","pid","tid","owner-tid","waiter-tid","timeout-seq","capture-ns","rva","module-base","module-status","phase","phase-ns","phase-known","drops","owner-native","waiter-native","generation","base","bytes","query-ns","status","selected","selection-ns","selection-scanned","scanned","printed","limit","scan-limit","dev","ino","source-bytes","write-bytes","fd-position","mtime","observed-ns","abi","raw-lock","known","lookup-status","window","wait-seq","active","address-raw","address-host","width","compare","observed","compare-known","queue-raw","queue-host","copy-raw","copy-host","entry-raw","entry-host","caller-raw","caller-host","caller-rva","caller-status","srw-function","srw-caller-raw","srw-caller-host","srw-rva","srw-status","prepare-ns","native-entry-ns","alert-entry","selections","selection-queue","selection-copy","selection-caller","selection-native","selection-tid","selected-count","alerts","alert-errors","wake-calls-issued","alert-ns","api-status","waker-owner","waker-lease","waker-pid","waker-tid","waker-native","native","seq","event","address","raw-address","queue","raw-queue","copy","raw-copy","entry","caller","raw-caller","srw-caller","raw-srw-caller","query-elapsed-ns","capacity-denied","lock"])
             var row:[String:Any]=["event":line.contains("[prerequisite-source-v1]") ? "prerequisite-log-source" : "loader-wait-observation","source":"native-producer-metadata","fields":fields,"clock":"native-monotonic-ns; parser-arrival-separate","phaseSource":"after-resume-last-observation"]
             if line.contains("module=ntdll.dll ") {row["module"]="ntdll.dll"}
             if line.contains("[loader-wait-v1]") {
@@ -1162,8 +1167,15 @@ final class RunEvidenceRecorder {
                 row["embeddedTimestamp"]=Self.prerequisiteStamp(line) as Any? ?? NSNull()
                 row["byteRange"]="unavailable; post-write-file-metadata-only"
             }
+            if line.contains("[loader-inner-wait-v1]") || line.contains("[loader-wake-v1]") {
+                row["event"]=line.contains("[loader-wake-v1]") ? "loader-address-wake-progress" : "loader-owned-address-wait"
+                row["contextSource"]="producer-return-address; not-current-instruction-or-unwind"
+                row["comparisonSource"]="existing-comparison-loads; no-diagnostic-payload-read; exact-read-time-between-prepare-and-capture"
+                row["wakeMeaning"]="selection-and-alert-API-result; kernel-wake-result-and-consumption-unavailable; target-from-active-record"
+                for prefix in ["caller","srw"] {for module in ["ntdll.dll","libcef.dll","kernelbase.dll","kernel32.dll","steamwebhelper.exe","other"] where line.contains("\(prefix)-module=\(module) "){row["\(prefix)Module"]=module}}
+            }
             store.record("timeline",row)
-            if line.contains("[loader-wait-v1]") {store.fact("prelaunchLoaderWait",row);incident("prelaunch-loader-wait")}
+            if line.contains("[loader-wait-v1]") {store.fact("prelaunchLoaderWait",row);if line.contains("abi=32 "){incident("prelaunch-wow64-loader-wait")};incident("prelaunch-loader-wait")}
         }
         if line.contains("[cs2-tso-profile-v1]") {
             store.setConfig("effective-cs2-FEX",RunEvidenceSchema.fields(line,keys:["LRCPC2","tso","halfbar","host-features","code-cache","context","policy"]))

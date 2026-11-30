@@ -2,10 +2,18 @@
 #ifndef MADEIRA_LOADER_PROGRESS_ABI_H
 #define MADEIRA_LOADER_PROGRESS_ABI_H
 #define MADEIRA_LOADER_PROGRESS_CLASS 0x4d4c4701u
+#define MADEIRA_LOADER_WAIT_CLASS 0x4d4c4702u
 struct madeira_loader_observation {
     unsigned size, version, kind, phase, tid, owner_tid, waiter_tid, classification;
     unsigned long long lock;
 };
+/* Separate fixed-width record. V1 loader observations remain exactly 40 bytes. */
+struct madeira_loader_wait_observation {
+    unsigned size, version, event, tid, width, status, abi, function, target_tid, flags;
+    unsigned long long address, queue, copy, caller, entry, compare_value, observed_value;
+};
+typedef char madeira_loader_v1_size[(sizeof(struct madeira_loader_observation)==40)?1:-1];
+typedef char madeira_loader_wait_v1_size[(sizeof(struct madeira_loader_wait_observation)==96)?1:-1];
 #ifdef MADEIRA_LOADER_PE
 static void madeira_loader_send(unsigned kind,unsigned phase,void *lock,unsigned owner)
 {
@@ -19,5 +27,41 @@ static void madeira_loader_send(unsigned kind,unsigned phase,void *lock,unsigned
 }
 static void madeira_loader_phase(unsigned phase) { madeira_loader_send(1,phase,NtCurrentTeb()->Peb->LoaderLock,0); }
 static void madeira_loader_wait(void *lock,unsigned owner) { madeira_loader_send(2,0,lock,owner); }
+/* Metadata only: use the existing comparison's values, never load the payload
+ * again. Calls are made outside the PE queue spinlock; errors/status survive. */
+static int madeira_loader_owned(void)
+{
+    RTL_CRITICAL_SECTION *lock=NtCurrentTeb()->Peb->LoaderLock;
+    return lock && lock->OwningThread==NtCurrentTeb()->ClientId.UniqueThread;
+}
+static void madeira_wait_send(struct madeira_loader_wait_observation *row)
+{
+    ULONG error=NtCurrentTeb()->LastErrorValue,status=NtCurrentTeb()->LastStatusValue;
+    row->size=sizeof(*row);row->version=1;
+    row->tid=(unsigned)(ULONG_PTR)NtCurrentTeb()->ClientId.UniqueThread;
+    row->abi=sizeof(void*)*8;
+    NtSetInformationProcess(NtCurrentProcess(),(PROCESSINFOCLASS)MADEIRA_LOADER_WAIT_CLASS,row,sizeof(*row));
+    NtCurrentTeb()->LastErrorValue=error;NtCurrentTeb()->LastStatusValue=status;
+}
+static void *volatile madeira_wait_addresses[4];
+static LONG madeira_wait_address_next;
+static void madeira_wait_track(const void *address)
+{
+    unsigned i=(unsigned)InterlockedIncrement(&madeira_wait_address_next)&3;
+    InterlockedExchangePointer(&madeira_wait_addresses[i],(void *)address);
+}
+static int madeira_wait_known(const void *address)
+{
+    unsigned i;
+    for(i=0;i<4;i++)if(address && ReadPointerAcquire(&madeira_wait_addresses[i])==address)return 1;
+    return 0;
+}
+static void madeira_wait_srw(const void *address,unsigned function,const void *caller)
+{
+    struct madeira_loader_wait_observation row={0};
+    if(!madeira_loader_owned())return;
+    row.event=4;row.function=function;row.address=(ULONG_PTR)address;row.caller=(ULONG_PTR)caller;
+    madeira_wait_send(&row);
+}
 #endif
 #endif
