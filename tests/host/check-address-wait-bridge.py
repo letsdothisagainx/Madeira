@@ -86,9 +86,10 @@ typedef int BOOL,SYSTEM_INFORMATION_CLASS;typedef void* HANDLE;typedef union {in
 #define InterlockedExchangeAdd16(p,v) __atomic_fetch_add(p,v,__ATOMIC_SEQ_CST)
 static LONG InterlockedCompareExchange(LONG*p,LONG v,LONG e){__atomic_compare_exchange_n(p,&e,v,0,__ATOMIC_SEQ_CST,__ATOMIC_SEQ_CST);return e;}
 static void YieldProcessor(void){sched_yield();}
-typedef struct {void*Instrumentation[16];struct{HANDLE UniqueThread;}ClientId;void *Peb;} TEB;
+typedef struct {void*Instrumentation[16];struct{HANDLE UniqueThread;}ClientId;void *Peb;ULONG LastErrorValue,LastStatusValue;} TEB;
 static _Thread_local TEB t;
-#define NtCurrentTeb() (&t)
+static _Thread_local unsigned no_teb;
+#define NtCurrentTeb() (no_teb?NULL:&t)
 static uint64_t now_ns(void){struct timespec ts;clock_gettime(CLOCK_MONOTONIC,&ts);return (uint64_t)ts.tv_sec*1000000000+ts.tv_nsec;}
 #ifndef __APPLE__
 static uint64_t mach_absolute_time(void){return now_ns();}
@@ -171,8 +172,11 @@ native+='''
 #include "loader_progress_abi.h"
 #define ios_xp_nt diag
 static int madeira_wait_known(const void*p){(void)p;return 0;}
-static void madeira_wait_send(struct madeira_loader_wait_observation*r){r->size=96;r->version=1;r->abi=64;r->tid=GetCurrentThreadId();ios_loader_wait_selection_observe(r,96);}
+typedef unsigned PROCESSINFOCLASS;
+#define NtCurrentProcess() ((HANDLE)(intptr_t)-1)
+static NTSTATUS NtSetInformationProcess(HANDLE h,PROCESSINFOCLASS c,void*p,ULONG n){(void)h;assert(c==MADEIRA_LOADER_WAIT_CLASS);ios_loader_wait_selection_observe(p,n);return 0;}
 '''
+native+=function((R/'build/ntdll-unix/loader_progress_abi.h').read_text(),'static void madeira_wait_send(')+'\n'
 native+='void WINAPI PeRtlWakeAddressSingle(const void*);\nvoid WINAPI PeRtlWakeAddressAll(const void*);\nNTSTATUS WINAPI PeRtlWaitOnAddress(const void*,const void*,SIZE_T,const LARGE_INTEGER*);\n'+srw
 native+='\n#include "address_wait_native.h"\n'
 native+=function(wow,'NTSTATUS WINAPI MadeiraAddressWaitForwardV1(').replace('guest_ptr32(','fixture_guest_ptr(')+'\n'
@@ -224,6 +228,9 @@ int main(void){
  assert(!pthread_join(baseline,NULL));assert(result[2]==STATUS_TIMEOUT);
  old_query=0;ios_shared_queues=NULL;printf("BASELINE rejected-query fallback misses native wake and returns its real finite timeout\n");
  for(int g=0;g<2;g++)for(int before=0;before<2;before++)run_case(g,before);
+ reset();route=0;pthread_t native_sender;assert(!pthread_create(&native_sender,NULL,worker,(void*)2));queued(data,1);
+ no_teb=1;PeRtlWakeAddressSingle(data);no_teb=0;
+ assert(!pthread_join(native_sender,NULL));assert(finished==1 && result[2]==0);queued(data,0);
  reset();route=0;pthread_t threads[3];for(unsigned i=0;i<3;i++){assert(!pthread_create(&threads[i],NULL,worker,(void*)(uintptr_t)(i+2)));queued(data,i+1);}
  guest_wake((uintptr_t)data-window,0);await(&finished);assert(finished==1);queued(data,2);PeRtlWakeAddressAll(data);for(unsigned i=0;i<3;i++)assert(!pthread_join(threads[i],NULL));assert(finished==3);queued(data,0);
  for(unsigned n=1;n<=8;n*=2){data[0]=data[1]=9;LARGE_INTEGER zero={0};assert(guest_wait((uintptr_t)data-window,(uintptr_t)(data+1)-window,n,&zero)==STATUS_TIMEOUT);data[1]=8;assert(guest_wait((uintptr_t)data-window,(uintptr_t)(data+1)-window,n,&zero)==0);}

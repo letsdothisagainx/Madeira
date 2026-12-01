@@ -31,11 +31,15 @@ static void madeira_loader_wait(void *lock,unsigned owner) { madeira_loader_send
  * again. Calls are made outside the PE queue spinlock; errors/status survive. */
 static int madeira_loader_owned(void)
 {
+    if(!NtCurrentTeb() || !NtCurrentTeb()->Peb)return 0;
     RTL_CRITICAL_SECTION *lock=NtCurrentTeb()->Peb->LoaderLock;
     return lock && lock->OwningThread==NtCurrentTeb()->ClientId.UniqueThread;
 }
 static void madeira_wait_send(struct madeira_loader_wait_observation *row)
 {
+    /* Native wake callers may have no Wine TEB. Observation must not prevent
+     * the real wake, whose target TID does not require a sender TEB. */
+    if(!NtCurrentTeb())return;
     ULONG error=NtCurrentTeb()->LastErrorValue,status=NtCurrentTeb()->LastStatusValue;
     row->size=sizeof(*row);row->version=1;
     row->tid=(unsigned)(ULONG_PTR)NtCurrentTeb()->ClientId.UniqueThread;
