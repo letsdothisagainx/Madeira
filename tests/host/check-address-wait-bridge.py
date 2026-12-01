@@ -105,7 +105,8 @@ static long long madeira_cfg_int(const char*k,int d){(void)k;return d;}
 struct ios_shared_futex_queue {void*next,*prev;LONG lock;};
 static struct ios_shared_futex_queue ios_shared_futex_queues[256];
 static ULONG_PTR window;
-ULONG_PTR ios_wow_base_for_peb(void*p){return p==(void*)0x1234?window:0;}
+static _Thread_local unsigned retired_window;
+ULONG_PTR ios_wow_base_for_peb(void*p){return !retired_window && p==(void*)0x1234?window:0;}
 static unsigned cancel_tid,exited,park_gate,park_ready,park_open,wait_entered;
 static int ios_native_thread_cancelled(void){return cancel_tid==(unsigned)(uintptr_t)t.ClientId.UniqueThread;}
 static unsigned ios_native_thread_exit_status(void){return 7;}
@@ -192,6 +193,7 @@ extern NTSTATUS guest_wait(uint32_t,uint32_t,unsigned,const LARGE_INTEGER*);
 extern void guest_wake(uint32_t,int);
 static uint64_t *data;static unsigned finished,route;static NTSTATUS result[64];
 static void identity(unsigned id){memset(&t,0,sizeof(t));t.Peb=(void*)0x1234;t.ClientId.UniqueThread=(void*)(uintptr_t)id;}
+static void* retired_wait(void*p){(void)p;identity(3);retired_window=1;struct madeira_address_wait r={64,1,1,4,(uintptr_t)data,(uintptr_t)(data+1)};ios_address_wait_dispatch(&r,64);return (void*)1;}
 static unsigned qentries(const void*a){struct ios_shared_futex_queue*q=&ios_shared_futex_queues[((uintptr_t)a>>4)%256];unsigned count=0;md_address_lock(&q->lock);struct md_address_entry*e;if(q->next)LIST_FOR_EACH_ENTRY(e,(struct list*)q,struct md_address_entry,entry){if(e->addr==a)count++;}md_address_unlock(&q->lock);return count;}
 static void queued(const void*a,unsigned n){uint64_t end=now_ns()+5000000000ull;while(qentries(a)!=n){assert(now_ns()<end);sched_yield();}}
 static void *worker(void*p){unsigned id=(uintptr_t)p;identity(id);LARGE_INTEGER timeout={-20000000};
@@ -230,7 +232,8 @@ int main(void){
  for(unsigned shared=0;shared<2;shared++) {reset();RTL_SRWLOCK*lock=(void*)(data+8);PeRtlInitializeSRWLock(lock);if(shared)PeRtlAcquireSRWLockShared(lock);else PeRtlAcquireSRWLockExclusive(lock);
   pthread_t th;assert(!pthread_create(&th,NULL,srw_writer,(void*)1));queued((char*)lock+2,1);assert((*(uint32_t*)lock&0xfffe)==2);if(shared)PeRtlReleaseSRWLockShared(lock);else PeRtlReleaseSRWLockExclusive(lock);assert(!pthread_join(th,NULL));assert(finished==1 && *(uint32_t*)lock==0);}
  reset();route=0;pthread_t th;assert(!pthread_create(&th,NULL,worker,(void*)2));queued(data,1);cancel_tid=2;NtAlertThreadByThreadId((void*)2);assert(!pthread_join(th,NULL));assert(exited==1);queued(data,0);cancel_tid=0;
- free(data);printf("PASS actual guest32 producer -> fixed64 WoW64 receiver -> shared native queue, mixed A64/EC-body waits/wakes, before/after park, single/all FIFO, widths/status, SRW reader/writer release, native cancellation unlink; %u bounded observer rows\n",observer_rows);
+ cancel_tid=3;void*ret=(void*)1;assert(!pthread_create(&th,NULL,retired_wait,NULL));assert(!pthread_join(th,&ret));assert(ret==NULL && exited==2);cancel_tid=0;
+ free(data);printf("PASS actual guest32 producer -> fixed64 WoW64 receiver -> shared native queue, mixed A64/EC-body waits/wakes, before/after park, single/all FIFO, widths/status, SRW reader/writer release, native cancellation unlink including retired-window entry; %u bounded observer rows\n",observer_rows);
 #ifdef __APPLE__
  printf("PASS actual Darwin os_sync/ulock primitives and full production NtAlert/NtWait pending-word paths; no pthread wait replacement\n");
 #else

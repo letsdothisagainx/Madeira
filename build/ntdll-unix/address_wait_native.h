@@ -48,6 +48,13 @@ NTSTATUS ios_address_wait_dispatch(const void *data,ULONG size)
     memcpy(&r,data,sizeof(r));
     if(r.size!=sizeof(r) || r.version!=1 || r.operation<1 || r.operation>3 ||
        r.timeout_present>1 || r.watch>3 || !teb || !teb->Peb)return STATUS_INVALID_PARAMETER;
+    if(r.operation==1) {
+        if(r.width!=1 && r.width!=2 && r.width!=4 && r.width!=8)return STATUS_INVALID_PARAMETER;
+        /* Preserve the wait cancellation boundary even after its process
+         * window has retired. Otherwise an SRW retry could loop on rejected
+         * metadata without ever reaching NtWait's existing checkpoint. */
+        ios_native_cancel_checkpoint();
+    }
     ULONGLONG base=ios_wow_base_for_peb(teb->Peb);
     if(!base || (base&0xffffffffull))return STATUS_INVALID_PARAMETER;
     /* The receiver checks the canonical window again. Never add it twice. */
@@ -61,7 +68,6 @@ NTSTATUS ios_address_wait_dispatch(const void *data,ULONG size)
     row.address=r.address;row.queue=(ULONG_PTR)queue;row.copy=r.copy;row.caller=r.caller;
     row.flags=4 | ((r.watch&2)?2:0); /* bit4: native queue/entry, guest32 caller */
     if(r.operation==1) {
-        if(r.width!=1 && r.width!=2 && r.width!=4 && r.width!=8)return STATUS_INVALID_PARAMETER;
         if(r.address && r.address-base>0x100000000ull-r.width)return STATUS_INVALID_PARAMETER;
         if(r.compare && r.compare-base>0x100000000ull-r.width)return STATUS_INVALID_PARAMETER;
         struct md_address_entry entry={{0},addr,(DWORD)(ULONG_PTR)teb->ClientId.UniqueThread,r.watch};
