@@ -318,7 +318,7 @@ server = (root / 'build/ntdll-unix/server_ios.c').read_text()
 death = function(server, 'void process_exit_wrapper( int status )')
 assert death.index('madeira_child_process_exited(caller_peb') < death.index('ios_thread_process_exit_ready(caller_peb)')
 loader = (root / 'build/ntdll-unix/loader_ios.c').read_text()
-assert loader.index('server_init_process_child( child_fd_socket )') < loader.index('madeira_child_process_started(child_peb')
+assert loader.index('server_init_process_child(child_fd_socket,&startup_info_size)') < loader.index('madeira_child_process_started(child_peb')
 print('PASS bridge preserves UI/input/JIT/observer session through handoff; native/server hooks precede resource retirement; no forced visibility')
 
 # Run the actual producer's nm check with Darwin-format positive/negative

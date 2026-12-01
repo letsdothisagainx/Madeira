@@ -590,6 +590,11 @@ static void *ios_child_thread_entry( void *arg )
     struct ios_child_args *args = arg;
     ios_current_child = args->slot;
     ios_child_arch=args->arch;
+    extern void ios_proc_socket_bootstrap_begin(int,uint64_t,uint64_t,unsigned,unsigned);
+    extern void ios_proc_socket_bootstrap_abort(unsigned);
+    int child_master_socket=args->socketfd;
+    ios_proc_socket_bootstrap_begin(child_master_socket,args->arch.token,args->slot.generation,args->arch.pid,args->arch.tid);
+    args->socketfd=-1; /* single bootstrap owner, transferred only on registration */
 
     /* An IL-only .NET image without 32BITREQUIRED runs as a native process: the
      * server and exec_wineloader both promote it, so it must not get a guest
@@ -614,32 +619,12 @@ static void *ios_child_thread_entry( void *arg )
         }
 
         dprintf(STDERR_FILENO, "[Wine child thread] calling wine_ios_child_main...\n");
-        wine_ios_child_main( args->argc, args->argv, args->socketfd );
+        wine_ios_child_main( args->argc, args->argv, child_master_socket );
         /* Should not return */
         dprintf(STDERR_FILENO, "[Wine child thread] wine_ios_child_main returned unexpectedly!\n");
-        /* madeira-bcd [child-boot-fail]: a child that failed before
-         * server_init_process_child never used its server socket, so the
-         * wineserver still holds a process that will never start and a
-         * parent waiting on it (WaitForSingleObject on the process handle,
-         * WiX's vc_redist waiting for its clean-room copy) hangs forever.
-         * Closing the socket makes the server see the process die, as a
-         * failed exec does in upstream Wine. */
-        {
-            static const char *const pre_server[] = { "entry", "guest-window-reserve", "virtual_alloc_teb",
-                                                      "windowed-peb-alloc", "peb-mmap", "window-bind" };
-            const char *stage = ios_child_boot_stage;
-            unsigned int i;
-
-            for (i = 0; stage && i < sizeof(pre_server) / sizeof(pre_server[0]); i++)
-            {
-                if (strcmp( stage, pre_server[i] )) continue;
-                dprintf(STDERR_FILENO, "[child-boot-fail] boot failed at '%s' before the server knew the "
-                        "process: closing its server socket so waiters see it exit\n", stage);
-                close( args->socketfd );
-                args->socketfd = -1;
-                break;
-            }
-        }
+        /* Closing an unregistered attempt wakes the pending server process;
+         * a registered endpoint is owned exclusively by the registry. */
+        ios_proc_socket_bootstrap_abort(1);
         /* Post-server failures must close their own socket and retire their
          * process memory through the same quarantine path as normal exits. */
         {
@@ -647,6 +632,7 @@ static void *ios_child_thread_entry( void *arg )
             ios_unix_fatal_exit(1, "child bootstrap");
         }
     } else {
+        ios_proc_socket_bootstrap_abort((unsigned)wine_ios_exit_code);
         dprintf(STDERR_FILENO, "[Wine child thread] child exited with code %d\n", wine_ios_exit_code);
     }
     {   /* ml1213: never leave the child-boot lock held by a dead boot */
@@ -724,6 +710,11 @@ static NTSTATUS spawn_process( const RTL_USER_PROCESS_PARAMETERS *params, int so
     args->socketfd = dup( socketfd );
     /* dup the unixdir — parent will also close the original (iOS shares fd table) */
     args->unixdir = (unixdir != -1) ? dup( unixdir ) : -1;
+    if(args->socketfd<0 || (unixdir!=-1 && args->unixdir<0)){
+        if(args->socketfd>=0)close(args->socketfd);
+        if(args->unixdir>=0)close(args->unixdir);
+        free(argv);free(args);return STATUS_TOO_MANY_OPENED_FILES;
+    }
     args->argv = argv;
     args->argc = argc;
     args->pe_info = *pe_info;
@@ -746,6 +737,8 @@ static NTSTATUS spawn_process( const RTL_USER_PROCESS_PARAMETERS *params, int so
     if (ret) {
         ERR("spawn_process: pthread_create failed: %d\n", ret);
         ios_child_slot_release( args->slot );
+        if(args->socketfd>=0)close(args->socketfd);
+        if(args->unixdir>=0)close(args->unixdir);
         free( argv );
         free( args );
         return STATUS_NO_MEMORY;
@@ -4144,9 +4137,9 @@ NTSTATUS WINAPI NtTerminateProcess( HANDLE handle, LONG exit_code )
      * exit once the first dies (2026-07-05 3-deep-tree bug) — and worse,
      * would force-exit a process that merely KILLS another (handle != -1),
      * which Steam does to its helpers. */
-    extern BOOL *ios_process_exiting_ptr(void);
-    BOOL *exiting_flag = ios_process_exiting_ptr();
-    if (*exiting_flag && handle == (HANDLE)~(ULONG_PTR)0)
+    extern BOOL ios_process_is_exiting(void);
+    extern void ios_process_mark_exiting(void);
+    if (ios_process_is_exiting() && handle == (HANDLE)~(ULONG_PTR)0)
     {
         ERR("NtTerminateProcess: process_exiting=1, forcing exit_process(%d)\n", (int)exit_code);
         exit_process( exit_code );
@@ -4164,8 +4157,8 @@ NTSTATUS WINAPI NtTerminateProcess( HANDLE handle, LONG exit_code )
     if (self)
     {
 #ifdef WINE_IOS
-        if (!handle) *exiting_flag = TRUE;
-        else if (*exiting_flag) exit_process( exit_code );
+        if (!handle) ios_process_mark_exiting();
+        else if (ios_process_is_exiting()) exit_process( exit_code );
         else abort_process( exit_code );
 #else
         if (!handle) process_exiting = TRUE;

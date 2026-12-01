@@ -241,6 +241,13 @@ func verify(_ ok:@autoclosure ()->Bool,_ file:StaticString=#file,_ line:Int=#lin
   print("Run20: 222 console vs 8 native reports vs 7 old successful results remain distinct; 222 unique failure details survive 11119 routine records and later stalls; first + terminal incidents, input identity and fixed disk bound PASS; routine logical writes=0 before aggregate checkpoint")
 
   let store=try RunEvidenceStore(root:root)
+  var socket=[UInt64](repeating:0,count:48);socket[0]=1;socket[1]=20;socket[2]=34;socket[3]=999;socket[4]=0x1234;socket[8]=777;socket[9]=65;socket[11]=4;socket[12]=0xc000009a;socket[13]=64;socket[14]=65;socket[15]=65;socket[18]=1;socket[26]=2
+  let (socketChannel,socketRow)=RunEvidenceSchema.native(socket)!
+  try verify(socketChannel=="timeline" && socketRow["lease"] is NSNull && socketRow["nativeThreadLifetimeID"] as? String == "777")
+  store.record(socketChannel,socketRow)
+  socket[26]=1;let busySocket=RunEvidenceSchema.native(socket)!.1;try verify(busySocket["occupancy"] is NSNull)
+  socket[11]=5;socket[12]=0;socket[26]=2;store.record("timeline",RunEvidenceSchema.native(socket)!.1)
+
   store.calibration("fixture")
   var w=[UInt64](repeating:0,count:48);w[0]=1;w[1]=3;w[2]=19;w[3]=100;w[4]=0x100;w[5]=34;w[9]=80;w[10]=0x7c3531d840;w[11]=0xc89ffcd3;w[12]=0x7a58142b58;w[13]=8;w[35]=1;w[37]=90;w[38]=3
   let (channel,busy)=RunEvidenceSchema.native(w)!;try verify(channel=="memory-access");try verify(busy["hostProtection"] is NSNull && busy["allocationBytes"] is NSNull && busy["allocationGeneration"] is NSNull);try verify(busy["bookkeepingResult"] as? String == "VM-lock-busy")
@@ -310,6 +317,10 @@ func verify(_ ok:@autoclosure ()->Bool,_ file:StaticString=#file,_ line:Int=#lin
   try verify(store.overwritten>0)
   let snap=try RunEvidenceStore.snapshotRun(store.directory,destination:root.appendingPathComponent("snapshot"),hostRunning:true)
   try verify(snap["memory-access.jsonl"] != nil && snap["incident.jsonl"] != nil)
+
+  let socketCoverage=try JSONSerialization.jsonObject(with:Data(contentsOf:snap["run-summary.json"]!)) as! [String:Any]
+  let socketSummary=socketCoverage["processSocketRegistry"] as! [String:Any]
+  try verify((socketSummary["firstFailure"] as! [String:Any])["requestID"] as? String == "65" && (socketSummary["lastFailure"] as! [String:Any])["status"] as? String == "0xc000009a")
   let termination=try JSONSerialization.jsonObject(with:Data(contentsOf:snap["termination.json"]!)) as! [String:Any]
   try verify(termination["reason"] as? String == "unknown" && termination["cleanHostExitObserved"] as? Bool == false && termination["hostRunningAtSnapshot"] as? Bool == true)
   let graphics=try JSONSerialization.jsonObject(with:Data(contentsOf:snap["graphics-summary.json"]!)) as! [String:Any]

@@ -180,8 +180,19 @@ enum RunEvidenceSchema {
         guard w.count == 48, w[0] == 1 else { return nil }
         var r: [String: Any] = ["nativeSequence": String(w[2]), "nativeMonotonicNS": String(w[3]), "nativeClock": "CLOCK_MONOTONIC",
             "owner": w[4]>0 ? hex(w[4]) : NSNull(), "lease": w[5]>0 ? String(w[5]) : NSNull(), "pid": w[6]>0 ? hex(w[6]) : NSNull(), "tid": w[7]>0 ? hex(w[7]) : NSNull(), "nativeThreadLifetimeID": w[8]>0 ? String(w[8]) : NSNull()]
-        if ![UInt64(1),2,3,10,11,18,19].contains(w[1]) {r["nativeThreadLifetimeID"]=NSNull()}
+        if ![UInt64(1),2,3,10,11,18,19,20].contains(w[1]) {r["nativeThreadLifetimeID"]=NSNull()}
         switch w[1] {
+        case 20:
+            r["event"]="process-socket-registry";r["policy"]="proc-socket-registry-v2"
+            r["requestID"]=w[9]>0 ? String(w[9]):NSNull();r["socketGeneration"]=w[10]>0 ? String(w[10]):NSNull()
+            r["stage"]=[UInt64(1):"registered",3:"retirement-or-last-IO-close",4:"registration-failed",5:"handshake-complete",6:"unregistered-startup-failed"][w[11]] ?? "unknown"
+            r["status"]=hex(w[12]);r["failure"]=w[12] != 0;r["childCapacity"]=w[13];r["totalCapacityIncludingSession"]=w[13]+1
+            for(i,key) in [(14,"occupancy"),(15,"peakOccupancy"),(16,"registrations"),(17,"reusedEntries"),(18,"failedRegistrations"),(19,"retirements"),(20,"ownedCloses"),(21,"activeEntries")] {r[key]=w[26]==2 ? w[i]:NSNull()}
+            r["nativeFailureDetailOverwrites"]=w[27];r["nativeCloseErrors"]=w[26]==2 ? w[24]:NSNull();r["counterSnapshotStatus"]=w[26]==2 ? "observed-under-try-lock":"registry-busy; counters-unavailable"
+            r["childTokenGeneration"]=w[22]>0 ? String(w[22]):NSNull();r["sessionEntry"]=w[23] != 0
+            r["scope"]="host-app registry; occupancy includes dedicated session plus retained IO lifetimes"
+            r["identityStatus"]=w[5]>0 ? "native-process-lease-bound" : "bootstrap-request-and-socket-generation; process lease not assigned"
+            return ("timeline",r)
         case 18:
             r["event"]="process-architecture";r["requestID"]=String(w[9]);r["stage"]=[1:"selected-before-server",2:"before-child-furniture",3:"main-image-map-result",4:"create-process-return",6:"main-image-load-return",7:"startup-serialized",8:"startup-reconstructed",9:"main-path-resolution"][w[10]] ?? "unknown"
             for (i,key) in [(11,"parentOwner"),(12,"parentLease"),(13,"parentPID"),(14,"parentTID"),(15,"childPID"),(16,"childTID"),(17,"requestedMachine"),(18,"originalFileMachine"),(19,"selectedFileMachine"),(20,"effectiveMachine"),(21,"selectionBranch"),(22,"status"),(23,"finalImageMachine")] {r[key]=hex(w[i])}
@@ -486,6 +497,7 @@ final class RunEvidenceStore {
     private var sourceEvidence:[String:Any]=[:]
     private var cs2Observed=false,resourceCountersObserved=false
     func sourceFreshness(_ value:[String:Any]) {sourceEvidence=value}
+    private var socketRegistry:[String:Any]=["status":"not-observed"],socketFirstFailure:[String:Any]?
     private var registrationSummary:[String:Any]=[:],registrationSummaryDrops:UInt64=0,registrationSummaryOverwritten:UInt64=0
     private func retainRegistration(_ value:[String:Any]) {
         let event=value["event"] as? String ?? ""
@@ -570,6 +582,13 @@ final class RunEvidenceStore {
     }
     func record(_ channel: String, _ values: [String: Any]) {
         retainRegistration(values)
+        if values["event"] as? String=="process-socket-registry" {
+            socketRegistry=values
+            if values["failure"] as? Bool==true {
+                if socketFirstFailure==nil {socketFirstFailure=values}
+                facts["lastSocketRegistryFailure"]=values
+            }
+        }
         if values["event"] as? String=="cs2-start-observed" {cs2Observed=true}
         if values["event"] as? String=="resource-request-counters" {resourceCountersObserved=true}
         var channel=channel
@@ -759,8 +778,8 @@ final class RunEvidenceStore {
             "recorderPersistence":persistenceCounters(),"recordsCollectedByChannel":counts,"observedFacts":facts,"samplingSeconds":1,"units":"NS unless suffixed US/Bytes/Pages",
             "perRunDiskCapBytes":RunEvidenceSchema.perRunLimit,"rollingSegmentCapBytes":Self.segmentBytes,"rollingSlots":Self.slots,
             "limits":"rolling-journals-10.5MiB; incidents-2MiB-plus-first-post-activation-256KiB-plus-prelaunch-256KiB-plus-WOW64-prelaunch-128KiB-plus-first-UI-128KiB; first-failures-256KiB; system-1MiB; metadata-1.5MiB; total-less-than-16MiB",
-            "failureDetailRetention":["firstBytes":firstFailureBytes,"firstRecords":firstFailureRecords,"firstDetailNotRetained":firstFailureDropped,"duplicateDetailsSuppressed":failureDuplicates,"firstByteLimit":256<<10,"recentByteLimit":1<<20,"nativePriorityBytes":49152],"suppressedLowerPriorityOrRepeatedIncidents":suppressedIncidents,
-            "payloadRAM":"native-ring-393216; native-inflight-4608; Swift-native-batch-24576; native-failure-lane-49152; fixed-CPU-history-9216; input-log-window-262144; prefix-65536; copy-16384; record-max-16384; native-loader-fixed-arrays-less-than-16384; bounded-metadata",
+            "failureDetailRetention":["firstBytes":firstFailureBytes,"firstRecords":firstFailureRecords,"firstDetailNotRetained":firstFailureDropped,"duplicateDetailsSuppressed":failureDuplicates,"firstByteLimit":256<<10,"recentByteLimit":1<<20,"nativePriorityBytes":49152,"socketFailurePriorityBytes":3072],"suppressedLowerPriorityOrRepeatedIncidents":suppressedIncidents,
+            "payloadRAM":"native-ring-393216; native-inflight-4608; Swift-native-batch-24576; native-failure-lane-49152; native-socket-failures-3072; fixed-CPU-history-9216; input-log-window-262144; prefix-65536; copy-16384; record-max-16384; native-loader-fixed-arrays-less-than-16384; bounded-metadata",
             "allocatorOverhead":"not-measured; payload-bounds-are-not-a-physical-footprint-guarantee",
             "terminationReason":"unknown-unless-authoritative-report; no-clean-host-exit-record",
             "unflushedTail":"unknown-at-abrupt-termination; native-ring-and-log-tail-may-not-be-persisted",
@@ -768,6 +787,7 @@ final class RunEvidenceStore {
             "observerCoverage":"native-samples-rolling; input-route-and-counters-on-utility-tick; console-and-text-bounded-polling; unavailable-is-not-zero",
             "systemReports":"only-reports-actually-delivered; export-does-not-wait",
             "guestCrashReports":"app-owned-report-metadata-only; no-memory-minidumps-or-kernel-stacks"]
+        coverage["processSocketRegistry"]=["latest":socketRegistry,"firstFailure":socketFirstFailure as Any? ?? NSNull(),"lastFailure":facts["lastSocketRegistryFailure"] as Any? ?? NSNull(),"retention":"bounded first/latest failure summaries independent of journal rotation; native priority ring may report drops"]
         coverage["registrationArchitecture"]=["snapshot":registrationSummary,"omittedUpdates":registrationSummaryDrops,"overwrittenRows":registrationSummaryOverwritten,"serializedLimitBytes":16384,"requestsBudgetBytes":7168,"helpersBudgetBytes":5632,"outcomesReservedBytes":2048,"scope":"current-run compact producer facts; helper architecture references resolve into requests; zero PID is never an identity; parent lifetime/thread/selection interval correlation; per-stage originals retained in timeline"]
         coverage["gameplayMetrics"]=cs2Observed ? ["state":"process-observed; inspect-sample-and-phase-coverage; not-playability"] : ["state":"unavailable","reason":"no-CS2-process-start-observed; historical-logs-are-not-current-gameplay"]
         coverage["resourceFailureCoverage"]=["state":firstFailureRecords>0 ? "detailed-failure-retained" : !cs2Observed ? "game-workload-not-reached" : resourceCountersObserved ? "no-qualifying-direct-failure-detail-observed; inspect-counters-and-drops" : "direct-observer-unavailable-or-not-reached", "gameProcessObserved":cs2Observed,"directCountersObserved":resourceCountersObserved,"detailedRecords":firstFailureRecords,"droppedFirstDetail":firstFailureDropped]

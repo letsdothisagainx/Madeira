@@ -50,6 +50,10 @@ int main(void) {
     assert(failures==128 && first_ids==UINT64_C(0xffffffff) && recent_min==127 && recent_max==222);
     assert(ios_ev_resource_stats[12]==94);
     _Static_assert(sizeof(ios_ev_ring)+sizeof(ios_ev_flight)+sizeof(ios_ev_fail_first)+sizeof(ios_ev_fail_recent)+sizeof(ios_ev_by_op)<512*1024,"native payload budget");
+    struct ios_evidence_record socket_failure={{0}};socket_failure.w[1]=20;socket_failure.w[9]=65;socket_failure.w[11]=4;socket_failure.w[12]=0xc000009a;ios_evidence_emit(&socket_failure);
+    for(unsigned i=0;i<5000;i++){struct ios_evidence_record routine={{0}};routine.w[1]=IOS_EV_MAIN;ios_evidence_emit(&routine);}
+    unsigned socket_failures=0;do{n=madeira_evidence_poll(out,64,stats);for(unsigned i=0;i<n;i++)if(out[i*48+1]==20){socket_failures++;assert(out[i*48+9]==65&&out[i*48+12]==0xc000009a);}}while(n);assert(socket_failures==1);
+    puts("socket registration failure65 survives5000 routine native records in the actual priority lane PASS");
     puts("priority failure lane: 222 requests amid 6216 routine records retains first 32 + last 96; 94 overwritten details counted PASS");
     puts("native recorder: rotation, monotonic sequencing, try-only contention, in-flight snapshots, errno and metadata-only concurrent producers PASS");
 }

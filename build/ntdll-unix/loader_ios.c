@@ -3869,7 +3869,7 @@ static void check_command_line( int argc, char *argv[] )
  * Instead of fork+exec, the parent creates a thread that calls this.
  * Does a minimal subset of __wine_main/start_main_thread init.
  */
-extern size_t server_init_process_child( int child_fd_socket );
+extern NTSTATUS server_init_process_child( int child_fd_socket, size_t *startup_size );
 
 /* iOS-Madeira ml1213: ONE CHILD BOOTS AT A TIME.
  *
@@ -4173,6 +4173,7 @@ DECLSPEC_EXPORT void wine_ios_child_main( int argc, char *argv[], int child_fd_s
      * The parent thread is blocked in NtWaitForSingleObject at this point. */
     {
         PEB *parent_peb = peb;
+        int parent_argc=main_argc;char **parent_argv=main_argv;
         peb = child_peb;
 
         /* Set up main_argc/argv for this child (these are globals, but parent is blocked) */
@@ -4181,7 +4182,11 @@ DECLSPEC_EXPORT void wine_ios_child_main( int argc, char *argv[], int child_fd_s
 
         /* Register with wineserver using the child's socketfd */
         CHILD_STAGE( "server_init_process_child" );
-        startup_info_size = server_init_process_child( child_fd_socket );
+        status=server_init_process_child(child_fd_socket,&startup_info_size);
+        if(status){
+            peb=parent_peb;main_argc=parent_argc;main_argv=parent_argv;
+            CHILD_BOOT_FAIL("socket registration failed status=%08x\n",(unsigned)status);
+        }
         {
             extern void madeira_child_process_started(void *, unsigned);
             madeira_child_process_started(child_peb, (unsigned)(ULONG_PTR)NtCurrentTeb()->ClientId.UniqueProcess);

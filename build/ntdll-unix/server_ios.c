@@ -206,7 +206,7 @@ sigset_t server_block_set;  /* signals to block during server calls */
  *
  * S1 pseudo-processes: each child "process" has its OWN master socket, and
  * the server detects process death by EOF on it. This global belongs to the
- * PARENT only; children register theirs in ios_proc_sockets below, keyed by
+ * PARENT only; children register theirs in the lifetime registry below, keyed by
  * PEB (the pseudo-process identity — all the child's threads inherit it via
  * TEB->Peb). The old code overwrote this global with the newest child's
  * socket, so the SECOND process to exit closed an already-closed fd, its own
@@ -216,56 +216,101 @@ sigset_t server_block_set;  /* signals to block during server calls */
 static int fd_socket = -1;
 
 #ifdef WINE_IOS
-#define IOS_MAX_PROC_SOCKETS 64
-static struct ios_proc_socket
-{
-    void *peb;      /* NULL = free slot */
-    int fd;         /* this pseudo-process's master socket to wineserver */
-    BOOL exiting;   /* per-process process_exiting flag */
-} ios_proc_sockets[IOS_MAX_PROC_SOCKETS];
-static int ios_proc_socket_count = 0;
-/* madeira-bcd: PEBs of exited child pseudo-processes (ios_peb_is_dead). */
-#define IOS_DEAD_PEB_MAX 64
-static void * volatile ios_dead_pebs[IOS_DEAD_PEB_MAX];
-static unsigned int ios_dead_peb_next;
-
+#include "process_socket_registry.h"
+static struct ios_proc_registry ios_socket_registry=IOS_PROC_REGISTRY_INITIALIZER;
+static _Thread_local struct ios_proc_token ios_socket_current;
+static _Thread_local int ios_socket_boot_fd=-1;
+static _Thread_local uintptr_t ios_socket_boot_owner;
+static _Thread_local uint64_t ios_socket_boot_request,ios_socket_child_generation;
+static _Thread_local unsigned ios_socket_boot_pid,ios_socket_boot_tid,ios_socket_boot_unregistered;
 extern void *ios_jit_current_peb(void);
 extern ULONG_PTR ios_highest_user_address( BOOL wow64 );
+extern void *ios_session_peb_get(void);
+extern int ios_native_current_process_identity(uintptr_t *,uint64_t *,unsigned *);
 
+static struct ios_proc_token ios_socket_resolve(void)
+{
+    uintptr_t owner=(uintptr_t)ios_jit_current_peb();
+    struct ios_proc_entry entry;
+    if(owner && ios_socket_current.owner==owner && ios_proc_info(&ios_socket_registry,ios_socket_current,&entry,1))
+        return ios_socket_current;
+    uintptr_t live_owner=0;uint64_t lease=0;unsigned pid=0;
+    if(owner && ios_native_current_process_identity(&live_owner,&lease,&pid) && live_owner==owner){
+        struct ios_proc_token t=ios_proc_find(&ios_socket_registry,owner,lease,pid);
+        if(t.generation){ios_socket_current=t;return t;}
+    }
+    return (struct ios_proc_token){0}; /* never inherit a session by exclusion */
+}
 static int ios_proc_socket_index(void)
-{
-    void *cur = ios_jit_current_peb();
-    int i, n = ios_proc_socket_count;
-    if (cur)
-        for (i = 0; i < n; i++)
-            if (ios_proc_sockets[i].peb == cur) return i;
-    return -1;
-}
+{ struct ios_proc_token t=ios_socket_resolve();return t.generation?(int)t.slot:-1; }
+static int ios_current_fd_socket(void) /* diagnostics only; I/O must pin */
+{ struct ios_proc_entry e;return ios_proc_info(&ios_socket_registry,ios_socket_resolve(),&e,1)?e.fd:-1; }
+BOOL ios_process_is_exiting(void)
+{ return ios_proc_exiting(&ios_socket_registry,ios_socket_resolve(),0); }
+void ios_process_mark_exiting(void)
+{ (void)ios_proc_exiting(&ios_socket_registry,ios_socket_resolve(),1); }
 
-/* Master socket for the CURRENT thread's pseudo-process (parent = global). */
-static int ios_current_fd_socket(void)
+static void ios_socket_event(unsigned stage,unsigned status,struct ios_proc_token t)
 {
-    int i = ios_proc_socket_index();
-    return (i >= 0) ? ios_proc_sockets[i].fd : fd_socket;
+    struct ios_evidence_record r={{0}};struct ios_proc_entry e={0};uint64_t native=0;
+    static const volatile char policy[]="[proc-socket-registry-v2]";(void)policy[0];
+    r.w[1]=20;r.w[4]=t.owner?t.owner:ios_socket_boot_owner;r.w[5]=t.lease;r.w[6]=t.pid?t.pid:ios_socket_boot_pid;r.w[7]=ios_socket_boot_tid;
+    pthread_threadid_np(NULL,&native);r.w[8]=native;
+    r.w[9]=t.request?t.request:ios_socket_boot_request;r.w[10]=t.generation;r.w[11]=stage;r.w[12]=status;
+    r.w[13]=IOS_PROC_SOCKET_CAPACITY;r.w[26]=1;
+    /* Telemetry never waits for the production registry or reads guest data. */
+    if(!pthread_mutex_trylock(&ios_socket_registry.lock)){
+        if(t.slot<=IOS_PROC_SOCKET_CAPACITY && ios_proc_match(&ios_socket_registry.entries[t.slot],t))e=ios_socket_registry.entries[t.slot];
+        r.w[14]=ios_socket_registry.occupied;r.w[15]=ios_socket_registry.peak;
+        r.w[16]=ios_socket_registry.accepted;r.w[17]=ios_socket_registry.reused;r.w[18]=ios_socket_registry.refused;
+        r.w[19]=ios_socket_registry.retired;r.w[20]=ios_socket_registry.closed;r.w[21]=ios_socket_registry.active;r.w[24]=ios_socket_registry.close_errors;
+        pthread_mutex_unlock(&ios_socket_registry.lock);r.w[26]=2;
+        if(e.state==4 && !r.w[12])r.w[12]=STATUS_UNSUCCESSFUL;
+    }
+    r.w[27]=__atomic_load_n(&ios_ev_socket_overwrites,__ATOMIC_RELAXED);
+    r.w[22]=ios_socket_child_generation;r.w[23]=t.generation && t.slot==IOS_PROC_SESSION_SLOT;
+    ios_evidence_emit(&r);
 }
-
-/* Per-process process_exiting flag (used by NtTerminateProcess). A global
- * flag poisons every OTHER pseudo-process's exit path once the first one
- * dies (they skip their self-terminate and the server never hears).
- *
- * The session's initial process has no slot and gets a flag of its own too:
- * the global process_exiting must stay FALSE. Wine's mutex_lock() and
- * mutex_unlock() (unix_private.h) skip the pthread call while it is set, for
- * every thread of every pseudo-process, so once a launcher that started the
- * game had exited, virtual_mutex, fd_cache_mutex and every other lock taken
- * through them stopped excluding anything for the rest of the session. */
-static BOOL ios_initial_process_exiting;
-
-BOOL *ios_process_exiting_ptr(void)
+void ios_proc_socket_bootstrap_begin(int fd,uint64_t request,uint64_t child_generation,unsigned pid,unsigned tid)
 {
-    int i = ios_proc_socket_index();
-    return (i >= 0) ? &ios_proc_sockets[i].exiting : &ios_initial_process_exiting;
+    ios_socket_boot_fd=fd;ios_socket_boot_request=request;ios_socket_child_generation=child_generation;
+    ios_socket_boot_owner=0;ios_socket_boot_unregistered=1;ios_socket_boot_pid=pid;ios_socket_boot_tid=tid;ios_socket_current=(struct ios_proc_token){0};
 }
+void ios_proc_socket_bootstrap_abort(unsigned status)
+{
+    int fd=ios_socket_boot_fd;ios_socket_boot_fd=-1;
+    if(fd>=0){shutdown(fd,SHUT_RDWR);close(fd);ios_socket_event(6,status,ios_socket_current);}
+}
+static DECLSPEC_NORETURN void server_protocol_error(const char *,...);
+/* Bootstrap identity is consumed once; it must never remain a PEB-only
+ * authorization after a successful registration or a failed boot's retirement. */
+static int ios_socket_retirement_context(uintptr_t owner,int owns_active_socket)
+{
+    unsigned threads;int exiting,reclaimed;
+    extern unsigned long long ios_thread_process_snapshot(void *,unsigned *,int *,int *);
+    if(owns_active_socket)return 1;
+    uint64_t old_lease=ios_socket_current.owner==owner?ios_socket_current.lease:0;
+    if(old_lease && ios_thread_process_snapshot((void *)owner,&threads,&exiting,&reclaimed)==old_lease)return 1;
+    if(owner && ios_socket_boot_unregistered && ios_socket_boot_request && ios_socket_boot_owner==owner){
+        ios_socket_boot_unregistered=0;return 1;
+    }
+    return 0;
+}
+static void ios_socket_bind_current(void)
+{
+    extern unsigned long long ios_thread_process_lease(void *,int);
+    unsigned pid=(unsigned)(uintptr_t)NtCurrentTeb()->ClientId.UniqueProcess;
+    unsigned tid=(unsigned)(uintptr_t)NtCurrentTeb()->ClientId.UniqueThread;
+    if(ios_socket_boot_pid && (ios_socket_boot_pid!=pid || ios_socket_boot_tid!=tid))
+        server_protocol_error("child socket handshake identity mismatch\n");
+    ios_socket_boot_pid=pid;ios_socket_boot_tid=tid;
+    uint64_t lease=ios_thread_process_lease(NtCurrentTeb()->Peb,1);
+    if(!ios_proc_bind(&ios_socket_registry,&ios_socket_current,lease,(unsigned)(uintptr_t)NtCurrentTeb()->ClientId.UniqueProcess))
+        server_protocol_error("process socket identity bind failed\n");
+    ios_socket_event(5,0,ios_socket_current);
+}
+int ios_peb_is_dead(const void *owner)
+{ return ios_proc_dead(&ios_socket_registry,(uintptr_t)owner); }
 
 /* ─── ml586 fd-ownership trace ────────────────────────────────────────────
  * Root-cause instrumentation for the 0060-family kills: some pseudo-process
@@ -361,35 +406,23 @@ static void ios_fdt_autopsy( const char *what, int fd, int ret, int err )
                    e ? e->gen : 0, e ? ios_fdt_names[e->prev_kind] : "oob");
 }
 
-static void ios_register_proc_socket(void *peb_id, int fd)
+static NTSTATUS ios_register_session_socket(void *owner,int fd)
 {
-    int idx = __sync_fetch_and_add(&ios_proc_socket_count, 1);
-    if (idx >= IOS_MAX_PROC_SOCKETS)
-    {
-        wine_log_write("[Wine child] proc-socket table FULL (%d)!", idx);
-        return;
-    }
-    ios_fdt_reg( fd, FDT_MASTER, peb_id );
-    ios_proc_sockets[idx].fd = fd;
-    ios_proc_sockets[idx].exiting = FALSE;
-    { int d; for (d = 0; d < IOS_DEAD_PEB_MAX; d++) if (ios_dead_pebs[d] == peb_id) ios_dead_pebs[d] = NULL; }
-    __sync_synchronize();
-    ios_proc_sockets[idx].peb = peb_id;
+    if(ios_socket_boot_request || !owner || owner!=ios_session_peb_get())return STATUS_INVALID_PARAMETER;
+    int error=ios_proc_register(&ios_socket_registry,(uintptr_t)owner,0,fd,1,&ios_socket_current);
+    if(error)return STATUS_INSUFFICIENT_RESOURCES;
+    ios_socket_event(1,0,ios_socket_current);return STATUS_SUCCESS;
+}
+static NTSTATUS ios_register_proc_socket(void *peb_id,int fd)
+{
+    ios_socket_boot_owner=(uintptr_t)peb_id;
+    int error=ios_proc_register(&ios_socket_registry,(uintptr_t)peb_id,ios_socket_boot_request,fd,0,&ios_socket_current);
+    if(error){ios_socket_event(4,STATUS_INSUFFICIENT_RESOURCES,ios_socket_current);return STATUS_INSUFFICIENT_RESOURCES;}
+    ios_socket_boot_fd=-1;ios_socket_boot_unregistered=0; /* registry now owns the descriptor, including fatal startup */
+    ios_fdt_reg(fd,FDT_MASTER,peb_id);ios_socket_event(1,0,ios_socket_current);
+    return STATUS_SUCCESS;
 }
 
-/* madeira-bcd: is this the PEB of a child pseudo-process that has exited? A
- * thread whose TEB->Peb is listed is a zombie: the server's kill cannot signal
- * it on iOS, and its JIT copies are reclaimed. Lock-free (read from the Mach
- * exception thread); a live or re-registered PEB never counts as dead. */
-int ios_peb_is_dead( const void *peb )
-{
-    int i, n = ios_proc_socket_count;
-    if (!peb) return 0;
-    if (n > IOS_MAX_PROC_SOCKETS) n = IOS_MAX_PROC_SOCKETS;
-    for (i = 0; i < n; i++) if (ios_proc_sockets[i].peb == peb) return 0;
-    for (i = 0; i < IOS_DEAD_PEB_MAX; i++) if (ios_dead_pebs[i] == peb) return 1;
-    return 0;
-}
 #endif
 static _Thread_local int initial_cwd = -1;
 static pid_t server_pid;
@@ -5011,7 +5044,14 @@ void CDECL wine_server_send_fd( int fd )
     for (;;)
     {
 #ifdef WINE_IOS
-        if ((ret = sendmsg( ios_current_fd_socket(), &msghdr, 0 )) == sizeof(data)) return;
+        struct ios_proc_token io_owner=ios_socket_resolve();
+        int io_fd=ios_proc_pin(&ios_socket_registry,io_owner);
+        ret=io_fd<0?-1:sendmsg(io_fd,&msghdr,0);
+        if(io_fd<0)errno=EPIPE; /* this lifetime has no open master */
+        int io_errno=errno;
+        if(io_fd>=0){int completed_close=ios_proc_unpin(&ios_socket_registry,io_owner);if(completed_close)ios_socket_event(3,completed_close<0?STATUS_UNSUCCESSFUL:0,io_owner);}
+        errno=io_errno;
+        if(ret==sizeof(data))return;
 #else
         if ((ret = sendmsg( fd_socket, &msghdr, 0 )) == sizeof(data)) return;
 #endif
@@ -5021,7 +5061,7 @@ void CDECL wine_server_send_fd( int fd )
         {
 #ifdef WINE_IOS
             /* ml586: silent-death path — master socket dead under us */
-            ios_fdt_autopsy( "send_fd-epipe", ios_current_fd_socket(), ret, EPIPE );
+            ios_fdt_autopsy( "send_fd-epipe", io_fd, ret, EPIPE );
 #endif
             abort_thread(0);
         }
@@ -5056,8 +5096,14 @@ int wine_server_receive_fd( obj_handle_t *handle )
     for (;;)
     {
 #ifdef WINE_IOS
-        int recv_sock = ios_current_fd_socket();
-        if ((ret = recvmsg( recv_sock, &msghdr, MSG_CMSG_CLOEXEC )) > 0)
+        struct ios_proc_token io_owner=ios_socket_resolve();
+        int recv_sock=ios_proc_pin(&ios_socket_registry,io_owner);
+        ret=recv_sock<0?-1:recvmsg(recv_sock,&msghdr,MSG_CMSG_CLOEXEC);
+        if(recv_sock<0)errno=EPIPE; /* preserve the existing section-safe closed-channel path */
+        int io_errno=errno;
+        if(recv_sock>=0){int completed_close=ios_proc_unpin(&ios_socket_registry,io_owner);if(completed_close)ios_socket_event(3,completed_close<0?STATUS_UNSUCCESSFUL:0,io_owner);}
+        errno=io_errno;
+        if(ret>0)
 #else
         if ((ret = recvmsg( fd_socket, &msghdr, MSG_CMSG_CLOEXEC )) > 0)
 #endif
@@ -5168,7 +5214,7 @@ C_ASSERT( sizeof(union fd_cache_entry) == sizeof(LONG64) );
  * from 2-every-run to 0 and the login page rendered correctly for the first
  * time. Diagnosis by Sol.
  *
- * Keying by PEB is the same ownership model `ios_proc_sockets` above already
+ * Keying by PEB follows the ownership model the socket registry above
  * uses, and for the same reason — `fd_socket` had this exact bug and was fixed
  * in 5852209. Do NOT "simplify" this back to one global cache: handles from
  * different pseudo-processes collide, which is what the thread-local was
@@ -5183,10 +5229,11 @@ static struct ios_fd_cache_slot
 {
     void *peb;                    /* pseudo-process identity */
     struct ios_fd_cache *cache;
+    uint64_t socket_generation;
     int in_use;                   /* separate flag: peb==NULL is a VALID key
                                    * (the initial process), so NULL cannot
                                    * double as "free slot" the way it does in
-                                   * ios_proc_sockets. */
+                                   * the socket registry. */
 } ios_fd_caches[IOS_MAX_FD_CACHES];
 static volatile int ios_fd_cache_count = 0;
 static pthread_mutex_t ios_fd_cache_alloc_lock = PTHREAD_MUTEX_INITIALIZER;
@@ -5194,53 +5241,33 @@ static struct ios_fd_cache ios_fd_cache_fallback;   /* last resort, see below */
 
 static struct ios_fd_cache *ios_get_fd_cache(void)
 {
-    void *cur = ios_jit_current_peb();
-    int i, n = __sync_fetch_and_add( &ios_fd_cache_count, 0 );
-
-    /* Fast path: lock-free scan. Safe because a slot is only ever published
-     * by bumping the count LAST, after peb+cache are visible. */
-    for (i = 0; i < n && i < IOS_MAX_FD_CACHES; i++)
-        if (ios_fd_caches[i].in_use && ios_fd_caches[i].peb == cur)
-            return ios_fd_caches[i].cache;
-
-    pthread_mutex_lock( &ios_fd_cache_alloc_lock );
-    n = ios_fd_cache_count;                       /* re-check under the lock */
-    for (i = 0; i < n && i < IOS_MAX_FD_CACHES; i++)
-        if (ios_fd_caches[i].in_use && ios_fd_caches[i].peb == cur)
-        {
-            pthread_mutex_unlock( &ios_fd_cache_alloc_lock );
-            return ios_fd_caches[i].cache;
+    static _Thread_local uint64_t cached_generation;
+    static _Thread_local struct ios_fd_cache *cached;
+    struct ios_proc_token owner=ios_socket_resolve();
+    if(!owner.generation)return &ios_fd_cache_fallback;
+    if(cached && cached_generation==owner.generation)return cached;
+    pthread_mutex_lock(&ios_fd_cache_alloc_lock);
+    int slot=-1;
+    for(unsigned i=0;i<IOS_MAX_FD_CACHES;i++){
+        if(ios_fd_caches[i].in_use && ios_fd_caches[i].peb==(void *)owner.owner &&
+           ios_fd_caches[i].socket_generation==owner.generation){
+            cached=ios_fd_caches[i].cache;cached_generation=owner.generation;
+            pthread_mutex_unlock(&ios_fd_cache_alloc_lock);return cached;
         }
-    if (n < IOS_MAX_FD_CACHES)
-    {
-        struct ios_fd_cache *c = calloc( 1, sizeof(*c) );
-        if (c)
-        {
-            ios_fd_caches[n].cache = c;
-            ios_fd_caches[n].peb   = cur;
-            ios_fd_caches[n].in_use = 1;
-            __sync_synchronize();                 /* publish before the count */
-            __sync_fetch_and_add( &ios_fd_cache_count, 1 );
-            dprintf( 2, "[fd-cache] rev=ml571 new PEB-keyed cache slot=%d peb=%p\n", n, cur );
-            pthread_mutex_unlock( &ios_fd_cache_alloc_lock );
-            return c;
+        if(!ios_fd_caches[i].in_use && slot<0)slot=i;
+    }
+    if(slot>=0){
+        struct ios_fd_cache *c=calloc(1,sizeof(*c));
+        if(c){
+            ios_fd_caches[slot].cache=c;ios_fd_caches[slot].peb=(void *)owner.owner;
+            ios_fd_caches[slot].socket_generation=owner.generation;ios_fd_caches[slot].in_use=1;
+            if(slot>=ios_fd_cache_count)ios_fd_cache_count=slot+1;
+            cached=c;cached_generation=owner.generation;
+            pthread_mutex_unlock(&ios_fd_cache_alloc_lock);return c;
         }
     }
-    else
-    {
-        static int warned;
-        if (!warned++)
-            dprintf( 2, "[fd-cache] rev=ml571 SLOTS FULL (%d) — peb=%p falls back to "
-                        "UNCACHED fds (correct, just slower)\n", IOS_MAX_FD_CACHES, cur );
-    }
-    pthread_mutex_unlock( &ios_fd_cache_alloc_lock );
-    /* Never return NULL: the fd_cache/fd_cache_initial_block macros dereference
-     * this directly, so NULL would be an immediate crash. Falling back to one
-     * shared cache reintroduces cross-process handle collisions — the very bug
-     * this keying exists to prevent — so it is loudly logged above and only
-     * reachable after 64 live pseudo-processes or a calloc failure. A shared
-     * cache is wrong; a NULL deref is fatal. */
-    return &ios_fd_cache_fallback;
+    pthread_mutex_unlock(&ios_fd_cache_alloc_lock);
+    return &ios_fd_cache_fallback; /* always empty: callers explicitly decline caching */
 }
 
 /* ml571: drop a dead pseudo-process's cache and close every fd still in it.
@@ -5321,8 +5348,6 @@ void ios_fd_cache_release( void *peb )
              "skipped FD_TYPE_INVALID; munmap for secondary blocks)\n", peb, closed );
 }
 
-#define fd_cache           (ios_get_fd_cache()->blocks)
-#define fd_cache_initial_block (ios_get_fd_cache()->initial_block)
 #else
 static union fd_cache_entry *fd_cache[FD_CACHE_ENTRIES];
 static union fd_cache_entry fd_cache_initial_block[FD_CACHE_BLOCK_SIZE];
@@ -5344,6 +5369,13 @@ static inline unsigned int handle_to_index( HANDLE handle, unsigned int *entry )
 static BOOL add_fd_to_cache( HANDLE handle, int fd, enum server_fd_type type,
                             unsigned int access, unsigned int options )
 {
+#ifdef WINE_IOS
+    struct ios_fd_cache *owned_cache=ios_get_fd_cache();
+    if(owned_cache==&ios_fd_cache_fallback)return FALSE;
+    union fd_cache_entry **fd_cache=owned_cache->blocks;
+    union fd_cache_entry *fd_cache_initial_block=owned_cache->initial_block;
+#endif
+
     unsigned int entry, idx = handle_to_index( handle, &entry );
     union fd_cache_entry cache;
 
@@ -5382,6 +5414,12 @@ static BOOL add_fd_to_cache( HANDLE handle, int fd, enum server_fd_type type,
 static inline NTSTATUS get_cached_fd( HANDLE handle, int *fd, enum server_fd_type *type,
                                       unsigned int *access, unsigned int *options )
 {
+#ifdef WINE_IOS
+    struct ios_fd_cache *owned_cache=ios_get_fd_cache();
+    if(owned_cache==&ios_fd_cache_fallback)return STATUS_INVALID_HANDLE;
+    union fd_cache_entry **fd_cache=owned_cache->blocks;
+#endif
+
     unsigned int entry, idx = handle_to_index( handle, &entry );
     union fd_cache_entry cache;
 
@@ -5406,6 +5444,12 @@ static inline NTSTATUS get_cached_fd( HANDLE handle, int *fd, enum server_fd_typ
  */
 static int remove_fd_from_cache( HANDLE handle )
 {
+#ifdef WINE_IOS
+    struct ios_fd_cache *owned_cache=ios_get_fd_cache();
+    if(owned_cache==&ios_fd_cache_fallback)return -1;
+    union fd_cache_entry **fd_cache=owned_cache->blocks;
+#endif
+
     unsigned int entry, idx = handle_to_index( handle, &entry );
     int fd = -1;
 
@@ -6015,6 +6059,14 @@ void process_exit_wrapper( int status )
     extern int ios_thread_process_exit_ready(void *owner);
     extern void ios_retire_own_fixed_base_image(void *owner);
     void *caller_peb = ios_jit_current_peb();
+    struct ios_proc_token socket_owner=ios_socket_resolve();
+    int active_socket=socket_owner.generation && ios_proc_claim_exit(&ios_socket_registry,socket_owner);
+    if(!ios_socket_retirement_context((uintptr_t)caller_peb,active_socket)){
+        /* Stale context may end its own bootstrap thread, never a successor. */
+        ios_proc_socket_bootstrap_abort((unsigned)status);
+        if(ios_socket_boot_request || (caller_peb && caller_peb==ios_session_peb_get()))exit(status);
+        pthread_exit(NULL);
+    }
     extern void madeira_child_process_exited(void *, unsigned, int);
     { struct ios_evidence_record ev={{0}};ev.w[1]=15;ev.w[4]=(uintptr_t)caller_peb;
       ev.w[6]=(unsigned)(ULONG_PTR)NtCurrentTeb()->ClientId.UniqueProcess;
@@ -6024,24 +6076,14 @@ void process_exit_wrapper( int status )
     madeira_child_process_exited(caller_peb, (unsigned)(ULONG_PTR)NtCurrentTeb()->ClientId.UniqueProcess, status);
 
     int memory_ready = ios_thread_process_exit_ready(caller_peb);
-    int i = ios_proc_socket_index();
-    if (i >= 0)
+    if (active_socket && socket_owner.slot!=IOS_PROC_SESSION_SLOT)
     {
-        extern void ios_jit_reclaim_process( void *peb );
-        extern void ios_retire_own_fixed_base_image( void *peb );
-        void *dead_peb = ios_proc_sockets[i].peb;
-        wine_log_write("[Wine ntdll/server] process_exit_wrapper(%d): closing child fd_socket=%d",
-                       status, ios_proc_sockets[i].fd);
-        /* ml987: hand back the fixed-base main image BEFORE the socket closes.
-         * NtUnmapViewOfSection needs a live server connection, and this is the
-         * last moment we have one while still on the owning process's thread. */
-        if (memory_ready) ios_retire_own_fixed_base_image( dead_peb );
-        ios_fdt_note_close( ios_proc_sockets[i].fd, "exit-master", dead_peb );
-        close( ios_proc_sockets[i].fd );
-        ios_proc_sockets[i].peb = NULL;
-        ios_dead_pebs[__sync_fetch_and_add( &ios_dead_peb_next, 1 ) % IOS_DEAD_PEB_MAX] = dead_peb;
-        if (memory_ready) ios_finish_process_memory(dead_peb);
-        else wine_log_write("[process-quarantine] peb=%p still has live Wine threads; memory retained", dead_peb);
+        void *dead_peb=caller_peb;
+        if(memory_ready)ios_retire_own_fixed_base_image(dead_peb);
+        ios_fdt_note_close(ios_current_fd_socket(),"exit-master",dead_peb);
+        ios_proc_retire(&ios_socket_registry,socket_owner);ios_socket_event(3,0,socket_owner);
+        if(memory_ready)ios_finish_process_memory(dead_peb);
+        else wine_log_write("[process-quarantine] peb=%p still has live Wine threads; memory retained",dead_peb);
     }
     else
     {
@@ -6055,7 +6097,7 @@ void process_exit_wrapper( int status )
         extern void *ios_session_peb_get( void );
         void *caller = ios_jit_current_peb();
         void *session = ios_session_peb_get();
-        if (caller && session && caller != session)
+        if (!active_socket || (caller && session && caller != session))
         {
             wine_log_write( "[Wine ntdll/server] process_exit_wrapper(%d): orphaned thread "
                             "of an exited process (peb=%p); exiting this thread only",
@@ -6066,6 +6108,7 @@ void process_exit_wrapper( int status )
                 ios_retire_own_fixed_base_image_after_exit(caller);
                 ios_finish_process_memory(caller);
             }
+            if(ios_socket_boot_request)exit(status); /* bootstrap longjmp owns args/child token */
             pthread_exit( NULL );
         }
         /* No slot: this is the session's initial process, the program the app
@@ -6087,7 +6130,7 @@ void process_exit_wrapper( int status )
             if (lease && madeira_resource_growth_retire) madeira_resource_growth_retire(caller_peb, lease);
             ios_fex_reclaim_process_views(caller_peb);
         }
-        close( fd_socket );
+        ios_proc_retire(&ios_socket_registry,socket_owner);fd_socket=-1;ios_socket_event(3,0,socket_owner);
     }
 #else
     close( fd_socket );
@@ -6123,7 +6166,7 @@ void ios_unix_fatal_exit( int status, const char *why )
     dprintf( 2, "[exit-route] ml1310 %s: status %d, %s\n", why, status,
              route && i >= 0 ? "ending this pseudo-process (socket closed, pool reclaimed)"
                              : "plain exit (no own server socket, or MADEIRA_UNIX_EXIT_ROUTE=0)" );
-    if (route && i >= 0)
+    if (route && (i >= 0 || (ios_socket_boot_unregistered && ios_socket_boot_request && ios_socket_boot_owner && ios_socket_boot_owner==(uintptr_t)ios_jit_current_peb())))
     {
         pthread_sigmask( SIG_BLOCK, &server_block_set, NULL );
         process_exit_wrapper( status );
@@ -6671,6 +6714,10 @@ size_t server_init_process(void)
     }
 
 #ifdef WINE_IOS
+    if(ios_register_session_socket(ios_jit_current_peb(),fd_socket)){
+        shutdown(fd_socket,SHUT_RDWR);close(fd_socket);fd_socket=-1;
+        fatal_error("session socket identity registration failed\n");
+    }
     wine_log_write("[Wine connect] fd_socket=%d, receiving version fd...", fd_socket);
 #endif
 
@@ -6788,8 +6835,7 @@ size_t server_init_process(void)
 
     set_thread_id( NtCurrentTeb(), pid, tid );
 #ifdef WINE_IOS
-    { extern unsigned long long ios_thread_process_lease(void *,int);
-      ios_thread_process_lease(NtCurrentTeb()->Peb,1); }
+    ios_socket_bind_current();
 #endif
 
 #ifdef WINE_IOS
@@ -6815,7 +6861,7 @@ size_t server_init_process(void)
  * that are really threads. Takes the socketfd directly instead of
  * reading WINESERVERSOCKET from the environment.
  */
-size_t server_init_process_child( int child_fd_socket )
+NTSTATUS server_init_process_child( int child_fd_socket, size_t *startup_size )
 {
     struct ntdll_thread_data *data = ntdll_get_thread_data();
     obj_handle_t version;
@@ -6829,7 +6875,9 @@ size_t server_init_process_child( int child_fd_socket )
      * resolve per-process via ios_current_fd_socket(). */
     if (fcntl( child_fd_socket, F_SETFD, FD_CLOEXEC ) == -1)
         wine_log_write("[Wine child] WARNING: fcntl FD_CLOEXEC failed on fd %d", child_fd_socket);
-    ios_register_proc_socket( ios_jit_current_peb(), child_fd_socket );
+    *startup_size=0;
+    NTSTATUS registration_status=ios_register_proc_socket(ios_jit_current_peb(),child_fd_socket);
+    if(registration_status)return registration_status;
 
     wine_log_write("[Wine child] server_init_process_child: fd_socket=%d (peb=%p)",
                    child_fd_socket, ios_jit_current_peb());
@@ -6881,11 +6929,11 @@ size_t server_init_process_child( int child_fd_socket )
 
     set_thread_id( NtCurrentTeb(), pid, tid );
 #ifdef WINE_IOS
-    { extern unsigned long long ios_thread_process_lease(void *,int);
-      ios_thread_process_lease(NtCurrentTeb()->Peb,1); }
+    ios_socket_bind_current();
 #endif
 
-    return info_size;
+    *startup_size=info_size;
+    return STATUS_SUCCESS;
 }
 #endif
 

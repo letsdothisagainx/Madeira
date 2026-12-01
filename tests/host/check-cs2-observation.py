@@ -64,14 +64,14 @@ server = (ROOT / 'build/ntdll-unix/server_ios.c').read_text()
 done = body(server, 'void server_init_process_done(void)')
 assert done.index('SERVER_END_REQ;') < done.index('ios_cs2_observe_current_debug();') < done.index('signal_start_thread(')
 assert done.count('ios_cs2_observe_current_debug();') == 1
-for name in ('size_t server_init_process(void)', 'size_t server_init_process_child('):
+for name in ('size_t server_init_process(void)', 'NTSTATUS server_init_process_child('):
     startup = body(server, name)
-    assert startup.index('set_thread_id( NtCurrentTeb(), pid, tid );') < startup.index('ios_thread_process_lease(NtCurrentTeb()->Peb,1);')
+    assert startup.index('set_thread_id( NtCurrentTeb(), pid, tid );') < startup.index('ios_socket_bind_current();')
 initial = body(loader, 'static void start_main_thread(void)\n{')
 assert initial.index('virtual_alloc_first_teb()') < initial.index('startup_info_size = server_init_process();') < initial.index('unix_init_startup_info();') < initial.index('ios_cs2_observe_current_start(')
 assert initial.count('ios_cs2_observe_current_start(') == 2
 child = body(loader, 'DECLSPEC_EXPORT void wine_ios_child_main(')
-assert child.index('teb->Peb = child_peb;') < child.index('pthread_setspecific( teb_key, teb );') < child.index('startup_info_size = server_init_process_child(') < child.index('unix_init_startup_info();') < child.index('ios_cs2_observe_current_start(')
+assert child.index('teb->Peb = child_peb;') < child.index('pthread_setspecific( teb_key, teb );') < child.index('status=server_init_process_child(') < child.index('unix_init_startup_info();') < child.index('ios_cs2_observe_current_start(')
 assert child.count('ios_cs2_observe_current_start(') == 2
 env = body((ROOT / 'build/ntdll-unix/env_ios.c').read_text(), 'static void init_peb(')
 assert env.index('PEB *peb = NtCurrentTeb()->Peb;') < env.index('peb->ProcessParameters          = params;')
