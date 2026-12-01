@@ -13,7 +13,7 @@ permissions:
   contents: write
 
 concurrency:
-  group: publish-ipa-09aac608
+  group: publish-ipa-665b797c
   cancel-in-progress: false
 
 jobs:
@@ -22,15 +22,15 @@ jobs:
     timeout-minutes: 10
     env:
       GH_TOKEN: ${{ github.token }}
-      SOURCE_REVISION: 09aac6089169807be10f003b98fce47ae19c89f6
-      SOURCE_RUN: '46620556787'
-      CHECKS_RUN: '46620551387'
-      SOURCE_UUID: 519280BB-75A8-3547-B73D-504EC49502BE
-      SOURCE_ARCHIVE_SHA256: 205ed17ddf5a540fb8f729a2a90277a51a4fd20b23c306101069465a07763444
-      SOURCE_ARTIFACT_ID: '15473704452'
-      SYMBOL_ARTIFACT_ID: '15473404442'
-      SYMBOL_ARCHIVE_SHA256: 61ded6a88d53268077a5c6a1a470879a112232cf02daea0b4ba8716d26fdde94
-      RELEASE_TAG: ipa-09aac608
+      SOURCE_REVISION: 665b797c2823cbd22d9b209499b76e13f4b70c91
+      SOURCE_RUN: '46748106187'
+      CHECKS_RUN: '46748099363'
+      SOURCE_UUID: E59A8D33-CA84-3B35-86F0-FC218654C416
+      SOURCE_ARCHIVE_SHA256: c688b2e73012bf8732f0baeb0c3e4c72313c2c3f4a272565062f6c6ec5edf71d
+      SOURCE_ARTIFACT_ID: '15545445593'
+      SYMBOL_ARTIFACT_ID: '15543427415'
+      SYMBOL_ARCHIVE_SHA256: c0a6dc32da4b62d27c473668956455f4d9014203995d4a02be7cbd301b5678a6
+      RELEASE_TAG: ipa-665b797c
     steps:
       - name: Require the exact successful build and artifact
         run: |
@@ -71,7 +71,7 @@ jobs:
           PY
       - uses: actions/checkout@v4
         with:
-          ref: 09aac6089169807be10f003b98fce47ae19c89f6
+          ref: 665b797c2823cbd22d9b209499b76e13f4b70c91
           persist-credentials: false
       - uses: actions/checkout@v4
         with:
@@ -153,34 +153,32 @@ jobs:
       - name: Publish the same IPA as a stable prerelease asset
         run: |
           cat > "$RUNNER_TEMP/ipa-release-notes.txt" <<'NOTES'
-          Madeira reusable child-process socket lifetimes
+          Madeira fixed-width WoW64 address-wait candidate
 
-          App source: 09aac6089169807be10f003b98fce47ae19c89f6
-          Native UUID: 519280BB-75A8-3547-B73D-504EC49502BE
+          App source: 665b797c2823cbd22d9b209499b76e13f4b70c91
+          Native UUID: E59A8D33-CA84-3B35-86F0-FC218654C416
           IPA SHA256: __BUILT_IPA_SHA256__
-          Build: https://github.com/letsdothisagainx/Madeira/actions/runs/46620556787
-          Linux/macOS/iPhone SDK regressions: https://github.com/letsdothisagainx/Madeira/actions/runs/46620551387
-          Matching symbols: Madeira-native-symbols:46620556787
+          Build: https://github.com/letsdothisagainx/Madeira/actions/runs/46748106187
+          Linux/macOS/iPhone SDK checks: https://github.com/letsdothisagainx/Madeira/actions/runs/46748099363
+          Matching symbols: Madeira-native-symbols:46748106187
 
-          Corrects Run34's confirmed cumulative socket exhaustion. The old64-entry append counter never reused retired slots, silently continued after overflow, allowed unbounded scans and sent misses to the session. The new registry retains64 child slots plus a separately identified session slot, reuses only closed/unpinned lifetimes, publishes initialized entries under synchronization, and validates owner plus an independent socket generation. Bootstrap request/child-token identity works before a native observation lease exists; actual PID/TID and native lease bind only after init_first_thread. New Wine threads resolve their validated owner/lease/PID. Unknown/retired children cannot inherit session socket/state.
+          Run35 browser main0090 remains in an infinite owners-halfword wait while the existing aligned-word census reports2: one queued writer, no owner. No new App730 GameAction, DirectX execution or CS2 process start is observed. The socket fix is active with16 registrations,7 reuses, no failures and peak9; it is preserved. Historical game logs and the nonoverlapping system report are not current progress or a current host crash.
 
-          The escaping BOOL pointer API is replaced by lifetime-checked reads/marks. An exclusive exit claim and one-shot unregistered-bootstrap identity protect duplicate and delayed cleanup. Master I/O pins its lifetime without holding the registry lock across server I/O. Retirement shuts down its own endpoint to wake pending operations; the final pin closes it exactly once before slot reuse. Ambiguous native close errors quarantine metadata rather than retrying a reused descriptor. Fault-side liveness remains bounded and lock-free.
+          Corrects a source-confirmed mixed-architecture queue contract: i386's privateF00D query is rejected by WoW64, selecting a private32-bit queue, while ARM64/EC use the native shared table. A waker on the other table cannot find that node. The exact CEF waker route was not captured, so this is a corrective startup candidate, not a claim that the phone's specific hang has been resolved.
 
-          Registration failure returns NTSTATUS before receive_fd. The loader restores saved bootstrap globals and releases the boot lock; unregistered endpoint cleanup makes real server EOF observable and lets the existing startup-abort path wake parent waiters. Registered and unregistered cleanup remain separate, with existing memory quiescence/quarantine intact. Duplicated resources from failed spawn attempts are closed only by their owning attempt. No installer success, wake or DLL registration is fabricated.
+          i386's actual RtlWaitOnAddress/WakeAddressSingle/All now forward a versioned64-byte operation through the real ARM64 WoW64 dispatcher. Embedded addresses are translated once and the native consumer checks the current live window and complete span. Native-layout nodes use the same existing table as ARM64/EC. No64-bit intrusive-list pointer is handed to32-bit code. FIFO selection, comparison widths, original timeout/status, pending-alert semantics and the required stack-node unlink/join are preserved. Existing lease-bound native cancellation can remove the node before this thread exits; a valid wait reaches that checkpoint even after its process window retires. Native wake senders without a Wine TEB decline PE observation while the real target alert continues. No forced unlock, synthetic success, periodic wake, infinite-wait polling or automatic restart is introduced.
 
-          The scoped related-registry audit also fixes FD-cache append-only allocation and prevents an uncached fallback from becoming shared cross-process state. Cache reuse remains gated by existing quiescent release and is tied to socket generations. The image-identity registry's existing released-slot reuse is unchanged.
+          The existing first browser-stall capture no longer needs a first visible frame: it can use a producer-recorded stale UI-main wait during a launch, retaining the same sampler ceiling and incident budget. It records guest caller/lock versus native queue/entry identity, the SRW word already observed by acquisition with its separate timestamp, selected native/EC wakes, and actual native kernel-wake return/errno/known/issued. Selection metadata is copied under the existing queue lock and emitted afterward; no extra guest payload read, protection change, suspension loop, symbol work or persistence is added there. Observation gaps remain explicit. Phone overhead is unmeasured; the new normal guest32 bridge adds a syscall.
 
-          Bounded transition records expose request/lifetime/generation, optional native lease, registration/handshake/failure/retirement, occupancy/peak/reuse/refusal/close counters and unavailable snapshots. Separate3KiB native first/recent startup failures and first/latest run-summary entries survive routine rotation without consuming graphics failure retention. No new broad sampler, guest payload read, suspension loop or diagnostic filesystem I/O under registry/VM locks. Phone timing and allocator overhead remain unmeasured.
+          Normal validation exercises the actual staged guest producer, WoW64 conversion, native queue and native/EC wake consumers, plus full native NtAlert/NtWait and the OS primitives. The old private fallback misses a native wake and reaches a real finite timeout. New paths cover mixed routes, before/after park, FIFO single/all, sizes/status, shared/exclusive release with a queued writer, ABI/window rejection and cancellation unlink, retired-window entry, and a native sender without a TEB. The separate lifetime fixture is invoked with --normal-only; delivery excludes its historical intentional failure baseline. No claim of playable CS2 follows from these checks.
 
-          Validation: the actual frozen old function silently refuses336/400 sequential registrations without executing its unsafe lookup. Production registry/registration/resolve/bind/child-handshake and checked loader caller run on owned sockets/SCM_RIGHTS with controlled Wine request/native-lease adapters:400 sequential and800 concurrent lifetimes,1268 exact owned closes, stable root/sibling routing, real64-child exhaustion and clean failure/EOF, address/descriptor reuse, stale/duplicate cleanup, pinned retirement, one-shot bootstrap identity, separate flags and FD-cache reuse. Existing counted-path, architecture, child reconstruction, loader/WOW64, native cancellation, recorder/privacy/rotation/current-prior/final-ZIP checks remain. No deliberate crash/fault/protected-page/revocation/cross-page experiment or captured instruction execution is used.
+          Build gates force and verify the real i386 sync/loader and native ARM64 WoW64 system/process objects. Final initialized ABI exports, actual object-to-linked wait/wake/forwarder code, native dispatcher symbols, source hashes, installation identity, JIT768/384, alias/loader/WOW64 and other required provenance must pass before publication. Matching native dSYM UUID is retained and checked. Publication verifies the immutable built artifact and an unauthenticated byte-for-byte download.
 
-          Run34 reached8 successful registrations and55 child master closes before request65 blocked. It did not start CS2; current manifest build27045800 is recorded. Historical DirectX results and nonoverlapping MetricKit reports are not current outcomes. This fixes a demonstrated startup mechanism, not the older gameplay kernel stall, visual corruption, memory-headroom shortage or physical-controller delivery.
+          Preserved: installed prefix/accounts/game files/configuration/bundle identity/entitlements/install-over; process sockets, counted-path and architecture selection, numeric timestamps and owned TLS/environment; loader/WaitOnAddress cleanup, native lifetimes, launch/input/recovery/QoS, TSO/STLR, memory/alias/quarantine and the32MiB fresh-private cap;1152MiB JIT split768/384. No controller or graphics settings are changed.
 
-          Preserved: installation/prefix/accounts/game files/configuration/bundle com.willfaust.madeora/entitlements; counted-path and selected-builtin ownership/architecture behavior; numeric recorder timestamps/owned TLS/environment; launch/input, TSO/STLR/recovery/QoS, alias/loader/i386/WOW64, memory reserve/fresh-private cap;1152MiB JIT split768/384.
+          On iPhone, install over Madeira and launch CS2 normally. Check whether the real Steam browser becomes responsive, Steam processes the launch, genuine prerequisites complete, and a CS2 process starts. If blocked, use Export Run and share its single ZIP. The remaining exact synchronization question is whether this live node is selected/alerted or its object/signaller lifetime changes. Steam login, prerequisite completion, old winhttp transition, sustained remote frames, graphics and physical movement/aim/buttons remain unverified.
 
-          Install over Madeira through the established iPhone workflow and launch CS2 normally. The next phone run must confirm helpers progress beyond64 cumulative registrations with bounded live occupancy, genuine prerequisite completion and CS2 startup. Sustained responsive remote gameplay, graphics and physically observed movement/aim/buttons remain unverified. If blocked, tap Export Run and share the single ZIP.
-
-          Details: https://github.com/letsdothisagainx/Madeira/blob/09aac6089169807be10f003b98fce47ae19c89f6/docs/cs2-run34-process-socket-lifetimes.md
+          Details: https://github.com/letsdothisagainx/Madeira/blob/665b797c2823cbd22d9b209499b76e13f4b70c91/docs/cs2-run35-wow64-address-wait-bridge.md
           NOTES
           python3 - <<'PY_NOTES'
           import os
@@ -189,9 +187,9 @@ jobs:
           p.write_text(p.read_text().replace('__BUILT_IPA_SHA256__', os.environ['SOURCE_IPA_SHA256']))
           PY_NOTES
           if gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            gh release edit "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --title 'Madeira 09aac608 - reusable process socket lifetime correction' --notes-file "$RUNNER_TEMP/ipa-release-notes.txt"
+            gh release edit "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --title 'Madeira 665b797c - fixed-width WoW64 address-wait candidate' --notes-file "$RUNNER_TEMP/ipa-release-notes.txt"
           else
-            gh release create "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --title 'Madeira 09aac608 - reusable process socket lifetime correction' --notes-file "$RUNNER_TEMP/ipa-release-notes.txt" --draft --prerelease
+            gh release create "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --title 'Madeira 665b797c - fixed-width WoW64 address-wait candidate' --notes-file "$RUNNER_TEMP/ipa-release-notes.txt" --draft --prerelease
           fi
           gh release upload "$RELEASE_TAG" release-output/Madeira.ipa release-output/SHA256SUMS release-output/recovery-package.json release-output/run-evidence-package.json release-output/native-symbols.json --repo "$GITHUB_REPOSITORY" --clobber
           gh release edit "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --draft=false --prerelease --latest=false
