@@ -45,6 +45,7 @@ jobs:
           python3 tests/host/check-loader-thread-cleanup.py
           python3 tests/host/check-loader-wow64.py
           python3 tests/host/check-process-machine-selection.py
+          python3 tests/host/check-launch-exit-containment.py
           python3 tests/host/check-registration-program-behavior.py
           python3 tests/host/check-native-registration-tools.py
           python3 tests/host/check-system-program-build.py

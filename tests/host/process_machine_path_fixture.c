@@ -78,7 +78,7 @@ static enum loadorder get_load_order(const UNICODE_STRING*n){(void)n;return orde
 static _Thread_local struct ios_process_path *ios_path_resolution;
 static const WCHAR unix_prefixW[]={'\\','?','?','\\','u','n','i','x'};
 static NTSTATUS find_drive_nt_root(char *unix_name,unsigned len,WCHAR **out,unsigned disposition){(void)len;(void)disposition;*out=NULL;if(lookup_failure)return lookup_failure;if(!rewrite_mode)return 0;char b[1400];snprintf(b,sizeof(b),"\\??\\Z:%s",unix_name);for(unsigned i=6;b[i];i++)if(b[i]=='/')b[i]='\\';*out=from_ascii(b);return *out?0:STATUS_NO_MEMORY;}
-static NTSTATUS nt_to_unix_file_name(OBJECT_ATTRIBUTES*a,UNICODE_STRING*n,char**out,unsigned d,BOOL r){(void)n;(void)d;(void)r;if(lookup_failure)return lookup_failure;const WCHAR*p=a->ObjectName->Buffer;unsigned len=a->ObjectName->Length/2;if(len>6 && !uncmp(p,u"\\??\\Z:",6)){*out=malloc(len-6+1);if(!*out)return STATUS_NO_MEMORY;for(unsigned i=6;i<len;i++)(*out)[i-6]=p[i]=='\\'?'/':p[i];(*out)[len-6]=0;return 0;}if(len>15 && !uncmp(p,u"\\??\\C:\\windows\\",15)){*out=strdup(original_file);return *out?0:STATUS_NO_MEMORY;}return STATUS_OBJECT_NAME_NOT_FOUND;}
+static NTSTATUS nt_to_unix_file_name(OBJECT_ATTRIBUTES*a,UNICODE_STRING*n,char**out,unsigned d,BOOL r){(void)n;(void)d;(void)r;if(lookup_failure)return lookup_failure;const WCHAR*p=a->ObjectName->Buffer;unsigned len=a->ObjectName->Length/2;if(len>6 && !uncmp(p,u"\\??\\Z:",6)){*out=malloc(len-6+1);if(!*out)return STATUS_NO_MEMORY;for(unsigned i=6;i<len;i++)(*out)[i-6]=p[i]=='\\'?'/':p[i];(*out)[len-6]=0;return 0;}if(len>6 && !uncmp(p,u"\\??\\C:",6)){*out=strdup(original_file);return *out?0:STATUS_NO_MEMORY;}return STATUS_OBJECT_NAME_NOT_FOUND;}
 static void remove_trailing_backslash(OBJECT_ATTRIBUTES*a,UNICODE_STRING*n){(void)a;(void)n;}
 static NTSTATUS unix_to_nt_file_name(const char*p,WCHAR**out,unsigned d){(void)d;char b[1400];snprintf(b,sizeof(b),"\\??\\unix%s",p);*out=from_ascii(b);return *out?0:STATUS_NO_MEMORY;}
 static void NtClose(HANDLE h){assert(h);assert(close((int)(intptr_t)h-1)==0);closed++;}
@@ -115,7 +115,7 @@ static RTL_USER_PROCESS_PARAMETERS ordinary_params(void){
  return p;
 }
 static void run(unsigned original,unsigned requested,unsigned hybrid,unsigned managed,unsigned builtin,const WCHAR*name,unsigned expected,unsigned wanted){
- struct pe_image_info on_disk={original,hybrid,managed,builtin,2,2};int original_fd=open(original_file,O_WRONLY|O_CREAT|O_TRUNC,0600);assert(original_fd>=0 && write(original_fd,&on_disk,sizeof(on_disk))==sizeof(on_disk));close(original_fd);UNICODE_STRING path,nt;init_unicode_string(&path,name);init_unicode_string(&nt,uclone(name));
+ struct pe_image_info on_disk={original,hybrid,managed,builtin,2,2};int original_fd=open(original_file,O_WRONLY|O_CREAT|O_TRUNC,0600);assert(original_fd>=0 && write(original_fd,&on_disk,sizeof(on_disk))==sizeof(on_disk));close(original_fd);UNICODE_STRING path,nt;size_t bytes=ulen(name)*sizeof(WCHAR);WCHAR counted[bytes/sizeof(WCHAR)];memcpy(counted,name,bytes);assert(decode_image_attribute(counted,bytes,&path)==STATUS_SUCCESS);init_unicode_string(&nt,uclone(name));
  OBJECT_ATTRIBUTES attr={&path,0};char *unix_name=strdup(original_file);HANDLE handle;struct pe_image_info dummy;assert(metadata_open(original_file,&handle,&dummy)==0);HANDLE old_handle=handle;WCHAR*old_name=nt.Buffer;char*old_unix=unix_name;
  struct pe_image_info info={original,hybrid,managed,builtin,2,2};unsigned branch=99;struct ios_process_path observation={0};unsigned status=select_image(&attr,&nt,&unix_name,&handle,&info,requested,&branch,&observation);assert(status==expected);
  if(status){assert(handle==old_handle && nt.Buffer==old_name && unix_name==old_unix && attr.ObjectName==&path && info.machine==original);}
@@ -137,12 +137,17 @@ static void run(unsigned original,unsigned requested,unsigned hybrid,unsigned ma
  NtClose(handle);free(nt.Buffer);free(unix_name);clear_allocations();
 }
 int main(int argc,char**argv){assert(argc==2);snprintf(root,sizeof(root),"%s",argv[1]);snprintf(original_file,sizeof(original_file),"%s/original.exe",root);const WCHAR*system=u"\\??\\C:\\windows\\system32\\regsvr32.exe";
-#ifdef BASELINE
+#ifdef ATTRIBUTE_BASELINE
+ run(0xaa64,0xaa64,0,0,1,system,STATUS_INVALID_PARAMETER,0);
+ puts("BASELINE c5adaa56: actual PS_ATTRIBUTE_IMAGE_NAME decoder leaves MaximumLength=0; ordinary KEEP launch rejects c000000d");return 0;
+#elif defined(BASELINE)
  run(0xaa64,0x8664,0,0,1,system,0,0x8664);return 0;
 #else
  for(rewrite_mode=0;rewrite_mode<2;rewrite_mode++){
   run(0xaa64,0x8664,0,0,1,system,0,0x8664);run(0xaa64,0x14c,0,0,1,system,0,0x14c);run(0x8664,0xaa64,1,0,1,system,0,0xaa64);
-  run(0xaa64,0xaa64,0,0,1,system,0,0xaa64);run(0xaa64,0,0,0,1,system,0,0xaa64);run(0x14c,0x14c,0,0,1,system,0,0x14c);
+  run(0xaa64,0xaa64,0,0,1,system,0,0xaa64);
+  run(0x14c,0x14c,0,0,0,u"\\??\\C:\\Program Files (x86)\\Steam\\steam.exe",0,0x14c);
+  run(0xaa64,0xaa64,0,0,1,u"\\??\\C:\\windows\\system32\\services.exe",0,0xaa64);run(0xaa64,0,0,0,1,system,0,0xaa64);run(0x14c,0x14c,0,0,1,system,0,0x14c);
   run(0xaa64,0x8664,1,0,0,system,0,0xaa64);run(0x14c,0x14c,0,1,0,system,0,0x14c);
   run(0xaa64,0x14c,0,0,0,system,STATUS_NOT_SUPPORTED,0);run(0xaa64,0x14c,0,0,1,u"\\??\\C:\\games\\regsvr32.exe",STATUS_NOT_SUPPORTED,0);run(0xaa64,0x14c,0,0,1,u"\\??\\C:\\windows\\system32\\..\\regsvr32.exe",STATUS_NOT_SUPPORTED,0);
   order=LO_NATIVE;run(0xaa64,0x14c,0,0,1,system,STATUS_NOT_SUPPORTED,0);order=LO_DISABLED;run(0xaa64,0xaa64,0,0,1,system,STATUS_DLL_NOT_FOUND,0);order=LO_BUILTIN_NATIVE;run(0xaa64,0x14c,0,0,1,system,0,0x14c);order=LO_DEFAULT;
@@ -153,9 +158,28 @@ int main(int argc,char**argv){assert(argc==2);snprintf(root,sizeof(root),"%s",ar
   // The first two allocations belong to caller fixture setup; later wire/child allocations are tested separately.
   for(unsigned n=3;n<=(rewrite_mode?7:6);n++){allocation_calls=0;fail_at=n;run(0xaa64,0x8664,0,0,1,system,STATUS_NO_MEMORY,0);fail_at=0;} (void)total;
  }
+ char *debug=strdup("WINEDEBUG=err+all");assert(ios_copy_child_debug_environment(debug)==0);free(debug);assert(!strcmp(getenv("WINEDEBUG"),"err+all"));assert(ios_copy_child_debug_environment("OTHER=x")==STATUS_INVALID_PARAMETER && !strcmp(getenv("WINEDEBUG"),"err+all"));unsetenv("WINEDEBUG");clear_allocations();
+ UNICODE_STRING attribute={0};WCHAR exact[8]={'\\','?','?','\\','t','e','s','t'};
+ assert(decode_image_attribute(exact,sizeof(exact),&attribute)==0 && attribute.MaximumLength==sizeof(exact) && attribute.Length==sizeof(exact));
+ UNICODE_STRING unchanged=attribute;
+ size_t invalid_sizes[]={0,1,7,9,65534,65535,65536,(size_t)-1};
+ for(unsigned n=0;n<ARRAY_SIZE(invalid_sizes);n++)assert(decode_image_attribute(exact,invalid_sizes[n],&attribute)==STATUS_INVALID_PARAMETER && !memcmp(&attribute,&unchanged,sizeof(attribute)));
+ assert(decode_image_attribute(NULL,sizeof(exact),&attribute)==STATUS_INVALID_PARAMETER);
+ WCHAR embedded[8]={'\\','?','?',0,'t','e','s','t'};assert(decode_image_attribute(embedded,sizeof(embedded),&attribute)==STATUS_INVALID_PARAMETER);
+ // Real Wine name lookup may leave the borrowed counted view or publish an owned rewrite.
+ for(rewrite_mode=0;rewrite_mode<2;rewrite_mode++){
+  WCHAR *owned=NULL;assert(unix_to_nt_file_name(original_file,&owned,FILE_OPEN)==0);
+  size_t n=ulen(owned)*sizeof(WCHAR);WCHAR counted[n/sizeof(WCHAR)];memcpy(counted,owned,n);free(owned);
+  assert(decode_image_attribute(counted,n,&attribute)==0);OBJECT_ATTRIBUTES a={&attribute,0};UNICODE_STRING replacement={0};char *u=NULL;
+  assert(get_nt_and_unix_names(&a,&replacement,&u,FILE_OPEN,FALSE)==0);
+  assert((rewrite_mode && a.ObjectName==&replacement && replacement.Buffer) || (!rewrite_mode && a.ObjectName==&attribute && !replacement.Buffer));
+  UNICODE_STRING saved={0};assert(ios_copy_process_name(a.ObjectName,&saved)==0 && saved.MaximumLength==saved.Length+sizeof(WCHAR) && !saved.Buffer[saved.Length/sizeof(WCHAR)]);
+  free(saved.Buffer);free(replacement.Buffer);free(u);clear_allocations();
+ }
+ rewrite_mode=0;
  RTL_USER_PROCESS_PARAMETERS params=ordinary_params();struct pe_image_info pe={0};UNICODE_STRING valid;init_unicode_string(&valid,system);DWORD wire_size=0;allocation_calls=0;fail_at=1;assert(!create_startup_info(&valid,0,&params,&pe,&wire_size));fail_at=0;clear_allocations();
  WCHAR *src=(WCHAR*)system,buffer[128],*dst=buffer;UNICODE_STRING child={0},dos={0};allocation_calls=0;fail_at=1;assert(copy_dos_path_string(&src,&dst,&dos,&child,24)==STATUS_NO_MEMORY && src==system && dst==buffer && !child.Buffer);fail_at=0;clear_allocations();
  UNICODE_STRING invalid={3,3,(WCHAR*)system};UNICODE_STRING copy={0};assert(ios_copy_process_name(&invalid,&copy)==STATUS_INVALID_PARAMETER && !copy.Buffer);invalid.Length=10;invalid.MaximumLength=8;assert(ios_copy_process_name(&invalid,&copy)==STATUS_INVALID_PARAMETER);invalid.Buffer=NULL;assert(ios_copy_process_name(&invalid,&copy)==STATUS_INVALID_PARAMETER);
- puts("PASS real Wine optional-output resolution -> actual selector -> actual startup serialization -> actual child NT reconstruction -> actual load_main_exe/open_main_image on owned files; no rewrite/rewrite, every required ABI, transactional allocation/lookup failure and exact cleanup");
+ puts("PASS real Wine optional-output resolution -> actual attribute decoder -> actual selector -> actual startup serialization -> actual child NT reconstruction -> actual load_main_exe/open_main_image on owned files; no rewrite/rewrite, every required ABI, transactional allocation/lookup failure and exact cleanup");
 #endif
 }

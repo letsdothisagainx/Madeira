@@ -18,6 +18,19 @@ static int ios_process_name_valid(const UNICODE_STRING *name)
     for(unsigned i=0;i<name->Length/sizeof(WCHAR);i++)if(!name->Buffer[i])return 0;
     return 1;
 }
+/* PS_ATTRIBUTE_IMAGE_NAME supplies exactly Size readable bytes, not a NUL or
+ * spare capacity. Validate before narrowing SIZE_T, and publish a borrowed
+ * counted view only after validation. Owned copies add their own terminator. */
+static NTSTATUS ios_process_name_from_attribute(const void *buffer, size_t bytes, UNICODE_STRING *view)
+{
+    UNICODE_STRING name;
+    if(!view || !buffer || bytes<4*sizeof(WCHAR) || bytes%sizeof(WCHAR) ||
+       bytes>65535-sizeof(WCHAR))return STATUS_INVALID_PARAMETER;
+    name.Buffer=(WCHAR *)buffer;name.Length=bytes;name.MaximumLength=bytes;
+    if(!ios_process_name_valid(&name))return STATUS_INVALID_PARAMETER;
+    *view=name;
+    return STATUS_SUCCESS;
+}
 static uint64_t ios_process_path_hash(const void *data,unsigned bytes)
 {
     const unsigned char *p=data;uint64_t h=1469598103934665603ull;

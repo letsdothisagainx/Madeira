@@ -684,6 +684,17 @@ static void *ios_child_thread_entry( void *arg )
 }
 #endif
 
+#ifdef WINE_IOS
+/* iOS children share libc's environment with their creator. putenv would
+ * retain the allocation which NtCreateUserProcess frees at done:. */
+static NTSTATUS ios_copy_child_debug_environment(const char *entry)
+{
+    if(!entry)return STATUS_SUCCESS;
+    if(strncmp(entry,"WINEDEBUG=",10))return STATUS_INVALID_PARAMETER;
+    return setenv("WINEDEBUG",entry+10,1) ? STATUS_NO_MEMORY : STATUS_SUCCESS;
+}
+#endif
+
 static NTSTATUS spawn_process( const RTL_USER_PROCESS_PARAMETERS *params, int socketfd,
                                int unixdir, char *winedebug, const struct pe_image_info *pe_info, USHORT effective_machine, unsigned child_pid, const void *arch_context )
 {
@@ -694,6 +705,8 @@ static NTSTATUS spawn_process( const RTL_USER_PROCESS_PARAMETERS *params, int so
     pthread_t child_thread;
     int ret, argc;
 
+    NTSTATUS environment_status=ios_copy_child_debug_environment(winedebug);
+    if(environment_status)return environment_status;
     argv = build_argv( &params->CommandLine, 2 );
     if (!argv) return STATUS_NO_MEMORY;
 
@@ -725,8 +738,6 @@ static NTSTATUS spawn_process( const RTL_USER_PROCESS_PARAMETERS *params, int so
             creator && creator->Peb && creator->Peb->ProcessParameters ?
                 &creator->Peb->ProcessParameters->ImagePathName : NULL );
     }
-
-    if (winedebug) putenv( winedebug );
 
     ERR("spawn_process: creating child thread for %s (fd=%d, unixdir=%d, dup_unixdir=%d)\n",
         madeira_debugstr_cmdline_us(&params->CommandLine), socketfd, unixdir, args->unixdir);
@@ -1778,8 +1789,9 @@ NTSTATUS WINAPI NtCreateUserProcess( HANDLE *process_handle_ptr, HANDLE *thread_
             debug = ps_attr->Attributes[i].ValuePtr;
             break;
         case PS_ATTRIBUTE_IMAGE_NAME:
-            path.Length = ps_attr->Attributes[i].Size;
-            path.Buffer = ps_attr->Attributes[i].ValuePtr;
+            status=ios_process_name_from_attribute(ps_attr->Attributes[i].ValuePtr,
+                                                  ps_attr->Attributes[i].Size,&path);
+            if(status)return status;
             break;
         case PS_ATTRIBUTE_TOKEN:
             token = ps_attr->Attributes[i].ValuePtr;

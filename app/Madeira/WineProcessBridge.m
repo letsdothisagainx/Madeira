@@ -1442,6 +1442,13 @@ static int madeira_wait_steam_handoff(int initial_status) {
     return status;
 }
 
+static void madeira_clear_wine_thread_teb(void)
+{
+    extern pthread_key_t ios_teb_tls_key;
+    extern int ios_teb_tls_key_created;
+    if(ios_teb_tls_key_created)pthread_setspecific(ios_teb_tls_key,NULL);
+}
+
 static void *wine_process_thread(void *arg) {
     @autoreleasepool {
         /* Perf: the guest main thread runs ON this pthread. Promote to
@@ -2727,18 +2734,9 @@ static void *wine_process_thread(void *arg) {
 
         dprintf(STDERR_FILENO, "[WineProc] Wine process thread finished cleanly\n");
 
-        // Steam S0: this thread's TEB was mirrored into pthread TSD slot
-        // 275 (FEX's hardcoded 0x898) which we don't own via
-        // pthread_key_create. Returning from a pthread runs foreign key
-        // destructors on whatever's in the slot -> objc_release(TEB)
-        // crash wedged the app after every net-test run. Clear it, same
-        // as ntdll's pthread_exit_wrapper does for Wine worker threads.
-        {
-            uintptr_t tsd_base;
-            __asm__ volatile("mrs %0, TPIDRRO_EL0" : "=r"(tsd_base));
-            tsd_base &= ~7ULL;
-            *(void **)(tsd_base + 275 * 8) = NULL;
-        }
+        /* The native layer publishes its dynamically allocated key. Slot275
+         * belongs to an unrelated Apple client and must never be cleared. */
+        madeira_clear_wine_thread_teb();
     }
     return NULL;
 }

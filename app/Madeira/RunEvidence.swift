@@ -97,6 +97,8 @@ struct RunLogSource {
 /// Wire addresses are strings to preserve all 64 bits in JSON consumers.
 enum RunEvidenceSchema {
     static let version = "madeira-evidence-v1"
+    // v1 additive timing: receivedUnixSeconds + monotonic calibration are authoritative.
+    // Legacy ISO8601 fields remain nullable; preceding-run files are copied unchanged.
     static let recordBytes = 48 * 8
     static let perRunLimit = 16 << 20
     static let channels = ["timeline", "thread-frame-memory", "memory-access", "vm-operations", "graphics-errors", "resource-failures", "input-path", "launch-progress"]
@@ -512,7 +514,7 @@ final class RunEvidenceStore {
                 requests[i].merge(update){_,new in new}
             } else {requests.append(row)}
         } else if event=="prerequisite-exit" {
-            var row=compact(value,["sequence","captureNS","receivedMonotonicNS","receivedUTC","source"])
+            var row=compact(value,["sequence","captureNS","receivedMonotonicNS","receivedUnixSeconds","receivedUTC","source"])
             let fields=value["fields"] as? [String:String] ?? [:]
             for key in ["pid","status","attempt","duration-ms","t-ms"] {if let v=fields[key]{row[key]=v}}
             exits.append(row)
@@ -587,7 +589,7 @@ final class RunEvidenceStore {
         sequence += 1
         let now = RunEvidenceSchema.mono()
         var row = values; if channel=="graphics-errors" || channel=="resource-failures" {row["memorySnapshotSequence"]=lastMemorySequence>0 ? String(lastMemorySequence) : NSNull();row["memoryReference"]="latest-utility-queue-host-app-sample; not-atomic-with-request"}; row["schema"] = RunEvidenceSchema.version; row["runID"] = runID; row["sequence"] = String(sequence)
-        row["receivedMonotonicNS"] = String(now); row["clock"] = "CLOCK_MONOTONIC"; row["receivedUTC"] = ISO8601DateFormatter().string(from: Date())
+        row["receivedMonotonicNS"] = String(now); row["clock"] = "CLOCK_MONOTONIC"; row["receivedUnixSeconds"] = Date().timeIntervalSince1970; row["receivedUTC"] = NSNull(); row["wallTimeEncoding"] = "unix-seconds; legacy-ISO8601-field-unavailable"
         guard var data = try? RunEvidenceSchema.json(row), data.count < 16 << 10 else { dropped += 1; return }
         data.append(10)
         var f=files[channel] ?? (0,0)
@@ -622,7 +624,7 @@ final class RunEvidenceStore {
         let a=RunEvidenceSchema.mono(), wall=Date(), b=RunEvidenceSchema.mono()
         anchors.append(((a+b)/2,wall.timeIntervalSince1970));if anchors.count>32 {anchors.removeFirst()}
         record("timeline",["event":"clock-calibration","reason":reason,"monotonicBeforeNS":String(a),"monotonicAfterNS":String(b),
-            "wallUTC":ISO8601DateFormatter().string(from:wall),"wallUnixSeconds":wall.timeIntervalSince1970,
+            "wallUTC":NSNull(),"wallUnixSeconds":wall.timeIntervalSince1970,
             "uncertaintyNSAtLeast":b>=a ? b-a : 0,"wallClockUncertainty":"system-wall-resolution-and-adjustments-not-bounded",
             "consoleClock":"console-wall; timestamp-retained-separately; arrival-is-not-packet-arrival"])
     }
@@ -1505,7 +1507,7 @@ final class RunEvidenceRecorder {
             for d in (payload.crashDiagnostics ?? []).prefix(8) {
                 crashes.append(["exceptionType":d.exceptionType as Any? ?? NSNull(),"exceptionCode":d.exceptionCode as Any? ?? NSNull(),"signal":d.signal as Any? ?? NSNull()])
             }
-            let report:[String:Any]=["schema":RunEvidenceSchema.version,"runID":self.store.runID,"source":"MetricKit-delivered-typed-summary","receiverBuildIdentity":self.store.reportReceiverIdentity(),"intervalOverlapsRecording":payload.timeStampEnd.timeIntervalSince1970>=self.store.startWallUnix && payload.timeStampBegin<=Date(),"intervalMatchMeaning":"interval-overlap-not-incident-or-build-match","receivedUTC":ISO8601DateFormatter().string(from:Date()),"beginUTC":ISO8601DateFormatter().string(from:payload.timeStampBegin),"endUTC":ISO8601DateFormatter().string(from:payload.timeStampEnd),"buildTimeMatch":"uncertain; system report may cover another run; build UUID not exposed by these typed fields","crashes":crashes,"hangDurationSeconds":(payload.hangDiagnostics ?? []).prefix(8).map{$0.hangDuration.converted(to:.seconds).value},"CPUExceptionCount":payload.cpuExceptionDiagnostics?.count as Any? ?? NSNull(),"diskWriteExceptionCount":payload.diskWriteExceptionDiagnostics?.count as Any? ?? NSNull(),"fullSystemPayload":"not-materialized: unbounded strings/stacks; typed supported fields only"]
+            let report:[String:Any]=["schema":RunEvidenceSchema.version,"runID":self.store.runID,"source":"MetricKit-delivered-typed-summary","receiverBuildIdentity":self.store.reportReceiverIdentity(),"intervalOverlapsRecording":payload.timeStampEnd.timeIntervalSince1970>=self.store.startWallUnix && payload.timeStampBegin<=Date(),"intervalMatchMeaning":"interval-overlap-not-incident-or-build-match","receivedUnixSeconds":Date().timeIntervalSince1970,"beginUnixSeconds":payload.timeStampBegin.timeIntervalSince1970,"endUnixSeconds":payload.timeStampEnd.timeIntervalSince1970,"receivedUTC":NSNull(),"beginUTC":NSNull(),"endUTC":NSNull(),"buildTimeMatch":"uncertain; system report may cover another run; build UUID not exposed by these typed fields","crashes":crashes,"hangDurationSeconds":(payload.hangDiagnostics ?? []).prefix(8).map{$0.hangDuration.converted(to:.seconds).value},"CPUExceptionCount":payload.cpuExceptionDiagnostics?.count as Any? ?? NSNull(),"diskWriteExceptionCount":payload.diskWriteExceptionDiagnostics?.count as Any? ?? NSNull(),"fullSystemPayload":"not-materialized: unbounded strings/stacks; typed supported fields only"]
             guard let encoded=try? RunEvidenceSchema.json(report),encoded.count<=1<<20 else { return }
             self.store.systemSummary(report)
         }
@@ -1513,7 +1515,7 @@ final class RunEvidenceRecorder {
     func metrics(_ payload:MXMetricPayload) {
         queue.async { [weak self] in
             guard let self else{return}
-            var r:[String:Any]=["event":"MetricKit-periodic-metrics-received","source":"system-delivered","beginUTC":ISO8601DateFormatter().string(from:payload.timeStampBegin),"endUTC":ISO8601DateFormatter().string(from:payload.timeStampEnd),"scope":"system-app-report-interval; attribution-to-run-uncertain"]
+            var r:[String:Any]=["event":"MetricKit-periodic-metrics-received","source":"system-delivered","beginUnixSeconds":payload.timeStampBegin.timeIntervalSince1970,"endUnixSeconds":payload.timeStampEnd.timeIntervalSince1970,"beginUTC":NSNull(),"endUTC":NSNull(),"scope":"system-app-report-interval; attribution-to-run-uncertain"]
             if let cpu=payload.cpuMetrics {r["cumulativeCPUSeconds"]=cpu.cumulativeCPUTime.converted(to:.seconds).value}
             if let memory=payload.memoryMetrics {r["peakMemoryBytes"]=memory.peakMemoryUsage.converted(to:.bytes).value}
             self.store.record("thread-frame-memory",r)

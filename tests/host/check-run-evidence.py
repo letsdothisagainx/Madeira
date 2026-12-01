@@ -59,6 +59,21 @@ func verify(_ ok:@autoclosure ()->Bool,_ file:StaticString=#file,_ line:Int=#lin
   let fixture=try JSONSerialization.jsonObject(with:Data(contentsOf:URL(fileURLWithPath:fixturePath))) as! [String:Any]
   RunEvidenceRecorder.start(documents:root.appendingPathComponent("parser-fixture"),bundle:[:])
   let recorder=RunEvidenceRecorder.shared!
+  // Ordinary unsuccessful helper exit; no crash, fault or guest instruction execution.
+  let failedHelper=Process();failedHelper.executableURL=URL(fileURLWithPath:"/bin/sh");failedHelper.arguments=["-c","exit 6"]
+  try failedHelper.run();failedHelper.waitUntilExit();try verify(failedHelper.terminationReason == .exit && failedHelper.terminationStatus==6)
+  try recorder.queue.sync {
+    recorder.store.record("timeline",["event":"fixture-unsuccessful-launch-return","status":failedHelper.terminationStatus])
+    recorder.store.calibration("fixture-after-ordinary-exit")
+    for _ in 0..<64 {recorder.store.record("thread-frame-memory",["event":"fixture-recording-after-guest-exit"])}
+    recorder.store.flush();try recorder.store.checkpoint()
+    let capture=try RunEvidenceStore.snapshotRun(recorder.store.directory,destination:root.appendingPathComponent("failed-launch-export"),hostRunning:true)
+    let lines=try String(contentsOf:capture["thread-frame-memory.jsonl"]!,encoding:.utf8).split(separator:"\n")
+    try verify(!lines.isEmpty)
+    for line in lines {let row=try JSONSerialization.jsonObject(with:Data(line.utf8)) as! [String:Any];try verify(row["receivedUnixSeconds"] is NSNumber && row["receivedUTC"] is NSNull && row["receivedMonotonicNS"] is String)}
+    recorder.store.record("timeline",["event":"fixture-orderly-session-stop","hostStillRunning":true]);try recorder.store.checkpoint()
+  }
+
   try recorder.queue.sync {
     let console=fixture["console"] as! [String],native=fixture["native"] as! [String]
     for (i,line) in console.enumerated(){recorder.observe(line,console:true,occurrence:"console-\(i)")}

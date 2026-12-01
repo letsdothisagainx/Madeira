@@ -19,11 +19,14 @@ protocol=(ROOT/'wine/include/wine/server_protocol.h').read_text()
 a=protocol.index('struct startup_info_data\n{');b=protocol.index('};',a)+2
 structure=protocol[a:b]
 fixture=ROOT/'tests/host/process_machine_path_fixture.c'
+def decoder(process):
+    case=process.split("        case PS_ATTRIBUTE_IMAGE_NAME:",1)[1].split("            break;",1)[0]
+    return "static NTSTATUS decode_image_attribute(const void *buffer,size_t bytes,UNICODE_STRING *out) {\nstruct {struct {size_t Size;void *ValuePtr;} Attributes[1];} attributes={{{bytes,(void *)buffer}}},*ps_attr=&attributes;\nsize_t i=0;NTSTATUS status=0;UNICODE_STRING path={0};\n"+case+"\n(void)status;*out=path;return STATUS_SUCCESS; }"
 def emit(process,environment,baseline=False):
-    out=[structure,function(file_source,'NTSTATUS get_nt_and_unix_names('),function(process,'static NTSTATUS ios_select_process_image(')]
+    out=[function(process,"static NTSTATUS ios_copy_child_debug_environment("),structure,function(file_source,'NTSTATUS get_nt_and_unix_names('),function(process,'static NTSTATUS ios_select_process_image(')]
     for sig in ('static inline const WCHAR *get_params_string(', 'static inline DWORD append_string(', 'static inline void copy_unicode_string(', 'static '+('void' if baseline else 'NTSTATUS')+' copy_dos_path_string(', 'void *create_startup_info('):out.append(function(environment,sig))
     out += [function(loader,'static NTSTATUS open_main_image('),function(loader,'NTSTATUS load_main_exe(')]
-    return '\n'.join(out)
+    return decoder(process)+'\n'+'\n'.join(out)
 with tempfile.TemporaryDirectory(prefix='process-machine-owned-files-') as td:
     t=Path(td);root=t/'bundle';root.mkdir()
     import struct
@@ -33,10 +36,18 @@ with tempfile.TemporaryDirectory(prefix='process-machine-owned-files-') as td:
     frozen=(ROOT/'tests/fixtures/run32-process-path-baseline.h').read_text()
     assert hashlib.sha256(frozen.encode()).hexdigest()=='c13eac9c6de386a93769e553bb43aeee99d0cc897f910a6fee7fd0fa4061cbc0'
     for baseline in (True,False):
-        (t/'actual_process_path.h').write_text((structure+'\n'+function(file_source,'NTSTATUS get_nt_and_unix_names(')+'\n'+frozen+'\n'+function(loader,'static NTSTATUS open_main_image(')+'\n'+function(loader,'NTSTATUS load_main_exe(')) if baseline else emit(source,env))
+        (t/'actual_process_path.h').write_text((decoder(source)+'\n'+structure+'\n'+function(file_source,'NTSTATUS get_nt_and_unix_names(')+'\n'+frozen+'\n'+function(loader,'static NTSTATUS open_main_image(')+'\n'+function(loader,'NTSTATUS load_main_exe(')) if baseline else emit(source,env))
         exe=t/('baseline' if baseline else 'corrected')
         subprocess.run([os.getenv('CC','cc'),'-std=gnu11','-Wall','-Wextra','-Wno-unused-function','-Wno-unused-parameter','-Wno-unused-variable','-Wno-misleading-indentation','-I'+str(ROOT/'build/ntdll-unix'),'-I'+str(t),*(['-DBASELINE'] if baseline else []),str(fixture),'-o',str(exe)],check=True)
         subprocess.run([str(exe),str(root)],check=True)
+    # Exact previous producer reproduces MaximumLength=0 before a KEEP launch.
+    old_case=(ROOT/"tests/fixtures/run33-image-attribute-baseline.h").read_text()
+    assert hashlib.sha256(old_case.encode()).hexdigest()=="11838baf6343167e344ad2dc042a4a20a66c961e887613339c2a4519d67c9d13"
+    old="        case PS_ATTRIBUTE_IMAGE_NAME:"+old_case+"            break;"
+    (t/"actual_process_path.h").write_text(emit(source,env).replace(decoder(source),decoder(old),1))
+    exe=t/"attribute-baseline"
+    subprocess.run([os.getenv("CC","cc"),"-std=gnu11","-Wno-unused-function","-Wno-unused-variable","-DATTRIBUTE_BASELINE","-I"+str(ROOT/"build/ntdll-unix"),"-I"+str(t),str(fixture),"-o",str(exe)],check=True)
+    subprocess.run([str(exe),str(root)],check=True)
 create=function(source,'NTSTATUS WINAPI NtCreateUserProcess(')
 assert create.index('get_pe_file_info(')<create.index('ios_select_process_image(')<create.index('create_startup_info(')<create.index('SERVER_START_REQ( new_process )')<create.index('spawn_process(')
 assert 'req->machine        = machine;' in create
