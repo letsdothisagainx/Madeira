@@ -76,12 +76,13 @@ static void madeira_wait_ui_initialize(void)
 static int madeira_wait_ui_thread(void){return 0;}
 static void madeira_wait_ui_initialize(void){}
 #endif
-static void madeira_wait_srw(const void *address,unsigned function,const void *caller)
+static void madeira_wait_srw(const void *address,unsigned function,const void *caller,unsigned word)
 {
     struct madeira_loader_wait_observation row={0};
     if(!madeira_loader_owned() && !madeira_wait_ui_thread())return;
     if(madeira_wait_ui_thread())row.flags=2;
     row.event=4;row.function=function;row.address=(ULONG_PTR)address;row.caller=(ULONG_PTR)caller;
+    row.flags|=1;row.width=4;row.observed_value=word;
     madeira_wait_send(&row);
 }
 #endif

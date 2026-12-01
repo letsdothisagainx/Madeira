@@ -17,6 +17,7 @@ trap 'exit 130' INT
 trap 'exit 143' TERM
 python3 "$ROOT/tools/build/stage-loader-wow64.py" apply --wine "$ROOT/wine" --backup "$BRIDGE_TMP/source"
 rm -f "$ROOT/wine/build-macos/dlls/wow64/aarch64-windows/process.o" \
+      "$ROOT/wine/build-macos/dlls/wow64/aarch64-windows/system.o" \
       "$ROOT/wine/build-macos/dlls/wow64/aarch64-windows/wow64.dll"
 # The i386 backend imports the native aarch64 wow64 DLL; it is not an i386
 # image or an ARM64EC DLL. Rebuild the actual producer, not a replacement API.

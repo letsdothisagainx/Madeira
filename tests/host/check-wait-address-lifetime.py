@@ -14,6 +14,7 @@ import re
 import shutil
 import subprocess
 import tempfile
+import sys
 
 ROOT = Path(__file__).resolve().parents[2]
 spec = importlib.util.spec_from_file_location('wait_address_lifetime', ROOT/'tools/build/stage-wait-address-lifetime.py')
@@ -119,7 +120,8 @@ with tempfile.TemporaryDirectory(prefix='madeira-wait-lifetime-') as directory:
     temp=Path(directory)
     helpers=original[original.index('struct futex_entry\n'):original.index('/***********************************************************************\n *           RtlWaitOnAddress', original.index('struct futex_entry\n'))]
     native_query='''\nstatic NTSTATUS NtQuerySystemInformation(SYSTEM_INFORMATION_CLASS c,void*p,ULONG n,ULONG*l){assert(c==0xf00d&&n==sizeof(void*));*(void**)p=futex_queues;if(l)*l=sizeof(void*);return 0;}\n'''
-    for fixed,source in ((0,original),(1,candidate)):
+    cases=((1,candidate),) if '--normal-only' in sys.argv else ((0,original),(1,candidate))
+    for fixed,source in cases:
         wait=function(source,'NTSTATUS WINAPI RtlWaitOnAddress(')
         for variant in (0,1):
             signature='void WINAPI RtlWakeAddressAll(' if variant else 'void WINAPI RtlWakeAddressSingle('

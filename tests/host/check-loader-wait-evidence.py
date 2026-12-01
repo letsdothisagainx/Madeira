@@ -97,11 +97,12 @@ static TEB t={(void*)0x7200310000,{(void*)0x98,(void*)0x214}};
 static unsigned md_ui_armed;
 static uint64_t ios_evidence_now(void){return 123456;}
 static uint64_t ios_wow_base_for_peb(void*p){return p==t.Peb?0x7200000000ull:0;}
+int ios_address_queue_valid(uintptr_t p){return p==0x12340000;}
 static uint64_t ios_thread_process_try_observation_lease(void*p,unsigned pid){return p==t.Peb&&pid==0x98?7:0;}
 static void pthread_threadid_np(void*p,uint64_t*out){(void)p;*out=6789;errno=EINVAL;}
 static int md_loader_host_pointer(uint64_t base,uint64_t p){return !p||(p>=base&&p-base<0x100000000ull);}
 '''
-native_body='\n'.join(function(server,s) for s in ['NTSTATUS ios_loader_wait_observe(','void ios_loader_alert_observe(','void ios_loader_alert_park('])
+native_body='\n'.join(function(server,s) for s in ['NTSTATUS ios_loader_wait_observe(','void ios_loader_alert_observe(','void ios_loader_alert_kernel(','void ios_loader_alert_park('])
 native_post=r'''
 int main(void){struct madeira_loader_wait_observation r={.size=96,.version=1,.event=1,.tid=0x214,.width=2,.abi=32,.address=0x7279924102ull};struct md_wait_state out;
  if(ios_loader_wait_observe(&r,96)!=0||md_wait_snapshot((uintptr_t)t.Peb,7,0x214,&out)!=1)return 2;
@@ -109,8 +110,13 @@ int main(void){struct madeira_loader_wait_observation r={.size=96,.version=1,.ev
  errno=EBADF;ios_loader_alert_park((void*)r.address,(void*)0x1234);if(errno!=EBADF)return 4;
  t.ClientId.UniqueThread=(void*)0x220;errno=EBADF;ios_loader_alert_observe(0x214,0,1);if(errno!=EBADF)return 5;
  if(md_wait_snapshot((uintptr_t)t.Peb,7,0x214,&out)!=1||out.alerts!=1||out.issued!=1||out.waker_tid!=0x220||out.kernel_entry!=0x1234)return 6;
+ errno=EBADF;ios_loader_alert_kernel(0x214,-1,EINVAL,1);if(errno!=EBADF)return 10;
+ if(md_wait_snapshot((uintptr_t)t.Peb,7,0x214,&out)!=1||!out.kernel_known||out.kernel_result!=-1||out.kernel_errno!=EINVAL)return 11;
  t.ClientId.UniqueThread=(void*)0x214;r.address=0x7379924102ull;if(ios_loader_wait_observe(&r,96)!=STATUS_INVALID_PARAMETER)return 7;
  r.address=0x7279924102ull;r.tid=0x220;if(ios_loader_wait_observe(&r,96)!=STATUS_INVALID_PARAMETER)return 8;
+ r.tid=0x214;r.flags=7;r.queue=0x12340000;r.entry=0x55550000;
+ if(ios_loader_wait_observe(&r,96)!=0)return 12;
+ r.queue++;if(ios_loader_wait_observe(&r,96)!=STATUS_INVALID_PARAMETER)return 13;
  if(sizeof(md_wait_states)+sizeof(md_loader_states)+sizeof(md_loader_waits)>16384)return 9;
  puts("PASS actual native receiver: ABI/window/identity checks, caller-to-store argument positions, alert entry and actual alert result, errno preservation; fixed combined observer storage <16KiB");return 0;}
 '''

@@ -1236,14 +1236,14 @@ static void md_ui_emit(const struct md_wait_state *w,unsigned matched,uint64_t t
     const char *name="unknown";uint64_t rva=module[0].rva;
     if(w->row.abi==32)name=md_module_name(module[0].module);
     else if(live){struct ios_ts_map *m=ios_ts_map_for_teb(w->teb);const char *n=ios_ts_mod_for(m,w->row.caller,&rva);if(n && (!strcmp(n,"ntdll.dll") || !strcmp(n,"libcef.dll")))name=n;}
-    wine_log_write("[ui-wait-v1] owner=%#llx lease=%llu pid=%04x tid=%04x native=%llu abi=%u native-matched=%u seq=%llu event=%u active=%u width=%u address=%#llx raw-address=%#llx compare=%#llx observed=%#llx compare-known=%u queue=%#llx copy=%#llx entry=%#llx caller=%#llx caller-module=%s caller-rva=%#llx caller-status=%d srw-caller=%#llx srw-function=%u srw-module=%s srw-rva=%#llx timeout=%#llx timeout-known=%u trigger-ns=%llu wait-ns=%llu native-entry-ns=%llu query-ns=%llu query-duration-ns=%llu status=%08x selections=%llu alerts=%llu alert-errors=%llu api-status=%08x waker-owner=%#llx waker-lease=%llu waker-pid=%04x waker-tid=%04x waker-native=%llu drops=%llu wait-drops=%llu capacity-denied=%llu source=producer-context request=stale-attached-UI owner-of-lock=unknown wake-consumption=unverified",
+    wine_log_write("[ui-wait-v1] owner=%#llx lease=%llu pid=%04x tid=%04x native=%llu abi=%u native-matched=%u seq=%llu event=%u active=%u width=%u address=%#llx raw-address=%#llx compare=%#llx observed=%#llx compare-known=%u queue=%#llx copy=%#llx entry=%#llx caller=%#llx caller-module=%s caller-rva=%#llx caller-status=%d srw-caller=%#llx srw-function=%u srw-module=%s srw-rva=%#llx timeout=%#llx timeout-known=%u trigger-ns=%llu wait-ns=%llu native-entry-ns=%llu query-ns=%llu query-duration-ns=%llu status=%08x selections=%llu alerts=%llu alert-errors=%llu api-status=%08x waker-owner=%#llx waker-lease=%llu waker-pid=%04x waker-tid=%04x waker-native=%llu drops=%llu wait-drops=%llu capacity-denied=%llu source=producer-context request=stale-prelaunch-producer owner-of-lock=unknown wake-consumption=unverified aligned-word=%08x aligned-word-known=%u aligned-word-ns=%llu queue-abi=%u kernel-known=%u kernel-issued=%u kernel-result=%d kernel-errno=%d",
         (unsigned long long)w->owner,(unsigned long long)w->lease,w->pid,w->tid,(unsigned long long)w->native,w->row.abi,live,(unsigned long long)w->seq,w->row.event,w->active,w->row.width,
         (unsigned long long)w->row.address,(unsigned long long)(w->row.abi==32?(uint32_t)w->row.address:w->row.address),(unsigned long long)w->row.compare_value,(unsigned long long)w->row.observed_value,w->row.flags&1,
         (unsigned long long)w->row.queue,(unsigned long long)w->row.copy,(unsigned long long)w->row.entry,(unsigned long long)w->row.caller,name,(unsigned long long)rva,module[0].status,
         (unsigned long long)w->srw_caller,w->srw_function,md_module_name(module[1].module),(unsigned long long)module[1].rva,(unsigned long long)w->ui_timeout,w->ui_timeout_known,
         (unsigned long long)trigger,(unsigned long long)w->ns,(unsigned long long)w->park_ns,(unsigned long long)now,(unsigned long long)(ios_evidence_now()-now),w->row.status,
         (unsigned long long)w->selections,(unsigned long long)w->alerts,(unsigned long long)w->alert_errors,w->api_status,(unsigned long long)w->waker_owner,(unsigned long long)w->waker_lease,w->waker_pid,w->waker_tid,(unsigned long long)w->waker_native,
-        (unsigned long long)md_ui_drops,(unsigned long long)md_wait_drops,(unsigned long long)md_wait_capacity);
+        (unsigned long long)md_ui_drops,(unsigned long long)md_wait_drops,(unsigned long long)md_wait_capacity,w->srw_word,w->srw_word_known,(unsigned long long)w->srw_ns,(w->row.flags&4)?64:w->row.abi,w->kernel_known,w->kernel_issued,w->kernel_result,w->kernel_errno);
 }
 
 NTSTATUS ios_loader_wait_observe(const void *info,unsigned size)
@@ -1256,12 +1256,33 @@ NTSTATUS ios_loader_wait_observe(const void *info,unsigned size)
     uint64_t base=0;
     if(row.abi==32) {
         base=ios_wow_base_for_peb(teb->Peb);
-        if(!base || (base&0xffffffffull) || !md_loader_host_pointer(base,row.address) || !md_loader_host_pointer(base,row.queue) ||
-           !md_loader_host_pointer(base,row.copy) || !md_loader_host_pointer(base,row.caller) || !md_loader_host_pointer(base,row.entry))return STATUS_INVALID_PARAMETER;
+        extern int ios_address_queue_valid(uintptr_t);
+        int native_queue=(row.flags&4)!=0;
+        if(!base || (base&0xffffffffull) || !md_loader_host_pointer(base,row.address) ||
+           !md_loader_host_pointer(base,row.copy) || !md_loader_host_pointer(base,row.caller))return STATUS_INVALID_PARAMETER;
+        if(native_queue) {if(!ios_address_queue_valid(row.queue))return STATUS_INVALID_PARAMETER;}
+        else if(!md_loader_host_pointer(base,row.queue) || !md_loader_host_pointer(base,row.entry))return STATUS_INVALID_PARAMETER;
     } else if(row.abi!=64)return STATUS_INVALID_PARAMETER;
     unsigned pid=(unsigned)(uintptr_t)teb->ClientId.UniqueProcess;
     uint64_t lease=ios_thread_process_try_observation_lease(teb->Peb,pid),native=0;pthread_threadid_np(NULL,&native);
     return md_wait_record(row,(uintptr_t)teb->Peb,lease,pid,(uintptr_t)teb,native,base,ios_evidence_now()) ? STATUS_SUCCESS:STATUS_RETRY;
+}
+void ios_loader_wait_selection_observe(const void *info,unsigned size)
+{
+    if(__atomic_load_n(&md_wait_active,__ATOMIC_RELAXED))ios_loader_wait_observe(info,size);
+}
+void ios_loader_alert_kernel(unsigned tid,int result,int error,unsigned issued)
+{
+    if(!__atomic_load_n(&md_wait_active,__ATOMIC_RELAXED))return;
+    int saved=errno;
+    if(md_wait_enter()) {
+        for(unsigned i=0;i<MD_WAIT_SLOTS;i++)if(md_wait_states[i].active && md_wait_states[i].tid==tid) {
+            md_wait_states[i].kernel_known=1;md_wait_states[i].kernel_issued=issued;
+            md_wait_states[i].kernel_result=result;md_wait_states[i].kernel_errno=error;
+        }
+        md_wait_leave();
+    }
+    errno=saved;
 }
 /* Called after the real native alert operation. No new alert/wake is issued. */
 void ios_loader_alert_observe(unsigned target,unsigned status,unsigned issued)
@@ -1357,6 +1378,10 @@ static void ios_thread_sampler_pass(int burst)
     uint64_t selection_start=ios_evidence_now();
     unsigned selected[24],selected_n=0;uint64_t newest_id[16]={0};unsigned newest[16]={0};
     struct md_wait_state ui={0};uint64_t ui_trigger=0;unsigned ui_found=0,ui_pending=0,ui_empty=0;
+    if(!burst && __atomic_load_n(&md_ui_armed,__ATOMIC_ACQUIRE)) {
+        struct md_wait_state stale;
+        if(md_wait_stale_ui(ios_evidence_now(),&stale))ios_ui_wait_request(stale.pid,stale.tid);
+    }
     if(__atomic_compare_exchange_n(&md_ui_gate,&ui_empty,1,0,__ATOMIC_ACQUIRE,__ATOMIC_RELAXED)) {
         if(md_ui_capture.pending){ui=md_ui_capture.wait;ui_trigger=md_ui_capture.requested;ui_pending=1;}
         __atomic_store_n(&md_ui_gate,0,__ATOMIC_RELEASE);

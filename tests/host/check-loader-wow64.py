@@ -118,7 +118,7 @@ old=ROOT.parent/'madeira-run29-delivery/public-Madeira.ipa'
 gate=runpy.run_path(str(ROOT/'tools/check-loader-cleanup-package.py'))
 if old.exists():
  with zipfile.ZipFile(old) as z:
-  for arch in ['aarch64','arm64ec']:gate['check'](z.read('Payload/Madeira.app/'+arch+'-windows/ntdll.dll'))
+  for arch in ['aarch64','arm64ec']:gate['check'](z.read('Payload/Madeira.app/'+arch+'-windows/ntdll.dll'),require_address=False)
   try:gate['check'](z.read('Payload/Madeira.app/i386-windows/ntdll.dll'))
   except AssertionError:pass
   else:raise AssertionError('old i386 cleanup unexpectedly present')

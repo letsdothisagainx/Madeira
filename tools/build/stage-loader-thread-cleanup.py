@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Owned ntdll shutdown overlay; parent SCM loader edits are retained."""
-import argparse,hashlib,json
+import argparse,hashlib,json,runpy
 from pathlib import Path
 ROOT=Path(__file__).resolve().parents[2]
 FILES=('dlls/ntdll/loader.c','dlls/ntdll/sync.c','dlls/ntdll/ntdll.spec')
@@ -75,6 +75,10 @@ def stage(sources):
  s=replace(s,anchor,'#define MADEIRA_LOADER_PE 1\n#include "madeira_loader_progress.h"\n\n'+anchor)
  anchor='''        timeout = (TRACE_ON(relay) ? 300 : 60);'''
  s=replace(s,anchor,anchor+'''\n        if (crit == NtCurrentTeb()->Peb->LoaderLock)\n            madeira_loader_wait(crit,HandleToULong(crit->OwningThread));''')
+ # Use existing PE64 node tail padding for a watched-wait tag. Native and EC
+ # consumers keep the same 32-byte layout. Never inspect guest lock payload.
+ s=replace(s,'    DWORD tid;\n};\n\nstruct futex_queue','    DWORD tid;\n    DWORD md_watch;\n};\n\nstruct futex_queue')
+ s=replace(s,'    entry.tid = GetCurrentThreadId();','    entry.tid = GetCurrentThreadId();\n    entry.md_watch = 0;')
  # Capture only loader-owned address waits, reusing the existing reads.
  a=s.index('static BOOL compare_addr(');b=s.index('\n/***********************************************************************',a)
  s=s[:a]+'''static BOOL compare_addr( const void *addr, const void *cmp, SIZE_T size,
@@ -97,7 +101,8 @@ def stage(sources):
  a=s.index('NTSTATUS WINAPI RtlWaitOnAddress(');b=s.index('\n}',a)+2
  body=s[a:b]
  body=replace(body,'    NTSTATUS ret;','    NTSTATUS ret;\n    int md_loader=madeira_loader_owned(),md_ui=madeira_wait_ui_thread();\n    int md_watch=md_loader || (md_ui && (!timeout || timeout->QuadPart<=-50000000));\n    struct madeira_loader_wait_observation md_wait={0};')
- body=replace(body,'    entry.tid = GetCurrentThreadId();\n\n    spin_lock( &queue->lock );','''    entry.tid = GetCurrentThreadId();
+ body=replace(body,'    entry.tid = GetCurrentThreadId();\n    entry.md_watch = 0;\n\n    spin_lock( &queue->lock );','''    entry.tid = GetCurrentThreadId();
+    entry.md_watch = 0;
 
     if(md_watch)
     {
@@ -114,9 +119,9 @@ def stage(sources):
      '    if(md_watch){if(md_ui){struct madeira_loader_wait_observation timing=md_wait;timing.event=8;timing.flags=2;timing.compare_value=timeout?(ULONGLONG)timeout->QuadPart:0;timing.observed_value=0;madeira_wait_send(&timing);}md_wait.event=2;md_wait.flags|=1;madeira_wait_send(&md_wait); }\n    ret = NtWaitForAlertByThreadId( addr, timeout );\n    if(md_watch){md_wait.event=3;md_wait.status=ret;madeira_wait_send(&md_wait); }')
  s=s[:a]+body+s[b:]
  s=replace(s,'        RtlWaitOnAddress( &u.s->owners, &new.s.owners, sizeof(short), NULL );',
-     '        madeira_wait_srw(lock,1,__builtin_return_address(0));\n        RtlWaitOnAddress( &u.s->owners, &new.s.owners, sizeof(short), NULL );')
+     '        madeira_wait_srw(lock,1,__builtin_return_address(0),(unsigned)new.l);\n        RtlWaitOnAddress( &u.s->owners, &new.s.owners, sizeof(short), NULL );')
  s=replace(s,'        RtlWaitOnAddress( u.s, &new.s, sizeof(struct srw_lock), NULL );',
-     '        madeira_wait_srw(lock,2,__builtin_return_address(0));\n        RtlWaitOnAddress( u.s, &new.s, sizeof(struct srw_lock), NULL );')
+     '        madeira_wait_srw(lock,2,__builtin_return_address(0),(unsigned)new.l);\n        RtlWaitOnAddress( u.s, &new.s, sizeof(struct srw_lock), NULL );')
  for how,event,target in [('single',5,'tid'),('all',6,'0')]:
   anchor='    ios_futex_note_wake( "'+how+'", addr, queue, '+('tid != 0' if how=='single' else 'count')+' );'
   s=replace(s,anchor,anchor+'''
@@ -128,7 +133,17 @@ def stage(sources):
         row.target_tid='''+target+''';row.width='''+('tid!=0' if how=='single' else 'count')+''';
         madeira_wait_send(&row);
     }''')
- out[FILES[1]]=s;out[FILES[2]]+='\n@ extern -private MadeiraLoaderCleanupABIV1\n';return out
+ # Record selected native/EC wakes of a guest32 watched node too. Selection
+ # happens under the existing queue lock; only copied metadata escapes it.
+ for name in ['RtlWakeAddressSingle','RtlWakeAddressAll']:
+  a=s.index('void WINAPI '+name+'(');b=s.index('\n}',a)+2;body=s[a:b]
+  decl='    DWORD tid = 0;' if name.endswith('Single') else '    unsigned int count = 0;'
+  body=replace(body,decl,decl+'\n    unsigned md_native_watch = 0;')
+  body=replace(body,'            entry->addr = NULL;','            md_native_watch |= entry->md_watch;\n            entry->addr = NULL;')
+  body=replace(body,'    if(madeira_wait_known(addr))','    if(madeira_wait_known(addr) || md_native_watch)')
+  s=s[:a]+body+s[b:]
+ s=runpy.run_path(str(ROOT/'tools/build/stage-address-wait-bridge.py'))['pe'](s)
+ out[FILES[1]]=s;out[FILES[2]]+='\n@ extern -private MadeiraLoaderCleanupABIV1\n@ extern -private MadeiraAddressWaitABIV1\n';return out
 def sha(b):return hashlib.sha256(b).hexdigest()
 def apply(wine,backup):
  if backup.exists() and any(backup.iterdir()):raise ValueError('nonempty loader backup')

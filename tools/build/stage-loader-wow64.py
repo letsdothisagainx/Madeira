@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Owned fixed-width loader observation bridge; retain the parent IOSB overlay."""
-import argparse,hashlib,json
+import argparse,hashlib,json,runpy
 from pathlib import Path
 ROOT=Path(__file__).resolve().parents[2]
-FILES=('dlls/wow64/process.c','dlls/wow64/wow64.spec')
+FILES=('dlls/wow64/process.c','dlls/wow64/wow64.spec','dlls/wow64/system.c')
 HEADER='dlls/wow64/madeira_loader_progress.h'
 MAGIC=0x4d4c420100280060
 
@@ -76,7 +76,9 @@ NTSTATUS WINAPI MadeiraLoaderObservationForwardV1(HANDLE handle,PROCESSINFOCLASS
     case (PROCESSINFOCLASS)MADEIRA_REGISTRATION_CLASS:
         return MadeiraLoaderObservationForwardV1(handle,class,ptr,len);
 ''',1)
- out[FILES[0]]=s;out[FILES[1]]+='\n@ extern -private MadeiraLoaderBridgeABIV1\n@ extern -private MadeiraRegistrationBridgeABIV1\n@ stdcall -private MadeiraLoaderObservationForwardV1(ptr long ptr long)\n';return out
+ out[FILES[0]]=s;out[FILES[1]]+='\n@ extern -private MadeiraLoaderBridgeABIV1\n@ extern -private MadeiraRegistrationBridgeABIV1\n@ stdcall -private MadeiraLoaderObservationForwardV1(ptr long ptr long)\n@ extern -private MadeiraAddressWaitBridgeABIV1\n@ stdcall -private MadeiraAddressWaitForwardV1(ptr long)\n'
+ out[FILES[2]]=runpy.run_path(str(ROOT/'tools/build/stage-address-wait-bridge.py'))['wow'](out[FILES[2]])
+ return out
 
 def sha(b):return hashlib.sha256(b).hexdigest()
 def apply(wine,backup):

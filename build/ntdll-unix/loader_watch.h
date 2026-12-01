@@ -62,7 +62,8 @@ struct md_wait_state {
     uint64_t selections,selection_ns,selection_queue,selection_copy,selection_caller,selection_native;
     uint64_t alerts,alert_errors,issued,alert_ns,waker_owner,waker_lease,waker_native;
     uint64_t ui_timeout;unsigned ui_timeout_known;
-    unsigned pid,tid,active,srw_function,selection_count,selection_tid,api_status,waker_pid,waker_tid;
+    unsigned pid,tid,active,srw_function,selection_count,selection_tid,api_status,waker_pid,waker_tid,srw_word,srw_word_known,kernel_known,kernel_issued;
+    int kernel_result,kernel_errno;
 };
 static struct md_wait_state md_wait_states[MD_WAIT_SLOTS];
 static unsigned md_wait_gate,md_wait_active;
@@ -84,7 +85,7 @@ static int md_wait_record(struct madeira_loader_wait_observation r,uint64_t owne
 {
     unsigned slot=MD_WAIT_SLOTS;uint64_t oldest=UINT64_MAX;
     if(!owner || !lease || !native || !pid || !r.tid || r.version!=1 || r.size!=sizeof(r) ||
-       r.event<1 || r.event>8 || (r.abi!=32 && r.abi!=64) || r.flags>3)return 0;
+       r.event<1 || r.event>8 || (r.abi!=32 && r.abi!=64) || r.flags>7)return 0;
     if(!md_wait_enter())return 0;
     if(r.event==5 || r.event==6) {
         for(unsigned i=0;i<MD_WAIT_SLOTS;i++) {
@@ -107,12 +108,15 @@ static int md_wait_record(struct madeira_loader_wait_observation r,uint64_t owne
     if(p->owner!=owner || p->lease!=lease || p->tid!=r.tid || p->native!=native)memset(p,0,sizeof(*p));
     p->owner=owner;p->lease=lease;p->pid=pid;p->tid=r.tid;p->teb=teb;p->native=native;p->window=window;p->ns=ns;p->seq=++md_wait_sequence;
     if(r.event==8){p->ui_timeout=r.compare_value;p->ui_timeout_known=1;}
-    else if(r.event==4){p->srw_caller=r.caller;p->srw_lock=r.address;p->srw_function=r.function;p->srw_ns=ns;}
+    else if(r.event==4){p->srw_caller=r.caller;p->srw_lock=r.address;p->srw_function=r.function;p->srw_ns=ns;p->srw_word=r.observed_value;p->srw_word_known=(r.flags&1)!=0;}
     else {
         if(r.event==1 || (r.event==2 && (r.flags&2))){
             p->prepare_ns=ns;p->alerts=p->alert_errors=p->issued=p->selections=0;
+            p->kernel_known=p->kernel_issued=0;p->kernel_result=p->kernel_errno=0;
             p->selection_ns=p->alert_ns=p->park_ns=p->kernel_entry=0;
-            if(p->srw_lock!=r.address && (p->srw_lock>UINT64_MAX-2 || p->srw_lock+2!=r.address))p->srw_caller=p->srw_ns=p->srw_function=0;
+            if(p->srw_lock!=r.address && (p->srw_lock>UINT64_MAX-2 || p->srw_lock+2!=r.address)){
+                p->srw_caller=p->srw_ns=p->srw_function=0;p->srw_word=p->srw_word_known=0;
+            }
         }
         p->row=r;p->active=r.event!=3;
     }
@@ -123,6 +127,17 @@ static int md_wait_snapshot(uint64_t owner,uint64_t lease,unsigned tid,struct md
     memset(out,0,sizeof(*out));if(!md_wait_enter())return -1;
     for(unsigned i=0;i<MD_WAIT_SLOTS;i++)if(md_wait_states[i].owner==owner && md_wait_states[i].lease==lease && md_wait_states[i].tid==tid){*out=md_wait_states[i];break;}
     md_wait_leave();return out->native!=0;
+}
+/* Existing sampler tick only: first pending browser wait, even before any
+ * browser window/frame. Producer identity is revalidated before capture. */
+static int md_wait_stale_ui(uint64_t now,struct md_wait_state *out)
+{
+    int found=0;if(!md_wait_enter())return 0;
+    for(unsigned i=0;i<MD_WAIT_SLOTS;i++) {
+        struct md_wait_state *p=&md_wait_states[i];
+        if(p->active && (p->row.flags&2) && now>=p->ns && now-p->ns>=5000000000ull){*out=*p;found=1;break;}
+    }
+    md_wait_leave();return found;
 }
 static void md_wait_park(uint64_t owner,uint64_t lease,unsigned tid,uint64_t native,uint64_t address,uint64_t entry,uint64_t ns)
 {

@@ -44,7 +44,7 @@ compile_one() {
         -Wno-implicit-function-declaration -Wno-int-conversion \
         -include "$WINE_BUILD/include/config.h" \
         -include "$BUILD_DIR/shims/wine_ios_exit.h" \
-        -I"$BUILD_DIR/shims" -I"$BUILD_DIR/../madsync" -DHAVE_LINUX_NTSYNC_H=1 \
+        -I"$BUILD_DIR/shims" -I"$BUILD_DIR" -I"$BUILD_DIR/../madsync" -DHAVE_LINUX_NTSYNC_H=1 \
         -I"$WINE_BUILD/dlls/ntdll" -I"$WINE_SRC/dlls/ntdll" -I"$WINE_SRC/dlls/ntdll/unix" \
         -I"$WINE_BUILD/include" -I"$WINE_SRC/include" \
         -D__WINESRC__ -DLTC_NO_PROTOTYPES -DLTC_SOURCE -D_NTSYSTEM_ \
@@ -314,6 +314,12 @@ for src in $WINE_SRC/dlls/ntdll/unix/*.c; do
             # Stage only the Apple relationship builder; keep pinned Wine clean.
             python3 "$REPO_ROOT/tools/build/stage-apple-cpu-topology.py" \
                 --source "$src" --output "$OBJ_DIR/system_ios.c"
+            python3 - "$REPO_ROOT" "$OBJ_DIR/system_ios.c" <<'PY'
+import runpy,sys
+from pathlib import Path
+stage=runpy.run_path(sys.argv[1]+'/tools/build/stage-address-wait-bridge.py')
+p=Path(sys.argv[2]);p.write_text(stage['native_system'](p.read_text()))
+PY
             compile_one "$OBJ_DIR/system_ios.c" "system"
             ;;
         file|socket)

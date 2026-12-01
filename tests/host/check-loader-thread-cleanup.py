@@ -124,6 +124,12 @@ static void md_loader_emit(const struct md_loader_state *w,const struct md_loade
 static unsigned md_ui_gate;static uint64_t md_ui_captures;
 static struct{struct md_wait_state wait;uint64_t requested;unsigned pending,matched;}md_ui_capture;
 static unsigned ui_emissions;
+static unsigned md_ui_armed;
+static uint64_t ios_evidence_now(void){return 8000000333ull;}
+static int ios_ui_wait_request(unsigned pid,unsigned tid){
+ if(pid!=104 || md_wait_snapshot(10,5,tid,&md_ui_capture.wait)!=1)return 2;
+ md_ui_capture.pending=1;md_ui_capture.requested=333;return 0;
+}
 static void md_ui_emit(const struct md_wait_state*w,unsigned found,uint64_t ns){if(w->native==1169 && found && ns==333)++ui_emissions;}
 
 int main(void){unsigned tcount=170,k,burst=0,tlist[170];for(k=0;k<tcount;k++)tlist[k]=k+1;
@@ -132,12 +138,15 @@ int main(void){unsigned tcount=170,k,burst=0,tlist[170];for(k=0;k<tcount;k++)tli
 #ifdef NO_OWNER_LIFETIME
  md_loader_states[0].native=0;
 #endif
-#ifdef UI_MAIN
+#if defined(UI_MAIN) || defined(PRE_FRAME)
  memset(md_loader_states,0,sizeof(md_loader_states));memset(md_loader_waits,0,sizeof(md_loader_waits));
  md_ui_capture.wait=(struct md_wait_state){.owner=10,.lease=5,.pid=104,.tid=769,.native=1169};md_ui_capture.pending=1;md_ui_capture.requested=333;
  struct madeira_loader_wait_observation uirow={.size=96,.version=1,.event=2,.tid=769,.width=2,.abi=32,.flags=3};
  md_wait_record(uirow,10,5,104,0x100000+169*4096,1169,0x7200000000ull,332);
  md_wait_snapshot(10,5,769,&md_ui_capture.wait);
+#ifdef PRE_FRAME
+ md_ui_capture.pending=0;md_ui_armed=1;
+#endif
 #ifdef UI_LIFETIME_CHANGED
  md_ui_capture.wait.native=7777;
 #endif
@@ -146,7 +155,7 @@ int main(void){unsigned tcount=170,k,burst=0,tlist[170];for(k=0;k<tcount;k++)tli
 #if defined(UI_LIFETIME_CHANGED)
  if(selected_n>24 || ui_emissions!=0 || selected[0]!=169)return 3;
  puts("PASS stale UI native lifetime refuses targeted attribution; no owner guessed from a reused TEB");
-#elif defined(UI_MAIN)
+#elif defined(UI_MAIN) || defined(PRE_FRAME)
  if(selected_n>24 || selected[0]!=168 || ui_emissions!=1)return 3;
  puts("PASS UI main selected by matching native lifetime and lease without loader ownership; same 64 capture ceiling");
 #elif defined(NO_OWNER_LIFETIME)
@@ -164,7 +173,7 @@ int main(void){unsigned tcount=170,k,burst=0,tlist[170];for(k=0;k<tcount;k++)tli
  return 0;}
 '''
  (d/'select.c').write_text(code)
- for flags in [[],['-DNO_OWNER_LIFETIME'],['-DUI_MAIN'],['-DUI_MAIN','-DUI_LIFETIME_CHANGED']]:
+ for flags in [[],['-DNO_OWNER_LIFETIME'],['-DUI_MAIN'],['-DUI_MAIN','-DUI_LIFETIME_CHANGED'],['-DPRE_FRAME']]:
   subprocess.run([os.environ.get('CC','cc'),'-std=gnu11',*flags,'-I'+str(ROOT/'build/ntdll-unix'),str(d/'select.c'),'-o',str(d/'select')],check=True);subprocess.run([str(d/'select')],check=True)
 assert 'printed<64' in server and 'k<1024' in server and 'selected_n<8' in server and 'newest_id[16]' in server
 assert 'waits[j].native==identity.thread_id' in server and 'phases[j].native==identity.thread_id' in server
@@ -182,7 +191,7 @@ try:gate(bytes(old))
 except AssertionError:pass
 else:raise AssertionError('old packaged ABI accepted')
 ns={'struct':struct};exec(body.replace('MadeiraFEXAliasABIV1','MadeiraLoaderCleanupABIV1').replace('0x4d414c0102a00020','0x4d4c430100000001'),ns)
-new,layout=ns['fex_fixture']();gate(bytes(new))
+new,layout=ns['fex_fixture']();gate(bytes(new),require_address=False)
 new[layout['raw'](0x2020)]^=1
 try:gate(bytes(new))
 except AssertionError:pass

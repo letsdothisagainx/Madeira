@@ -305,6 +305,8 @@ if args.profile == 'recovery-normal':
         ['python3', 'tests/host/check-native-registration-tools.py'],
         ['python3', 'tests/host/check-system-program-build.py'],
         ['python3', 'tests/host/check-loader-wait-evidence.py'],
+        ['python3', 'tests/host/check-address-wait-bridge.py'],
+        ['python3', 'tests/host/check-wait-address-lifetime.py', '--normal-only'],
         ['python3', 'tests/host/check-loader-wow-module.py'],
         ['python3', 'tests/host/check-fex-alias-registration.py'],
         ['python3', 'tests/host/check-child-ntdll-alias.py'],

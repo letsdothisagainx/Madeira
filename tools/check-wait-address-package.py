@@ -32,6 +32,8 @@ MACHINES = {'aarch64-windows': 'aarch64', 'arm64ec-windows': 'arm64ec', 'i386-wi
 STOCK_INPUTS = ('dlls/ntdll/sync.c', 'dlls/ntdll/ntdll.spec', 'dlls/ntdll/Makefile.in',
                 'include/winnt.h', 'include/winbase.h', 'include/wine/list.h')
 OWNED_INPUTS = ('tools/build/stage-wait-address-lifetime.py',
+                'tools/build/stage-address-wait-bridge.py',
+                'build/ntdll-unix/address_wait_abi.h',
                 'tools/build/stage-native-counter-writes.py',
                 'tools/build/stage-loader-thread-cleanup.py',
                 'tools/build/stage-loader-wow64.py',
