@@ -13,7 +13,7 @@ permissions:
   contents: write
 
 concurrency:
-  group: publish-ipa-ed8d7512
+  group: publish-ipa-09aac608
   cancel-in-progress: false
 
 jobs:
@@ -22,15 +22,15 @@ jobs:
     timeout-minutes: 10
     env:
       GH_TOKEN: ${{ github.token }}
-      SOURCE_REVISION: ed8d75126184de7cb8ce7d54e4cfdc45ddb3686c
-      SOURCE_RUN: '46555813705'
-      CHECKS_RUN: '46555808627'
-      SOURCE_UUID: 9435D68B-E4BB-3CDF-A3DB-845909B1F865
-      SOURCE_ARCHIVE_SHA256: 15d52a3006becb8f26ebe9fc8a053c69d2d4710c2ccc0872f97483544352ef01
-      SOURCE_ARTIFACT_ID: '15443659474'
-      SYMBOL_ARTIFACT_ID: '15444267587'
-      SYMBOL_ARCHIVE_SHA256: c368ad30a73fc5679487553108504359eb3defa9b93b32c64891d10b08371bb9
-      RELEASE_TAG: ipa-ed8d7512
+      SOURCE_REVISION: 09aac6089169807be10f003b98fce47ae19c89f6
+      SOURCE_RUN: '46620556787'
+      CHECKS_RUN: '46620551387'
+      SOURCE_UUID: 519280BB-75A8-3547-B73D-504EC49502BE
+      SOURCE_ARCHIVE_SHA256: 205ed17ddf5a540fb8f729a2a90277a51a4fd20b23c306101069465a07763444
+      SOURCE_ARTIFACT_ID: '15473704452'
+      SYMBOL_ARTIFACT_ID: '15473404442'
+      SYMBOL_ARCHIVE_SHA256: 61ded6a88d53268077a5c6a1a470879a112232cf02daea0b4ba8716d26fdde94
+      RELEASE_TAG: ipa-09aac608
     steps:
       - name: Require the exact successful build and artifact
         run: |
@@ -71,7 +71,7 @@ jobs:
           PY
       - uses: actions/checkout@v4
         with:
-          ref: ed8d75126184de7cb8ce7d54e4cfdc45ddb3686c
+          ref: 09aac6089169807be10f003b98fce47ae19c89f6
           persist-credentials: false
       - uses: actions/checkout@v4
         with:
@@ -153,30 +153,34 @@ jobs:
       - name: Publish the same IPA as a stable prerelease asset
         run: |
           cat > "$RUNNER_TEMP/ipa-release-notes.txt" <<'NOTES'
-          Madeira startup and host-exit correction candidate
+          Madeira reusable child-process socket lifetimes
 
-          App source: ed8d75126184de7cb8ce7d54e4cfdc45ddb3686c
-          Native UUID: 9435D68B-E4BB-3CDF-A3DB-845909B1F865
+          App source: 09aac6089169807be10f003b98fce47ae19c89f6
+          Native UUID: 519280BB-75A8-3547-B73D-504EC49502BE
           IPA SHA256: __BUILT_IPA_SHA256__
-          Build: https://github.com/letsdothisagainx/Madeira/actions/runs/46555813705
-          Normal Linux/macOS/iPhone SDK checks: https://github.com/letsdothisagainx/Madeira/actions/runs/46555808627
-          Symbols: Madeira-native-symbols:46555813705
+          Build: https://github.com/letsdothisagainx/Madeira/actions/runs/46620556787
+          Linux/macOS/iPhone SDK regressions: https://github.com/letsdothisagainx/Madeira/actions/runs/46620551387
+          Matching symbols: Madeira-native-symbols:46620556787
 
-          Corrects the ordinary-launch regression: PS_ATTRIBUTE_IMAGE_NAME is decoded from its real pointer-and-byte-size contract, checked before narrowing, and represented as a borrowed counted view whose MaximumLength equals exactly the supplied bytes. No spare capacity or terminator is assumed. The previous selected-builtin independent pathname ownership fix, architecture selection, serialized path and child reconstruction remain intact. Real invalid-name and allocation errors remain failures. No prefix or account files are changed.
+          Corrects Run34's confirmed cumulative socket exhaustion. The old64-entry append counter never reused retired slots, silently continued after overflow, allowed unbounded scans and sent misses to the session. The new registry retains64 child slots plus a separately identified session slot, reuses only closed/unpinned lifetimes, publishes initialized entries under synchronization, and validates owner plus an independent socket generation. Bootstrap request/child-token identity works before a native observation lease exists; actual PID/TID and native lease bind only after init_first_thread. New Wine threads resolve their validated owner/lease/PID. Unknown/retired children cannot inherit session socket/state.
 
-          Run33's four service/client attempts failed c000000d before any child PID; Steam, registration and CS2 were not reached. The exact shipped decoder reproduces this rejection in a normal metadata fixture; the corrected decoder reaches serialization, child reconstruction and loader lookup. The installed game is not blamed for the launcher regression.
+          The escaping BOOL pointer API is replaced by lifetime-checked reads/marks. An exclusive exit claim and one-shot unregistered-bootstrap identity protect duplicate and delayed cleanup. Master I/O pins its lifetime without holding the registry lock across server I/O. Retirement shuts down its own endpoint to wake pending operations; the final pin closes it exactly once before slot reuse. Ambiguous native close errors quarantine metadata rather than retrying a reused descriptor. Fault-side liveness remains bounded and lock-free.
 
-          RunEvidence uses numeric Unix seconds plus its monotonic/calibration timestamps, including after guest exit. It no longer initializes ISO8601 formatters in the record envelope, calibration or received MetricKit processing. The separate existing Steam source-wall DateFormatter parser is unchanged and is not invoked by record() itself. Schema v1 is additive: legacy ISO fields can be null; numeric equivalents are authoritative, and preceding-run files remain unchanged. This contains the observed utility-thread ICU faulting path; the origin of the invalid pointer is still uncertain. The native exception handler still refuses to adopt non-guest threads.
+          Registration failure returns NTSTATUS before receive_fd. The loader restores saved bootstrap globals and releases the boot lock; unregistered endpoint cleanup makes real server EOF observable and lets the existing startup-abort path wake parent waiters. Registered and unregistered cleanup remain separate, with existing memory quiescence/quarantine intact. Duplicated resources from failed spawn attempts are closed only by their owning attempt. No installer success, wake or DLL registration is fabricated.
 
-          The exit audit also repairs two independently demonstrated ownership defects. Root cleanup now clears only the dynamically allocated Wine TEB key and preserves foreign Apple TLS slots. iOS pthread child creation copies WINEDEBUG into libc's environment, instead of retaining a putenv buffer that parent cleanup frees. The latter path was not reached by the four early launch refusals and is not claimed as the cause of this recorded crash. No speculative locale or recovery workaround is introduced.
+          The scoped related-registry audit also fixes FD-cache append-only allocation and prevents an uncached fallback from becoming shared cross-process state. Cache reuse remains gated by existing quiescent release and is tied to socket generations. The image-identity registry's existing released-slot reuse is unchanged.
 
-          Validation: actual attribute case extraction with exact-size nonterminated owned buffers; shipped c5 decoder failing baseline; real pathname resolution, selector, startup serializer, child NT/DOS reconstruction and load_main_exe/open_main_image using ordinary metadata-file adapters; no-rewrite/rewrite, Steam/service paths, all supported architectures/hybrid/.NET/load-order/final-machine contracts, invalid sizes and transactional cleanup. Actual root exit helper is exercised on an ordinary joined pthread with foreign keys intact. An ordinary helper exits6 while the actual Swift recorder queue continues recording/calibration, flushes, and snapshots readable evidence; final ZIP/privacy/current-prior tests remain required. These are host/build contracts, not actual iPhone launch or gameplay acceptance. No deliberate crash, protected-page probe, page revocation, forced cross-page fault or captured instruction execution is used.
+          Bounded transition records expose request/lifetime/generation, optional native lease, registration/handshake/failure/retirement, occupancy/peak/reuse/refusal/close counters and unavailable snapshots. Separate3KiB native first/recent startup failures and first/latest run-summary entries survive routine rotation without consuming graphics failure retention. No new broad sampler, guest payload read, suspension loop or diagnostic filesystem I/O under registry/VM locks. Phone timing and allocator overhead remain unmeasured.
 
-          Preserved: installation, prefix, accounts, game files, configuration, bundle com.willfaust.madeora and entitlements; TSO/STLR/recovery/QoS, launch/input, alias/loader/i386/WOW64, memory reserve and fresh-private32MiB cap;1152MiB JIT split768/384. Controller and graphics settings are unchanged. Phone latency/allocator overhead remains unmeasured.
+          Validation: the actual frozen old function silently refuses336/400 sequential registrations without executing its unsafe lookup. Production registry/registration/resolve/bind/child-handshake and checked loader caller run on owned sockets/SCM_RIGHTS with controlled Wine request/native-lease adapters:400 sequential and800 concurrent lifetimes,1268 exact owned closes, stable root/sibling routing, real64-child exhaustion and clean failure/EOF, address/descriptor reuse, stale/duplicate cleanup, pinned retirement, one-shot bootstrap identity, separate flags and FD-cache reuse. Existing counted-path, architecture, child reconstruction, loader/WOW64, native cancellation, recorder/privacy/rotation/current-prior/final-ZIP checks remain. No deliberate crash/fault/protected-page/revocation/cross-page experiment or captured instruction execution is used.
 
-          Install over Madeira using the established iPhone workflow, then launch CS2 normally. Verify Steam starts, genuine registration completes, and Steam advances to CS2. If launch fails, the app must remain usable and Export Run must preserve its evidence. Older gameplay stalls, graphics and physical-controller delivery remain separate unverified acceptance conditions.
+          Run34 reached8 successful registrations and55 child master closes before request65 blocked. It did not start CS2; current manifest build27045800 is recorded. Historical DirectX results and nonoverlapping MetricKit reports are not current outcomes. This fixes a demonstrated startup mechanism, not the older gameplay kernel stall, visual corruption, memory-headroom shortage or physical-controller delivery.
 
-          Details: https://github.com/letsdothisagainx/Madeira/blob/ae97e73cc9ad9f2803869bae1a2d41afa193b3d4/docs/cs2-run33-startup-counted-path-and-host-exit.md
+          Preserved: installation/prefix/accounts/game files/configuration/bundle com.willfaust.madeora/entitlements; counted-path and selected-builtin ownership/architecture behavior; numeric recorder timestamps/owned TLS/environment; launch/input, TSO/STLR/recovery/QoS, alias/loader/i386/WOW64, memory reserve/fresh-private cap;1152MiB JIT split768/384.
+
+          Install over Madeira through the established iPhone workflow and launch CS2 normally. The next phone run must confirm helpers progress beyond64 cumulative registrations with bounded live occupancy, genuine prerequisite completion and CS2 startup. Sustained responsive remote gameplay, graphics and physically observed movement/aim/buttons remain unverified. If blocked, tap Export Run and share the single ZIP.
+
+          Details: https://github.com/letsdothisagainx/Madeira/blob/09aac6089169807be10f003b98fce47ae19c89f6/docs/cs2-run34-process-socket-lifetimes.md
           NOTES
           python3 - <<'PY_NOTES'
           import os
@@ -185,9 +189,9 @@ jobs:
           p.write_text(p.read_text().replace('__BUILT_IPA_SHA256__', os.environ['SOURCE_IPA_SHA256']))
           PY_NOTES
           if gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            gh release edit "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --title 'Madeira ed8d7512 - counted startup path and host-exit candidate' --notes-file "$RUNNER_TEMP/ipa-release-notes.txt"
+            gh release edit "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --title 'Madeira 09aac608 - reusable process socket lifetime correction' --notes-file "$RUNNER_TEMP/ipa-release-notes.txt"
           else
-            gh release create "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --title 'Madeira ed8d7512 - counted startup path and host-exit candidate' --notes-file "$RUNNER_TEMP/ipa-release-notes.txt" --draft --prerelease
+            gh release create "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --title 'Madeira 09aac608 - reusable process socket lifetime correction' --notes-file "$RUNNER_TEMP/ipa-release-notes.txt" --draft --prerelease
           fi
           gh release upload "$RELEASE_TAG" release-output/Madeira.ipa release-output/SHA256SUMS release-output/recovery-package.json release-output/run-evidence-package.json release-output/native-symbols.json --repo "$GITHUB_REPOSITORY" --clobber
           gh release edit "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --draft=false --prerelease --latest=false
