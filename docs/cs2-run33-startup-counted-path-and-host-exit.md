@@ -21,8 +21,10 @@ Previously the producer left MaximumLength0, while the KEEP selector and
 serializer required MaximumLength>=Length: the exact ordinary-launch regression.
 
 The recorder uses receivedUnixSeconds plus existing monotonic timestamps and
-calibration. No locale formatter is constructed anywhere in RunEvidence.swift,
-including calibration and received MetricKit processing. Schema v1 is extended
+calibration. No ISO8601 formatter is constructed in the record envelope, calibration or
+received MetricKit processing. The separate existing Steam source-wall parser
+still uses DateFormatter to preserve its timezone/clock contract; it is not
+called by record() itself. Schema v1 is extended
 additively: receivedUTC/wallUTC/beginUTC/endUTC may be null, numeric equivalents
 are authoritative; old-run ISO strings are retained unchanged. Registration
 compact outcomes retain numeric receipt time. No game/VM path is altered by
