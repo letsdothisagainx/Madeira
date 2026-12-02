@@ -143,7 +143,24 @@
 +#endif
 --- a/FEXCore/Source/Interface/Core/Frontend.cpp
 +++ b/FEXCore/Source/Interface/Core/Frontend.cpp
-@@ -1493,7 +1493,13 @@
+@@ -86,6 +86,16 @@
+     VEXTable = &FEXCore::X86Tables::VEXTableOps_AVX128;
+     VEXTableGroup = &FEXCore::X86Tables::VEXTableGroupOps_AVX128;
+   }
++}
++
++bool Decoder::TryPrepareBuffer() {
++  // The first-dispatch validation must request the same bounded storage as the
++  // decoder. Preclaiming the old maximum here would defeat demand sizing.
++  const auto Slots = std::max<uint64_t>(1, std::min<uint64_t>(CTX->Config.MaxInstPerBlock, DefaultDecodedBufferSize));
++  auto Buffer = PoolObject.TryReownOrClaimBufferWithSize(sizeof(FEXCore::X86Tables::DecodedInst) * Slots);
++  if (!Buffer) return false;
++  DecodedBuffer = Buffer->Ptr;
++  return true;
+ }
+ 
+ bool Decoder::CheckRangeExecutable(uint64_t Address, uint64_t Size) {
+@@ -1493,7 +1503,13 @@
    DecodedSize = 0;
    MaxCondBranchForward = 0;
    MaxCondBranchBackwards = ~0ULL;
@@ -158,6 +175,23 @@
  
    // Decode operating mode from thread's CS segment.
    const auto CSSegment = Core::CPUState::GetSegmentFromIndex(Thread->CurrentFrame->State, Thread->CurrentFrame->State.cs_idx);
+--- a/FEXCore/Source/Interface/Core/Frontend.h
++++ b/FEXCore/Source/Interface/Core/Frontend.h
+@@ -26,12 +26,8 @@
+ namespace FEXCore::Frontend {
+ class Decoder final {
+ public:
+-  bool TryPrepareBuffer() {
+-    auto Buffer = PoolObject.TryReownOrClaimBufferWithSize();
+-    if (!Buffer) return false;
+-    DecodedBuffer = Buffer->Ptr;
+-    return true;
+-  }
++  bool TryPrepareBuffer();
++
+   enum class DecodedBlockStatus {
+     SUCCESS,
+     INVALID_INST,
 --- a/Source/Windows/WOW64/libwow64fex.def
 +++ b/Source/Windows/WOW64/libwow64fex.def
 @@ -42,3 +42,5 @@

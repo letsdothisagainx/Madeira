@@ -80,6 +80,9 @@ int main(){using namespace FEXCore::Utils;
 ''')
  # Actual decoder entry prefix with only the platform/metadata substituted.
  front=(stage/'FEXCore/Source/Interface/Core/Frontend.cpp').read_text()
+ prep=front[front.index('bool Decoder::TryPrepareBuffer() {'):front.index('bool Decoder::CheckRangeExecutable(')]
+ prep=prep.replace('bool Decoder::TryPrepareBuffer()', 'bool prepare()')
+ assert 'TryPrepareBuffer();' in (stage/'FEXCore/Source/Interface/Core/Frontend.h').read_text()
  prefix=front[front.index('  BlockInfo.TotalInstructionCount = 0;',front.index('void Decoder::DecodeInstructionsAtEntry')):front.index('  // Decode operating mode',front.index('void Decoder::DecodeInstructionsAtEntry'))]
  assert 'DecodedSize >= MaxInst || DecodedSize >= DefaultDecodedBufferSize || TotalInstructions >= MaxInst' in front
  compile_run(d,'decoder',r'''
@@ -88,23 +91,31 @@ int main(){using namespace FEXCore::Utils;
 #include <cassert>
 #include <vector>
 #include <cstddef>
+#include <optional>
 namespace FEXCore::X86Tables{struct DecodedInst{char data[128];};}
 struct DecoderFixture {
  struct {int TotalInstructionCount;std::vector<int> Blocks;} BlockInfo;
  std::vector<int> VisitedBlocks;uint64_t DecodedSize,MaxCondBranchForward,MaxCondBranchBackwards;
  struct ConfigValue{struct {uint64_t MaxInstPerBlock=1024;} Config;} ctx;ConfigValue* CTX=&ctx;
- struct {size_t bytes=0;void* ReownOrClaimBuffer(size_t n){bytes=n;return nullptr;}} PoolObject;
+ struct {struct Info{void* Ptr;};size_t bytes=0;bool fail=false;
+ std::optional<Info> TryReownOrClaimBufferWithSize(size_t n){if(fail)return {};bytes=std::max(bytes,n);return Info{nullptr};}
+ void* ReownOrClaimBuffer(size_t n){return TryReownOrClaimBufferWithSize(n)->Ptr;}} PoolObject;
  void* DecodedBuffer;static constexpr uint64_t DefaultDecodedBufferSize=65536;
+'''+prep+r'''
  size_t begin(uint64_t MaxInst){
 '''+prefix+r'''
  return PoolObject.bytes;}
 };
 int main(){DecoderFixture d;using FEXCore::X86Tables::DecodedInst;
+ d.PoolObject.fail=true;assert(!d.prepare()&&d.PoolObject.bytes==0);d.PoolObject.fail=false;
+ assert(d.prepare()&&d.PoolObject.bytes==1024*sizeof(DecodedInst));
+ assert(d.begin(0)==1024*sizeof(DecodedInst));
+
  for(uint64_t n:{0ull,1ull,16ull,1024ull,65536ull,999999ull}){
-  auto bytes=d.begin(n);auto effective=n?n:1024;auto limit=std::max<uint64_t>(1,std::min<uint64_t>(effective,65536));
+  DecoderFixture selected;auto bytes=selected.begin(n);auto effective=n?n:1024;auto limit=std::max<uint64_t>(1,std::min<uint64_t>(effective,65536));
   assert(bytes==sizeof(DecodedInst)*limit);
  }
- assert(d.begin(1024)*64==d.begin(65536)); // Reserve only enforced bound, never truncate decoding.
+ DecoderFixture small,big;assert(small.begin(1024)*64==big.begin(65536)); // Reserve only enforced bound, never truncate decoding.
 }
 ''')
- print('PASS actual scratch budget dispatch/client: fixed-width ABI, busy/unknown, 100ms query bound, hysteresis, real floor; actual decoder entry uses resolved instruction bound before publishing pointers')
+ print('PASS actual scratch budget dispatch/client: fixed-width ABI, busy/unknown, 100ms query bound, hysteresis, real floor; actual first-dispatch preparer and decoder entry share the resolved instruction bound before publishing pointers')
