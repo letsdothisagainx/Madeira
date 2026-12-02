@@ -13,7 +13,7 @@ permissions:
   contents: write
 
 concurrency:
-  group: publish-ipa-665b797c
+  group: publish-ipa-736095ae
   cancel-in-progress: false
 
 jobs:
@@ -22,15 +22,15 @@ jobs:
     timeout-minutes: 10
     env:
       GH_TOKEN: ${{ github.token }}
-      SOURCE_REVISION: 665b797c2823cbd22d9b209499b76e13f4b70c91
-      SOURCE_RUN: '46748106187'
-      CHECKS_RUN: '46748099363'
-      SOURCE_UUID: E59A8D33-CA84-3B35-86F0-FC218654C416
-      SOURCE_ARCHIVE_SHA256: c688b2e73012bf8732f0baeb0c3e4c72313c2c3f4a272565062f6c6ec5edf71d
-      SOURCE_ARTIFACT_ID: '15545445593'
-      SYMBOL_ARTIFACT_ID: '15543427415'
-      SYMBOL_ARCHIVE_SHA256: c0a6dc32da4b62d27c473668956455f4d9014203995d4a02be7cbd301b5678a6
-      RELEASE_TAG: ipa-665b797c
+      SOURCE_REVISION: 736095ae1865866637e05c92532b165c86ec69d6
+      SOURCE_RUN: '46861733800'
+      CHECKS_RUN: '46861731009'
+      SOURCE_UUID: 680A35B7-475E-3133-8203-F76904BBC706
+      SOURCE_ARCHIVE_SHA256: 8e08b1013ed9ce8bc2e886fba164db66df388c8897651ca71e22f260d33741e2
+      SOURCE_ARTIFACT_ID: '15593414361'
+      SYMBOL_ARTIFACT_ID: '15595106760'
+      SYMBOL_ARCHIVE_SHA256: 9ba75ff53240b5d12c40040498bcf0f1d46fa739088a485976bb1ee2b1751920
+      RELEASE_TAG: ipa-736095ae
     steps:
       - name: Require the exact successful build and artifact
         run: |
@@ -71,7 +71,7 @@ jobs:
           PY
       - uses: actions/checkout@v4
         with:
-          ref: 665b797c2823cbd22d9b209499b76e13f4b70c91
+          ref: 736095ae1865866637e05c92532b165c86ec69d6
           persist-credentials: false
       - uses: actions/checkout@v4
         with:
@@ -153,32 +153,22 @@ jobs:
       - name: Publish the same IPA as a stable prerelease asset
         run: |
           cat > "$RUNNER_TEMP/ipa-release-notes.txt" <<'NOTES'
-          Madeira fixed-width WoW64 address-wait candidate
+          Madeira 736095ae1865866637e05c92532b165c86ec69d6 — lossless shader-cache headroom candidate
 
-          App source: 665b797c2823cbd22d9b209499b76e13f4b70c91
-          Native UUID: E59A8D33-CA84-3B35-86F0-FC218654C416
+          Normal runtime change: validated shader bytecode is retained losslessly in a bounded packed representation when it saves at least 12.5%; incompressible, tiny and oversized inputs retain raw bytes. The SM50 preparation object, which owns its own bytecode copy, is released before packing scratch. A real later compilation restores the exact original bytes under the existing parse lock. Packing scratch has a 4 MiB payload cap per DXMT image.
+
+          Run36 recorded roughly 80 MiB of retained shader source before its first physical-budget texture refusal. This candidate reduces that owner's allocation capacity when eligible source compresses. Its physical-headroom and gameplay benefit need iPhone validation. The safety floor, truthful allocation errors, texture contents, GPU completion ownership, installation, JIT1152 MiB split768/384, and startup/input safeguards are preserved.
+
+          Source: 736095ae1865866637e05c92532b165c86ec69d6
+          Native UUID: 680A35B7-475E-3133-8203-F76904BBC706
           IPA SHA256: __BUILT_IPA_SHA256__
-          Build: https://github.com/letsdothisagainx/Madeira/actions/runs/46748106187
-          Linux/macOS/iPhone SDK checks: https://github.com/letsdothisagainx/Madeira/actions/runs/46748099363
-          Matching symbols: Madeira-native-symbols:46748106187
+          Build: https://github.com/letsdothisagainx/Madeira/actions/runs/46861733800
+          Normal regressions and iPhone SDK checks: https://github.com/letsdothisagainx/Madeira/actions/runs/46861731009
+          Symbols: Madeira-native-symbols in build 46861733800
 
-          Run35 browser main0090 remains in an infinite owners-halfword wait while the existing aligned-word census reports2: one queued writer, no owner. No new App730 GameAction, DirectX execution or CS2 process start is observed. The socket fix is active with16 registrations,7 reuses, no failures and peak9; it is preserved. Historical game logs and the nonoverlapping system report are not current progress or a current host crash.
+          The build/package gates verify the native DXMT safeguards and all three rebuilt PE D3D11 implementations, including exact staged sources, recipe hashes and the compiled lossless-storage policy in the changed D3D11 producers. The public IPA download is compared byte-for-byte with the built artifact and SHA256SUMS.
 
-          Corrects a source-confirmed mixed-architecture queue contract: i386's privateF00D query is rejected by WoW64, selecting a private32-bit queue, while ARM64/EC use the native shared table. A waker on the other table cannot find that node. The exact CEF waker route was not captured, so this is a corrective startup candidate, not a claim that the phone's specific hang has been resolved.
-
-          i386's actual RtlWaitOnAddress/WakeAddressSingle/All now forward a versioned64-byte operation through the real ARM64 WoW64 dispatcher. Embedded addresses are translated once and the native consumer checks the current live window and complete span. Native-layout nodes use the same existing table as ARM64/EC. No64-bit intrusive-list pointer is handed to32-bit code. FIFO selection, comparison widths, original timeout/status, pending-alert semantics and the required stack-node unlink/join are preserved. Existing lease-bound native cancellation can remove the node before this thread exits; a valid wait reaches that checkpoint even after its process window retires. Native wake senders without a Wine TEB decline PE observation while the real target alert continues. No forced unlock, synthetic success, periodic wake, infinite-wait polling or automatic restart is introduced.
-
-          The existing first browser-stall capture no longer needs a first visible frame: it can use a producer-recorded stale UI-main wait during a launch, retaining the same sampler ceiling and incident budget. It records guest caller/lock versus native queue/entry identity, the SRW word already observed by acquisition with its separate timestamp, selected native/EC wakes, and actual native kernel-wake return/errno/known/issued. Selection metadata is copied under the existing queue lock and emitted afterward; no extra guest payload read, protection change, suspension loop, symbol work or persistence is added there. Observation gaps remain explicit. Phone overhead is unmeasured; the new normal guest32 bridge adds a syscall.
-
-          Normal validation exercises the actual staged guest producer, WoW64 conversion, native queue and native/EC wake consumers, plus full native NtAlert/NtWait and the OS primitives. The old private fallback misses a native wake and reaches a real finite timeout. New paths cover mixed routes, before/after park, FIFO single/all, sizes/status, shared/exclusive release with a queued writer, ABI/window rejection and cancellation unlink, retired-window entry, and a native sender without a TEB. The separate lifetime fixture is invoked with --normal-only; delivery excludes its historical intentional failure baseline. No claim of playable CS2 follows from these checks.
-
-          Build gates force and verify the real i386 sync/loader and native ARM64 WoW64 system/process objects. Final initialized ABI exports, actual object-to-linked wait/wake/forwarder code, native dispatcher symbols, source hashes, installation identity, JIT768/384, alias/loader/WOW64 and other required provenance must pass before publication. Matching native dSYM UUID is retained and checked. Publication verifies the immutable built artifact and an unauthenticated byte-for-byte download.
-
-          Preserved: installed prefix/accounts/game files/configuration/bundle identity/entitlements/install-over; process sockets, counted-path and architecture selection, numeric timestamps and owned TLS/environment; loader/WaitOnAddress cleanup, native lifetimes, launch/input/recovery/QoS, TSO/STLR, memory/alias/quarantine and the32MiB fresh-private cap;1152MiB JIT split768/384. No controller or graphics settings are changed.
-
-          On iPhone, install over Madeira and launch CS2 normally. Check whether the real Steam browser becomes responsive, Steam processes the launch, genuine prerequisites complete, and a CS2 process starts. If blocked, use Export Run and share its single ZIP. The remaining exact synchronization question is whether this live node is selected/alerted or its object/signaller lifetime changes. Steam login, prerequisite completion, old winhttp transition, sustained remote frames, graphics and physical movement/aim/buttons remain unverified.
-
-          Details: https://github.com/letsdothisagainx/Madeira/blob/665b797c2823cbd22d9b209499b76e13f4b70c91/docs/cs2-run35-wow64-address-wait-bridge.md
+          Phone test: launch CS2, attempt the practice map, then Export Run. Check retained shader storage versus logical source, actual headroom, texture outcomes and sustained frame progress. The renderer null-object chain, playable gameplay, visuals and physical-controller delivery remain unverified.
           NOTES
           python3 - <<'PY_NOTES'
           import os
@@ -187,9 +177,9 @@ jobs:
           p.write_text(p.read_text().replace('__BUILT_IPA_SHA256__', os.environ['SOURCE_IPA_SHA256']))
           PY_NOTES
           if gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            gh release edit "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --title 'Madeira 665b797c - fixed-width WoW64 address-wait candidate' --notes-file "$RUNNER_TEMP/ipa-release-notes.txt"
+            gh release edit "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --title 'Madeira 736095ae - lossless shader-cache headroom candidate' --notes-file "$RUNNER_TEMP/ipa-release-notes.txt"
           else
-            gh release create "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --title 'Madeira 665b797c - fixed-width WoW64 address-wait candidate' --notes-file "$RUNNER_TEMP/ipa-release-notes.txt" --draft --prerelease
+            gh release create "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --title 'Madeira 736095ae - lossless shader-cache headroom candidate' --notes-file "$RUNNER_TEMP/ipa-release-notes.txt" --draft --prerelease
           fi
           gh release upload "$RELEASE_TAG" release-output/Madeira.ipa release-output/SHA256SUMS release-output/recovery-package.json release-output/run-evidence-package.json release-output/native-symbols.json --repo "$GITHUB_REPOSITORY" --clobber
           gh release edit "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --draft=false --prerelease --latest=false
