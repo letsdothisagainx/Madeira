@@ -92,7 +92,7 @@ def fex_fixture(backend='arm64ec'):
     markers=(b'[fex-core-init-v1][fex-ir-pool-v1][fex-owner-allocator-v1]'
              b'[code-buffer-grow-v1]WINE_IOS_FEX_CODE_GUARD_V1 lock=bounded-spin-park-v1'
              b'[code-buffer-reuse-v1] policy=monotonic-v1 candidate_rip=0x'
-             b'[compiler-scratch-pressure-v1] policy=idle-scratch-v1 decoder-bound-v1')
+             b'[compiler-scratch-pressure-v1] policy=idle-scratch-v1 decoder-bound-v1 decoder-preclaim-bound-v1')
     if backend=='wow64':markers+=b'MadeiraBTCpuThreadInit[fex-thread-init-v1]MadeiraBTCpuWriteMemory[fex-guest-write-v1][fex-first-use-v1][fex-blocklist-v1][fex-hold-release-v1][fex-thread-retire-v1]'
     data[raw(0x1800):raw(0x1800)+len(markers)]=markers
     return data,{'pe':pe,'opt':opt,'raw':raw,'sections':sections,'slots':slots,'strings':strings,'diagnostics':diagnostics}
@@ -134,7 +134,7 @@ def run():
     for backend in ('arm64ec','wow64'):
         for marker in (b'[code-buffer-grow-v1]', b'WINE_IOS_FEX_CODE_GUARD_V1',
                        b'[code-buffer-reuse-v1]', b'policy=monotonic-v1', b'candidate_rip=0x',
-                       b'[compiler-scratch-pressure-v1]', b'policy=idle-scratch-v1', b'decoder-bound-v1'):
+                       b'[compiler-scratch-pressure-v1]', b'policy=idle-scratch-v1', b'decoder-bound-v1', b'decoder-preclaim-bound-v1'):
             stale,_=fex_fixture(backend)
             stale[stale.index(marker)]=0
             try:package.fex_cpu(bytes(stale),backend)
