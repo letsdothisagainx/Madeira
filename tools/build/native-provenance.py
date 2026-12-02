@@ -46,6 +46,7 @@ EXTRA_SOURCES = {
                 'build/ntdll-unix/address_wait_abi.h',
                 'build/ntdll-unix/address_wait_native.h',
                 'tools/build/stage-address-wait-bridge.py',
+                'tools/build/stage-fex-scratch-budget.py',
                 'build/ntdll-unix/loader_wow_module.h',
                 'tools/build/stage-loader-wow64.py',
                 'tools/build/stage-loader-wait-native.py',

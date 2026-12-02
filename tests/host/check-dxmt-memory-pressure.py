@@ -30,7 +30,7 @@ assert staged.count('case 40:') == 1
 assert staged.count('case 41:') == 1 and staged.count('case 42:') == 1 and staged.count('case 43:') == 1
 assert 'md_memory_pressure_query(a);' in staged
 assert 'md_resource_growth_acquire(a);' in staged and 'md_resource_growth_release(a);' in staged
-assert '(a->op == 7 || a->op == 40 || a->op == 41 || a->op == 42 || a->op == 43)' in staged
+assert '(a->op == 7 || a->op == 40 || a->op == 41 || a->op == 42 || a->op == 43 || a->op == 44 || a->op == 45 || a->op == 46)' in staged
 assert 'md_resource_growth_handoff(a);' in staged
 old_op7 = original.decode().split('  case 7: {')[1].split('  case 8: {')[0]
 assert staged.split('  case 7: {')[1].split('  case 8: {')[0] == old_op7
@@ -132,11 +132,14 @@ int main() {
   d = decide(800); assert(d.reclaim); // Recovery needs960MiB, not a one-byte threshold crossing.
   d = decide(959); assert(d.reclaim);
   d = decide(960); assert(!d.reclaim);
-  d = decide(389); assert(d.reclaim && !d.critical && d.warm_cache_budget == 96 * MiB);
-  d = decide(293); assert(!d.critical && d.warm_cache_budget == 96 * MiB); // Bounded refill stays below emergency entry.
+  d = decide(512); assert(d.warm_cache_budget == 4 * MiB);
+  d = decide(639); assert(d.warm_cache_budget == 4 * MiB);
+  d = decide(640); assert(d.warm_cache_budget == 96 * MiB);
+  d = decide(389); assert(d.reclaim && !d.critical && d.warm_cache_budget == 4 * MiB);
+  d = decide(293); assert(!d.critical && d.warm_cache_budget == 4 * MiB); // Bounded refill stays below emergency entry.
   d = decide(192); assert(d.critical && !d.warm_cache_budget);
   d = decide(300); assert(d.critical && !d.warm_cache_budget);
-  d = decide(384); assert(!d.critical && d.reclaim && d.warm_cache_budget == 96 * MiB);
+  d = decide(384); assert(!d.critical && d.reclaim && d.warm_cache_budget == 4 * MiB);
   auto stale = measured; stale.available = 0; stale.sampled_ns--;
   assert(!controller.evaluate(stale).critical); // Another thread's older cached sample cannot rewind state.
   dxmt::MemoryPressureSnapshot unknown;

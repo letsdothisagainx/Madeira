@@ -1,0 +1,176 @@
+--- a/FEXCore/include/FEXCore/Utils/ThreadPoolAllocator.h
++++ b/FEXCore/include/FEXCore/Utils/ThreadPoolAllocator.h
+@@ -8,6 +8,7 @@
+ #include <FEXCore/fextl/list.h>
+ 
+ #include <atomic>
++#include <array>
+ #include <chrono>
+ #include <cstddef>
+ #include <cstdint>
+@@ -16,6 +17,16 @@
+ #include <type_traits>
+ 
+ namespace FEXCore::Utils {
++// Read-only native headroom, including outstanding graphics credits. Unknown
++// measurements never authorize reclamation; no query while holding a pool lock.
++#ifdef FEX_IOS_HOST
++bool CompilerScratchUnderPressure();
++void CompilerScratchReturned(size_t Bytes);
++#else
++inline bool CompilerScratchUnderPressure() { return false; }
++inline void CompilerScratchReturned(size_t) {}
++#endif
++
+ /**
+  * @brief An intrusive thread pool allocator
+  *
+@@ -213,6 +224,52 @@
+ 
+     // Couldn't reclaim, just get a new buffer
+     return ClaimBuffer(Size, CurrentClientFlag);
++  }
++
++  // Only called after the client has finished consuming its scratch data.
++  // A disowned buffer may be reowned concurrently: the existing ownership CAS
++  // is the exclusive right to remove its list node. A FREE client must not
++  // dereference the old iterator. Keep the most recently used spare plus 8 MiB,
++  // and ignore very recent activity to avoid per-block allocation churn.
++  size_t TrimIdleScratch(bool Pressure) {
++    if (!Pressure) return 0;
++    std::array<MemoryBuffer*, 16> Retired {};
++    size_t Count {}, Bytes {};
++    const auto Now = ClockType::now();
++    {
++      std::unique_lock Lock {AllocationMutex, std::try_to_lock};
++      if (!Lock || Now - LastPressureTrim < std::chrono::milliseconds(250)) return 0;
++      LastPressureTrim = Now;
++      MemoryBuffer* Recent {};
++      auto FindRecent = [&](auto& List) {
++        size_t Inspected {};
++        for (auto* B : List) {
++          if (++Inspected > 128) break;
++          if (B->CurrentClientOwnedFlag && B->CurrentClientOwnedFlag->load() != ClientFlags::FLAG_DISOWNED) continue;
++          if (!Recent || B->LastUsed.load() > Recent->LastUsed.load()) Recent = B;
++        }
++      };
++      FindRecent(UnclaimedBuffers); FindRecent(ClaimedBuffers);
++      size_t Kept {}, Visited {};
++      auto Trim = [&](auto& List, bool Claimed) {
++        for (auto It = List.begin(); It != List.end() && Count < Retired.size() && Visited++ < 128;) {
++          auto* B = *It;
++          if (B == Recent || Now - B->LastUsed.load() < std::chrono::milliseconds(250)) { ++It; continue; }
++          if (B->Size <= (8ULL << 20) - Kept) { Kept += B->Size; ++It; continue; }
++          if (Claimed) {
++            auto Expected = ClientFlags::FLAG_DISOWNED;
++            if (!B->CurrentClientOwnedFlag->compare_exchange_strong(Expected, ClientFlags::FLAG_FREE)) { ++It; continue; }
++            B->CurrentClientOwnedFlag = nullptr;
++          }
++          Bytes += B->Size; Retired[Count++] = B; It = List.erase(It);
++        }
++      };
++      Trim(UnclaimedBuffers, false); Trim(ClaimedBuffers, true);
++    }
++    // Native release, destructors and diagnostics must be outside the pool lock.
++    for (size_t I = 0; I < Count; ++I) { Free(Retired[I]->Ptr, Retired[I]->Size); delete Retired[I]; }
++    CompilerScratchReturned(Bytes);
++    return Bytes; // Released virtual capacity, never a physical-savings claim.
+   }
+ 
+   virtual ~IntrusivePooledAllocator() = default;
+@@ -375,6 +432,7 @@
+    * @brief Mutex to ensure thread safety while shuffling buffers around and allocating
+    */
+   std::mutex AllocationMutex;
++  ClockType::time_point LastPressureTrim {};
+ 
+ private:
+   /**
+@@ -618,6 +676,7 @@
+       Previous = Now;
+     }
+     ++CountPer;
++    ThreadAllocator.TrimIdleScratch(CompilerScratchUnderPressure());
+   }
+ 
+   /**
+--- a/FEXCore/Source/Utils/Allocator.cpp
++++ b/FEXCore/Source/Utils/Allocator.cpp
+@@ -450,3 +450,44 @@
+   __builtin_unreachable();
+ }
+ } // namespace fextl
++
++#if defined(FEX_IOS_HOST) && defined(_WIN32)
++// FEXCore has the platform SDK headers, not CommonWindows' PRIVATE includes.
++#include <windef.h>
++#include <winternl.h>
++#include <atomic>
++#include <chrono>
++extern "C" { uint64_t MadeiraScratchPressureABIV1 = 0x4d53500102000018ULL; }
++namespace FEXCore::Utils {
++static std::atomic<uint64_t> ScratchReturned {};
++void CompilerScratchReturned(size_t Bytes) { ScratchReturned.fetch_add(Bytes, std::memory_order_relaxed); }
++bool CompilerScratchUnderPressure() {
++  using Clock = std::chrono::steady_clock;
++  static std::atomic<int64_t> Next {}, ValidUntil {};
++  static std::atomic<bool> Pressure {};
++  const auto Now = std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now().time_since_epoch()).count();
++  auto Due = Next.load(std::memory_order_relaxed);
++  if (Now >= Due && Next.compare_exchange_strong(Due, Now + 100000000)) {
++    struct Budget { uint32_t Size, Version; uint64_t Available, Floor; } Row {24, 1, 0, 0};
++    static_assert(sizeof(Row) == 24);
++    const auto Status = NtQuerySystemInformation(static_cast<SYSTEM_INFORMATION_CLASS>(0xf010), &Row, sizeof(Row), nullptr);
++    if (Status == 0 && Row.Size == sizeof(Row) && Row.Version == 1 && Row.Floor) {
++      bool Low = Pressure.load(std::memory_order_relaxed);
++      // Enter at 512 MiB (or twice the real floor), leave 128 MiB higher.
++      const auto Enter = std::max<uint64_t>(512ULL << 20, Row.Floor > UINT64_MAX / 2 ? UINT64_MAX : Row.Floor * 2);
++      const auto Exit = Enter > UINT64_MAX - (128ULL << 20) ? UINT64_MAX : Enter + (128ULL << 20);
++      Low = Low ? Row.Available < Exit : Row.Available <= Enter;
++      Pressure.store(Low, std::memory_order_relaxed);
++      ValidUntil.store(Now + 500000000, std::memory_order_release);
++      // A bounded post-release view reports measured headroom on the next
++      // query, not the sum of detached bytes. No log in a pool critical section.
++      static std::atomic<int64_t> ReportAt {};
++      auto Report = ReportAt.load();
++      if (Low && Now >= Report && ReportAt.compare_exchange_strong(Report, Now + 8000000000LL))
++        LogMan::Msg::EFmt("[compiler-scratch-pressure-v1] policy=idle-scratch-v1 available={} floor={} enter={} capacity-returned={} physical-freed=unmeasured", Row.Available, Row.Floor, Enter, ScratchReturned.load());
++    }
++  }
++  return Now < ValidUntil.load(std::memory_order_acquire) && Pressure.load(std::memory_order_relaxed);
++}
++}
++#endif
+--- a/FEXCore/Source/Interface/Core/Frontend.cpp
++++ b/FEXCore/Source/Interface/Core/Frontend.cpp
+@@ -1493,7 +1493,13 @@
+   DecodedSize = 0;
+   MaxCondBranchForward = 0;
+   MaxCondBranchBackwards = ~0ULL;
+-  DecodedBuffer = PoolObject.ReownOrClaimBuffer();
++  static const volatile char BoundPolicy[] = "decoder-bound-v1";
++  (void)BoundPolicy[0];
++  // Resolve the existing instruction bound before publishing any pointers into
++  // the array. All blocks share this bound; no reallocations during decoding.
++  if (MaxInst == 0) MaxInst = CTX->Config.MaxInstPerBlock;
++  const auto Slots = std::max<uint64_t>(1, std::min<uint64_t>(MaxInst, DefaultDecodedBufferSize));
++  DecodedBuffer = PoolObject.ReownOrClaimBuffer(sizeof(FEXCore::X86Tables::DecodedInst) * Slots);
+ 
+   // Decode operating mode from thread's CS segment.
+   const auto CSSegment = Core::CPUState::GetSegmentFromIndex(Thread->CurrentFrame->State, Thread->CurrentFrame->State.cs_idx);
+--- a/Source/Windows/WOW64/libwow64fex.def
++++ b/Source/Windows/WOW64/libwow64fex.def
+@@ -42,3 +42,5 @@
+   MadeiraFEXHistoryWriteContract DATA
+   MadeiraFEXSyscallWriteContract DATA
+   MadeiraFEXSyscallDeclined DATA
++
++  MadeiraScratchPressureABIV1 DATA
+--- a/Source/Windows/ARM64EC/libarm64ecfex_ios.def
++++ b/Source/Windows/ARM64EC/libarm64ecfex_ios.def
+@@ -58,3 +58,5 @@
+ 
+ ; ARM64EC native tracker uses one owner-heap address for its full lifetime.
+   IosInvalidationHeapABIV1 DATA
++
++  MadeiraScratchPressureABIV1 DATA

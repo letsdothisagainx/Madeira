@@ -320,6 +320,7 @@ from pathlib import Path
 stage=runpy.run_path(sys.argv[1]+'/tools/build/stage-address-wait-bridge.py')
 p=Path(sys.argv[2]);p.write_text(stage['native_system'](p.read_text()))
 PY
+            python3 "$REPO_ROOT/tools/build/stage-fex-scratch-budget.py" "$OBJ_DIR/system_ios.c"
             compile_one "$OBJ_DIR/system_ios.c" "system"
             ;;
         file|socket)

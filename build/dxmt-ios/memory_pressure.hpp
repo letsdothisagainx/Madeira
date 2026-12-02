@@ -2,6 +2,7 @@
 
 #include "winemetal.h"
 
+#include <algorithm>
 #include <chrono>
 #include <cstdint>
 #include <cstring>
@@ -39,6 +40,7 @@ class MemoryPressureController {
   bool initialized_ = false;
   bool reclaim_ = false;
   bool critical_ = false;
+  bool constrained_ = false;
   uint64_t sampled_ns_ = 0;
   uint64_t available_ = 0;
   uint64_t reserve_ = 0;
@@ -54,6 +56,13 @@ public:
       reserve_ = snapshot.reserve;
       sampled_ns_ = snapshot.sampled_ns;
       initialized_ = true;
+      // Reduce optional warm retention well before the physical floor. Restore
+      // only after a distinct headroom watermark; never count detached bytes as
+      // recovered memory. Existing reuse-first and completion checks still apply.
+      const uint64_t enter = reserve_ * 2 / 3;
+      const uint64_t leave = reserve_ * 5 / 6;
+      if (constrained_) { if (available_ >= leave) constrained_ = false; }
+      else if (available_ <= enter) constrained_ = true;
       // A spare is existing backing, not a new allocation. Do not drain hot
       // reuse at the old half-reserve boundary: cache refill could immediately
       // cross it again. Emergency enter/exit are separated by a full cache cap.
@@ -81,7 +90,7 @@ public:
         (available_ <= reserve_ || upcoming >= available_ - reserve_);
     constexpr uint64_t maximum = uint64_t{128} << 20;
     const uint64_t cache = reserve_ / 8 < maximum ? reserve_ / 8 : maximum;
-    return {true, reclaim_ || growth_pressure, critical_, critical_ ? 0 : cache};
+    return {true, reclaim_ || growth_pressure, critical_, critical_ ? 0 : constrained_ ? std::min<uint64_t>(cache, uint64_t{4} << 20) : cache};
   }
 };
 

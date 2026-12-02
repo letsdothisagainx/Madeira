@@ -405,10 +405,13 @@ DynamicBuffer::TrimCompletedForQueue(uint64_t queue_domain, uint64_t coherent_se
     g_trim_total_n.fetch_add(detached_count, std::memory_order_relaxed);
     g_trim_total_bytes.fetch_add(detached_bytes, std::memory_order_relaxed);
     const uint64_t report = dynamicRegistryState().reports.fetch_add(1, std::memory_order_relaxed);
-    if (report < 4 || (report & 63) == 0)
-      ERR("[dynamic-memory-pressure-v1] policy=bounded-hot-v3 scan=registered-cursor-v2 storage=owner-heap-v1 cache-detached=", detached_bytes,
+    if (report < 4 || (report & 63) == 0) {
+      const auto after = memoryPressureSnapshot(true);
+      ERR("[dynamic-memory-pressure-v1] policy=bounded-hot-v3 retention=early-headroom-v1 scan=registered-cursor-v2 storage=owner-heap-v1 cache-detached=", detached_bytes,
           " entries=", detached_count, " coherent=", coherent_seq_id,
-          " warm-budget=", warm_budget, " physical-freed=unmeasured");
+          " warm-budget=", warm_budget, " available-before=", pressure.available,
+          " available-after=", after.available, " available-after-valid=", after.valid, " physical-freed=unmeasured");
+    }
   }
   return detached_bytes;
 }

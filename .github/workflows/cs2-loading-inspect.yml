@@ -55,6 +55,9 @@ jobs:
           python3 tests/host/check-address-wait-bridge.py
           python3 tests/host/check-wait-address-lifetime.py --normal-only
           python3 tests/host/check-loader-wow-module.py
+          python3 tests/host/check-fex-scratch-pressure.py
+          python3 tests/host/check-fex-startup-failure.py
+          python3 tests/host/check-dxmt-memory-pressure.py
           python3 tests/host/check-fex-alias-registration.py
           python3 tests/host/check-child-ntdll-alias.py
           python3 tests/host/check-fex-subfloor-package.py

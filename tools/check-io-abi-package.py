@@ -314,13 +314,15 @@ def fex_cpu(data, backend):
     for marker in (b'[fex-core-init-v1]', b'[fex-ir-pool-v1]', b'[fex-owner-allocator-v1]',
                    b'[code-buffer-grow-v1]', b'WINE_IOS_FEX_CODE_GUARD_V1',
                    b'[code-buffer-reuse-v1]', b'policy=monotonic-v1', b'candidate_rip=0x',
-                   b'lock=bounded-spin-park-v1'):
+                   b'lock=bounded-spin-park-v1', b'[compiler-scratch-pressure-v1]', b'policy=idle-scratch-v1', b'decoder-bound-v1'):
         assert marker in data, f'stale {backend} FEX shared protection: {marker!r}'
     fex_arena_exports(data, require_hold_release=backend == 'wow64', code_exports=code_exports,
                       require_hybrid=backend == 'arm64ec',
                       data_exports={b'MadeiraFEXAliasABIV1': 0x4d414c0102a00020,
                                     b'IosSubfloorProtocolV1': 0x4d53460100000001,
-                                    b'IosInvalidationHeapABIV1': 0x4d49480100000001} if backend == 'arm64ec' else None)
+                                    b'IosInvalidationHeapABIV1': 0x4d49480100000001,
+                                    b'MadeiraScratchPressureABIV1': 0x4d53500102000018} if backend == 'arm64ec' else
+                                   {b'MadeiraScratchPressureABIV1': 0x4d53500102000018})
     fex_diagnostics_contracts(data, backend)
 
 
@@ -339,6 +341,7 @@ def check(staged, app, ipa):
     assert (app / 'aarch64-windows/wow64.dll').read_bytes() == expected, 'Xcode packaged a stale WoW64 producer'
     native = (app / 'Madeira.debug.dylib').read_bytes()
     assert CONSUMER in native, 'native IOSB consumer missing from linked image'
+    assert b'[compiler-scratch-budget-v1]' in native, 'native compiler scratch budget consumer missing'
     assert b'[steam-handoff-v1]' in native and b'_madeira_child_server_exited' in native, 'native Steam restart consumer missing'
     assert b'[fex-owner-v1] pre-crt' in native and b'[fex-owner-v1] retired' in native, 'native FEX ownership lifecycle missing'
     assert b'[fex-owner-census-v2]' in native, 'native FEX live-owner census missing'

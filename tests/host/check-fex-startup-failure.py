@@ -160,6 +160,48 @@ int main(){
   a.UnclaimBuffer();b.UnclaimBuffer();assert(node_allocations==nodes);fail_nodes=false;
  }
  assert(backing.empty());
+
+ // Production trim: completed disowned capacity, active writer exclusion,
+ // bounded batch, stale client/destructor/reown safety, no release under lock.
+ {PooledAllocatorVirtual p("pressure-idle");using Flag=IntrusivePooledAllocator::BufferOwnedFlag;using State=IntrusivePooledAllocator::ClientFlags;
+  std::vector<std::unique_ptr<Flag>> flags;
+  std::vector<IntrusivePooledAllocator::ContainerType::iterator> slots;
+  for(unsigned i=0;i<24;i++){
+   flags.emplace_back(new Flag{State::FLAG_FREE});auto a=p.TryClaimBuffer(2<<20,flags.back().get());assert(a);
+   slots.push_back(*a); // Keep all owned until the complete population exists.
+  }
+  for(unsigned i=0;i<23;i++){p.DisownBuffer(slots[i]);(*slots[i])->LastUsed.store(IntrusivePooledAllocator::ClockType::now()-std::chrono::seconds(1));}
+  std::strcpy((char*)(*slots[23])->Ptr,"live-writer");
+  unsigned before=frees;assert(p.TrimIdleScratch(false)==0&&frees==before);
+  size_t released=p.TrimIdleScratch(true);assert(released==(16u<<21)&&frees==before+16);
+  assert(!std::strcmp((char*)(*slots[23])->Ptr,"live-writer"));
+  assert(p.TrimIdleScratch(true)==0); // Throttle without extra native work.
+  unsigned free_clients=0;
+  for(unsigned i=0;i<23;i++){
+   if(*flags[i]==State::FLAG_FREE){free_clients++;assert(!p.TryToReownBuffer(slots[i],2<<20,flags[i].get()));}
+   p.UnclaimBuffer(slots[i],flags[i].get()); // FREE skips stale iterator safely.
+  }
+  assert(free_clients==16);p.UnclaimBuffer(slots[23],flags[23].get());
+ }
+ assert(backing.empty());
+
+ // The new erase path races the real reown CAS without reading stale storage.
+ struct InspectPool:IntrusivePooledAllocator{
+  ~InspectPool(){FreeAllBuffers();}
+  void* Alloc(size_t n)override{return FEXCore::Allocator::VirtualAlloc(n);}
+  void Free(void* p,size_t n)override{assert(AllocationMutex.try_lock());AllocationMutex.unlock();FEXCore::Allocator::VirtualFree(p,n);}
+ };
+ for(unsigned trial=0;trial<100;trial++){
+  InspectPool p;using Flag=IntrusivePooledAllocator::BufferOwnedFlag;using State=IntrusivePooledAllocator::ClientFlags;
+  Flag old{State::FLAG_FREE},recent{State::FLAG_FREE};auto a=p.TryClaimBuffer(16<<20,&old),b=p.TryClaimBuffer(1<<20,&recent);assert(a&&b);
+  p.DisownBuffer(*a);(**a)->LastUsed.store(IntrusivePooledAllocator::ClockType::now()-std::chrono::seconds(2));
+  p.DisownBuffer(*b);(**b)->LastUsed.store(IntrusivePooledAllocator::ClockType::now()-std::chrono::seconds(1));
+  std::atomic<bool> go{false};bool won=false;
+  std::thread owner([&]{while(!go.load())std::this_thread::yield();won=bool(p.TryToReownBuffer(*a,16<<20,&old));});
+  go=true;size_t released=p.TrimIdleScratch(true);owner.join();assert(won?(released==0):(released==(16u<<20)));
+  p.UnclaimBuffer(*a,&old);p.UnclaimBuffer(*b,&recent);
+ }
+ assert(backing.empty());
  // A recoverable object allocator never constructs through NULL; the legacy
  // no-exceptions API keeps its explicit fatal contract.
  fail_meta=1;auto absent=fextl::try_make_unique<Object>();assert(!absent&&!Object::created);
