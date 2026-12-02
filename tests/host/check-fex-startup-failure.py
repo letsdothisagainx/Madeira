@@ -12,6 +12,9 @@ def run(code,d,name,includes=()):
  src=d/(name+'.cpp');src.write_text(code);exe=d/name
  compiler=os.environ.get('CXX','c++');version=subprocess.check_output([compiler,'--version'],text=True)
  flags=[] if 'clang' in version.lower() else ['-Wno-changes-meaning']
+ # GCC 13 diagnoses the fixture's empty allocator base in production's
+ # designated aggregate initializer; GCC 14 does not. No runtime field is hidden.
+ if name=='core-init':flags.append('-Wno-missing-field-initializers')
  subprocess.run([compiler,'-std=c++20','-Wall','-Wextra','-Werror','-Wno-unused-function','-Wno-unused-parameter','-Wno-misleading-indentation',*flags,'-fsanitize=address,undefined','-fno-sanitize-recover=all','-pthread',*['-I'+str(x) for x in includes],str(src),'-o',str(exe)],check=True)
  subprocess.run([str(exe)],check=True)
 with tempfile.TemporaryDirectory() as t:
