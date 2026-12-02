@@ -107,7 +107,7 @@ with tempfile.TemporaryDirectory(prefix='madeira-dxmt-transaction-') as director
     native = Path(directory) / 'native.a'
     native.write_bytes(b'archive fixture' + b'\0'.join(package.NATIVE_MARKERS))
     package.markers(native, package.NATIVE_MARKERS)
-    for lane in (b'[texture-live-budget-v2]', b'[transient-reuse-v2]', b'[cpu-command-cache-v1]', b'[cpu-command-vm-v1]', b'[shader-bytecode-v1]', b'policy=lossless-lz-v1'):
+    for lane in (b'[texture-live-budget-v2]', b'[transient-reuse-v2]', b'[cpu-command-cache-v1]', b'[cpu-command-vm-v1]'):
         assert lane in package.NATIVE_MARKERS
         native.write_bytes(b'archive fixture' + b'\0'.join(marker for marker in package.NATIVE_MARKERS if marker != lane))
         try:
@@ -117,6 +117,21 @@ with tempfile.TemporaryDirectory(prefix='madeira-dxmt-transaction-') as director
         else:
             raise AssertionError('old native memory producer passed compiled marker gate: ' + lane.decode())
     print('PASS native budget with every previous capability but no compiled completion lane is rejected')
+    # D3D11's cache is compiled in PE, not the native D3D9 frontend. Reject
+    # stale actual D3D11 policy while keeping all existing native requirements.
+    native_recipe=(ROOT/'build/dxmt-ios/build.sh').read_text()
+    assert 'd3d11_pipeline_cache.cpp' not in native_recipe
+    for lane in package.SHADER_BYTECODE_MARKERS:
+        assert lane in package.PE_MARKERS and lane not in package.NATIVE_MARKERS
+        old_pe=Path(directory)/'old-d3d11.dll'
+        old_pe.write_bytes(b'bounded marker fixture'+b'\0'.join(m for m in package.PE_MARKERS if m!=lane))
+        try:
+            package.markers(old_pe,package.PE_MARKERS)
+        except AssertionError as error:
+            assert lane.decode() in str(error)
+        else:
+            raise AssertionError('old D3D11 producer passed policy gate')
+    print('PASS actual component scope: shader bytecode policy mandatory in all D3D11 PE images, native D3D9 keeps its unchanged contracts')
     native.write_bytes(b'old native archive without the process-budget producer')
     try:
         package.markers(native, package.NATIVE_MARKERS)

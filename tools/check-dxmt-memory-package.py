@@ -18,13 +18,17 @@ FARMS = ('aarch64-windows', 'arm64ec-windows', 'i386-windows')
 MODULES = {'d3d11.dll': 'D3D11CreateDevice', 'dxgi.dll': 'CreateDXGIFactory1',
            'd3d10core.dll': 'D3D10CoreCreateDevice', 'winemetal.dll': None}
 MANIFEST = 'arm64ec-windows/madeira-dxmt-memory.json'
-PE_MARKERS = (b'[dynamic-memory-pressure-v1]', b'policy=bounded-hot-v3', b'storage=owner-heap-v1',
+COMMON_MEMORY_MARKERS = (b'[dynamic-memory-pressure-v1]', b'policy=bounded-hot-v3', b'storage=owner-heap-v1',
               b'counter-storage=census-perf-heap-v1', b'scan=registered-cursor-v2',
               b'pe-command-state=dedup-hud-v1', b'scheduler=ready-work-v1', b'shader-create=singleflight-v1', b'[upload-memory-v1]',
               b'texture-admission=physical-v1', b'texture-accounting=bc-blocks-v1', b'[initializer-failure-v1]',
-              b'[cpu-encode-memory-v1]', b'[transient-reuse-v2]', b'[cpu-command-cache-v1]', b'[cpu-command-vm-v1]',
-              b'[shader-bytecode-v1]', b'policy=lossless-lz-v1')
-NATIVE_MARKERS = (*PE_MARKERS, b'[madeira-memory-pressure-v1]', b'[native-heap-relief-v1]',
+              b'[cpu-encode-memory-v1]', b'[transient-reuse-v2]', b'[cpu-command-cache-v1]', b'[cpu-command-vm-v1]')
+# The native frontend compiles dxmt/ + d3d9/, not d3d11_pipeline_cache.cpp.
+# Require that changed producer in each real D3D11 PE DLL. Preserve every
+# previously required native marker without claiming native D3D9 uses it.
+SHADER_BYTECODE_MARKERS = (b'[shader-bytecode-v1]', b'policy=lossless-lz-v1')
+PE_MARKERS = (*COMMON_MEMORY_MARKERS, *SHADER_BYTECODE_MARKERS)
+NATIVE_MARKERS = (*COMMON_MEMORY_MARKERS, b'[madeira-memory-pressure-v1]', b'[native-heap-relief-v1]',
                   b'[metal-resource-batch-v1]', b'release-probe=opt-in',
                   b'[texture-growth-budget-v1]', b'[metal-vertex-descriptor-owner-v1]',
                   b'[texture-live-budget-v2]', b'[texture-gpu-events-v1]')

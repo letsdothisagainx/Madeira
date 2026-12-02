@@ -58,11 +58,13 @@ matches, repeated replacement, concurrent scratch accounting, parser failure
 and retry, single-flight identity, explicit keep-IR, and balanced cleanup.
 ASan/UBSan checks run only those ordinary inputs. No guest bytes execute.
 
-The memory transaction installs/restores the new header for native DXMT and
-all three PE architectures. Cache keys include it. The packaged memory manifest
+The memory transaction installs/restores the new header for all three PE
+D3D11 architectures. Native D3D9 does not compile this D3D11 cache. Cache keys
+include the header. The packaged memory manifest
 records exact original/staged source and recipe hashes; all actual D3D11 PE
-binaries and native DXMT must contain the compiled lossless-storage policy.
-An old component lacking that policy fails the package gate.
+binaries must contain the compiled lossless-storage policy. Native DXMT retains
+all its prior required contracts. An old D3D11 component lacking the new policy
+fails the package gate.
 
 Export adds only low-frequency owned-capacity snapshots and initialized mip
 policy. Existing physical headroom, direct refusal records and crash evidence
