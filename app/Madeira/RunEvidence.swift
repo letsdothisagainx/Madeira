@@ -1394,6 +1394,11 @@ final class RunEvidenceRecorder {
         } else if let observation=Self.guestTermination(line) {
             let row=stamp(observation);store.record("timeline",row)
             if observation["event"] as? String == "guest-process-exit" {store.guestExit(row)}
+        } else if line.contains("[shader-bytecode-v1]") {
+            store.record("thread-frame-memory",stamp(["event":"shader-bytecode-storage","fields":RunEvidenceSchema.fields(line,keys:["policy","logical-retained","storage-retained","workspace","workspace-cap","snapshot"]),"scope":"DXMT-cache-owned-capacity; not-physical-footprint; concurrent-snapshot","source":"initialized-DXMT-cache"]))
+            store.setConfig("initialized-shader-bytecode",["policy":"lossless-lz-v1","workspaceCap":"4194304","textureContents":"unchanged","physicalSavings":"unmeasured"])
+        } else if line.contains("Found config env: d3d11.mipClampAuto=0") || line.contains("Found config env: d3d11.mipClampAuto=1") {
+            store.setConfig("initialized-texture-mip-policy",["mipClampAuto":line.contains("mipClampAuto=1") ? "1":"0","source":"DXMT-initialized-config","scope":"observed-renderer; correlate-process-with-native-log"])
         } else if line.contains("[cs2-texture-memory-v1]") || line.contains("[cs2-video-profile-v1]") || line.contains("[swap-config") || line.contains("[runtime-provenance") {
             store.setConfig(String(line.prefix(64).split(separator:"]").first ?? "observed"),RunEvidenceSchema.fields(line,keys:["selected","applied","deferred","mode","min","cap","source","virtual-sha256","jit-sha256","uuid","width","height","policy"]))
         }

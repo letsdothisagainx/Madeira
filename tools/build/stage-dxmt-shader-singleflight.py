@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Avoid duplicate preparation of concurrently requested identical shaders.
 
-Only a Madeira-owned build copy changes. Cache identity, bytecode ownership,
-SM50 validation, variant compilation and GPU lifetime remain unchanged.
+Only a Madeira-owned build copy changes. Validated bytecode is packed losslessly
+between compilations. Cache identity, SM50 validation and GPU lifetime remain.
 """
 import argparse
 import hashlib
@@ -31,7 +31,7 @@ def stage_file(name, source):
   // hits never acquire one. The cache map lock is never held while parsing.
   std::array<dxmt::mutex, 64> shader_prepare_mutexes_;
 ''')
-    return replace_once(source, '''    sm50_error_t err;
+    source = replace_once(source, '''    sm50_error_t err;
     sm50_shader_t sm50;
     MTL_SHADER_REFLECTION reflection;
     if (SM50Initialize(pBytecode, BytecodeLength, &sm50, &reflection, &err)) {''', '''    // A cache miss previously parsed and copied bytecode before taking the
@@ -52,6 +52,32 @@ def stage_file(name, source):
     sm50_shader_t sm50;
     MTL_SHADER_REFLECTION reflection;
     if (SM50Initialize(pBytecode, BytecodeLength, &sm50, &reflection, &err)) {''')
+    source = replace_once(source, '#include <array>', '#include <array>\n#include "madeira_shader_bytecode.hpp"')
+    source = replace_once(source, '    std::vector<uint8_t> bytecode_;', '    ShaderBytecode bytecode_;')
+    source = replace_once(source, '''        bytecode_.assign((const uint8_t *)pBytecode, (const uint8_t *)pBytecode + BytecodeLength);
+        SM50Destroy(shader);
+        shader = nullptr;''', '''        // Release the parsed IR before bounded packing scratch is acquired.
+        // Reflection/argument metadata was already copied above, as before.
+        SM50Destroy(shader);
+        shader = nullptr;
+        bytecode_.assign((const uint8_t *)pBytecode, (const uint8_t *)pBytecode + BytecodeLength);''')
+    source = replace_once(source, '''        if (SM50Initialize(bytecode_.data(), bytecode_.size(), &shader, &reflection, &err)) {''', '''        // The parser receives the exact original DXBC, never its cache encoding.
+        // This temporary is serialized by parse_mutex_; successful parsing owns
+        // its IR before both source representations can be released.
+        auto original = bytecode_.view();
+        if (SM50Initialize(original.data, bytecode_.size(), &shader, &reflection, &err)) {''')
+    source = replace_once(source, '          bytecode_.shrink_to_fit();', '')
+    source = replace_once(source, '''    if (n == 1 || (n & 1023) == 0)
+      WARN("[shader-ir]''', '''    if (n == 1 || (n & 1023) == 0) {
+      const auto logical = ShaderBytecode::retainedLogical();
+      const auto storage = ShaderBytecode::retainedStorage();
+      WARN("[shader-bytecode-v1] policy=lossless-lz-v1 logical-retained=", logical,
+           " storage-retained=", storage, " workspace=", ShaderBytecode::workspaceBytes(),
+           " workspace-cap=4194304 snapshot=concurrent physical-saving=unmeasured");
+    }
+    if (n == 1 || (n & 1023) == 0)
+      WARN("[shader-ir]''')
+    return source
 
 
 def stage(source_dir, output_dir, overlay_dir=None):

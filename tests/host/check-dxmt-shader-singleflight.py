@@ -51,6 +51,7 @@ PREFIX = r'''
 #include <unordered_map>
 #include <vector>
 #include "sha1_util.hpp"
+#include "shader_bytecode.hpp"
 using namespace std::chrono_literals;
 namespace dxmt {
 using mutex = std::mutex; // Host adapter for the production Windows SRW mutex.
@@ -95,16 +96,19 @@ public:
   Sha1Digest sha1_;
   MTL_SHADER_REFLECTION reflection_;
   MTL_SM50_SHADER_ARGUMENT *arguments_info_buffer;
-  std::vector<uint8_t> bytecode_;
+  __BYTECODE_TYPE__ bytecode_;
+  mutex parse_mutex_;
   static void *operator new(size_t n){constructors.fetch_add(1);return ::operator new(n);}
   static void operator delete(void*p){deleted.fetch_add(1);::operator delete(p);}
 __CONSTRUCTOR__
 __DESTRUCTOR__
+__HANDLE__
  };
 __CACHE_MEMBERS__
  bool keep_shader_ir_=false;
  unsigned published=0;
  void NoteShaderCached(size_t){published++;} // Already inside the production map lock.
+ void NoteShaderReparsed(size_t){}
 __CREATE__
 };
 static void reset(bool block=false,unsigned fail=0){
@@ -119,7 +123,10 @@ static void validate(PipelineCache::CachedSM50Shader *shader,const std::vector<u
  check(shader!=nullptr,"genuine success returns cached shader");
  check(shader->reflection_.NumArguments==1&&shader->arguments_info_buffer[0].value==17&&shader->arguments_info_buffer[1].value==29,"reflection preserved");
  if(keep){check(shader->shader&&shader->shader->bytes==data&&shader->bytecode_.empty(),"kept native IR ownership");}
- else{check(!shader->shader&&shader->bytecode_==data,"exact retained bytecode ownership");}
+ else{
+  check(!shader->shader,"IR was released");
+  __EXACT_COMPARE__
+ }
 }
 '''
 
@@ -192,9 +199,21 @@ static void failure_case(){
  }
  check(native_live==0&&constructors==deleted,"retry ownership balanced");
 }
+static void restore_case(){
+ reset(false);
+ const auto data=bytes(29);
+ {
+  PipelineCache cache;auto*s=cache.CreateShader(data.data(),data.size());validate(s,data,false);
+  failures=1;check(!s->handle(),"real parse failure remains failure");
+  validate(s,data,false); // failed restoration/parse retains its owned source
+  check(s->handle() && s->shader->bytes==data && s->bytecode_.empty(),"parser received exact original bytecode and consumed cache source");
+  const auto before=prepares.load();check(s->handle()==s->shader && prepares==before,"parsed IR reused without decoding again");
+ }
+ check(native_live==0&&constructors==deleted,"restored owners retire once");
+}
 int main(){
  duplicate_case(false);duplicate_case(true);
- distinct_case(false);distinct_case(true);failure_case();
+ distinct_case(false);distinct_case(true);failure_case();restore_case();
  std::puts("PASS actual CreateShader/constructor/destructor; native SM50 API stub; no GPU/FPS claim");
  return 0;
 }
@@ -229,13 +248,17 @@ with tempfile.TemporaryDirectory(prefix='madeira-shader-singleflight-') as temp:
     for label, text, expected in [('baseline', source, 8), ('candidate', candidate, 1)]:
         first = text.index('  std::unordered_map<Sha1Digest, std::unique_ptr<CachedSM50Shader>> shaders_;')
         end = text.index('  /* ml1222: d3d11.keepShaderIR=', first)
-        harness = PREFIX.replace('__CONSTRUCTOR__', constructor).replace('__DESTRUCTOR__', destructor)
+        harness = PREFIX.replace('__CONSTRUCTOR__', function(text, '    CachedSM50Shader(PipelineCache *cache,')).replace('__DESTRUCTOR__', destructor)
+        harness = harness.replace('__HANDLE__', function(text, '    virtual sm50_shader_t handle()'))
+        harness = harness.replace('__BYTECODE_TYPE__', 'ShaderBytecode' if label == 'candidate' else 'std::vector<uint8_t>')
+        compare = 'auto view=shader->bytecode_.view();check(std::vector<uint8_t>(view.data,view.data+shader->bytecode_.size())==data,"lossless retained bytecode ownership");' if label == 'candidate' else 'check(shader->bytecode_==data,"exact retained bytecode ownership");'
+        harness = harness.replace('__EXACT_COMPARE__', compare)
         harness = harness.replace('__CACHE_MEMBERS__', text[first:end]).replace('__CREATE__', function(text, name))
         harness += SUFFIX.replace('EXPECTED_DUPLICATES', str(expected)).replace('CANDIDATE', str(int(label=='candidate')))
         path = temp / (label+'.cpp')
         path.write_text(harness)
         binary = temp / label
-        subprocess.run(CXX + ['-std=c++20', '-O2', '-pthread', '-I'+str(sha_dir), str(path),
+        subprocess.run(CXX + ['-std=c++20', '-O2', '-pthread', '-I'+str(sha_dir), '-I'+str(ROOT/'build/dxmt-ios'), str(path),
                               str(sha_dir/'sha1_util.cpp'), str(temp/'sha1.o'), '-o', str(binary)], check=True)
         print(label, 'CreateShader SHA256', hashlib.sha256(function(text,name).encode()).hexdigest(), flush=True)
         subprocess.run([str(binary)], check=True, timeout=30)

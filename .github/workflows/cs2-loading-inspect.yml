@@ -71,6 +71,13 @@ jobs:
           python3 tests/host/check-pressure-boundary-observation.py ${{ runner.os == 'macOS' && '--require-swift' || '' }}
           python3 tests/host/check-dxmt-resource-budget.py --run14-normal-only
           python3 tests/host/check-dxmt-upload-window.py
+          python3 tests/host/check-dxmt-shader-bytecode.py
+          python3 tests/host/check-dxmt-shader-singleflight.py
+          python3 tests/host/check-dxmt-memory-build.py
+          python3 tests/host/check-dxmt-texture-admission.py
+          python3 tests/host/check-cs2-texture-memory-profile.py ${{ runner.os == 'macOS' && '--require-swift' || '' }}
+          python3 tests/host/check-cs2-video-profile.py ${{ runner.os == 'macOS' && '--require-swift' || '' }}
+          python3 tests/host/check-cs2-texture-child-environment.py
           python3 tests/host/check-dxmt-credit-fence-snapshot.py
           python3 tests/host/check-input-queue.py
           python3 tests/host/check-controller-delivery.py

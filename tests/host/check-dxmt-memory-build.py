@@ -27,7 +27,7 @@ def run(repo, operation, state):
 
 with tempfile.TemporaryDirectory(prefix='madeira-dxmt-transaction-') as directory:
     repo = Path(directory) / 'repo'
-    inputs = [*('src/dxmt/' + name for name in stage.UPLOAD), *stage.DYNAMIC, *stage.CENSUS, *stage.PERF, *stage.COMMAND_STATE, *stage.SCHEDULER, *stage.SHADER_SINGLEFLIGHT, *stage.TEXTURE_ACCOUNTING, *stage.TEXTURE_ADMISSION]
+    inputs = [*('src/dxmt/' + name for name in stage.UPLOAD), *stage.DYNAMIC, *stage.CENSUS, *stage.PERF, *stage.COMMAND_STATE, *stage.SCHEDULER, *stage.SHADER_SINGLEFLIGHT, *stage.TEXTURE_ACCOUNTING, *stage.TEXTURE_ADMISSION, 'src/d3d11/d3d11_device.cpp']
     original = {}
     for name in inputs:
         path = repo / 'dxmt' / name
@@ -37,7 +37,7 @@ with tempfile.TemporaryDirectory(prefix='madeira-dxmt-transaction-') as director
         original[name] = data
     scripts = ['stage-dxmt-memory-compat.py', 'stage-dxmt-upload-memory.py', 'stage-dxmt-dynamic-memory.py',
                'stage-dxmt-initializer-failure.py', 'stage-dxmt-census-heap.py', 'stage-dxmt-perf-heap.py', 'stage-dxmt-command-state.py', 'stage-dxmt-task-wake.py', 'stage-dxmt-shader-singleflight.py',
-               'stage-dxmt-texture-accounting.py', 'stage-dxmt-texture-admission.py']
+               'stage-dxmt-texture-accounting.py', 'stage-dxmt-texture-admission.py', 'stage-dxmt-upload-window.py']
     for name in scripts:
         path = repo / 'tools/build' / name
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -45,13 +45,14 @@ with tempfile.TemporaryDirectory(prefix='madeira-dxmt-transaction-') as director
     header = repo / 'build/dxmt-ios/memory_pressure.hpp'
     header.parent.mkdir(parents=True)
     shutil.copyfile(ROOT / 'build/dxmt-ios/memory_pressure.hpp', header)
+    shutil.copyfile(ROOT / 'build/dxmt-ios/shader_bytecode.hpp', header.with_name('shader_bytecode.hpp'))
     unrelated = repo / 'dxmt/unrelated-source.cpp'
     unrelated.write_bytes(b'preserve this unrelated file\n')
     state = Path(directory) / 'state'
     result = run(repo, 'apply', state)
     assert result.returncode == 0, result.stdout + result.stderr
     metadata = json.loads((state / 'state.json').read_text())
-    assert len(metadata['records']) == 22 and metadata['applied']
+    assert len(metadata['records']) == 24 and metadata['applied']
     for name, record in metadata['records'].items():
         assert hashlib.sha256((repo / 'dxmt' / name).read_bytes()).hexdigest() == record['staged']
     # Both PE and native compiler commands compile beside these exact headers.
@@ -62,6 +63,8 @@ with tempfile.TemporaryDirectory(prefix='madeira-dxmt-transaction-') as director
     assert '[cpu-command-cache-v1]' in (repo / 'dxmt/src/dxmt/dxmt_command_queue.cpp').read_text()
     assert '[cpu-command-vm-v1]' in (repo / 'dxmt/src/dxmt/dxmt_ring_bump_allocator.hpp').read_text()
     assert '[texture-bounded-upload-v1]' in (repo / 'dxmt/src/dxmt/dxmt_resource_initializer.cpp').read_text()
+    assert '[shader-bytecode-v1]' in (repo / 'dxmt/src/d3d11/d3d11_pipeline_cache.cpp').read_text()
+    assert (repo / 'dxmt' / stage.SHADER_BYTECODE_HEADER).read_bytes() == (ROOT / 'build/dxmt-ios/shader_bytecode.hpp').read_bytes()
     assert 'MemoryPressureController cpu_pressure_controller_;' in (repo / 'dxmt/src/dxmt/dxmt_context.hpp').read_text()
     assert '[dynamic-memory-pressure-v1]' in (repo / 'dxmt/src/dxmt/dxmt_dynamic.cpp').read_text()
     assert 'memCensusState().dynamic' in (repo / 'dxmt/src/dxmt/dxmt_dynamic.cpp').read_text()
@@ -73,9 +76,10 @@ with tempfile.TemporaryDirectory(prefix='madeira-dxmt-transaction-') as director
     for name, data in original.items():
         assert (repo / 'dxmt' / name).read_bytes() == data
     assert not (repo / 'dxmt' / stage.HEADER).exists()
+    assert not (repo / 'dxmt' / stage.SHADER_BYTECODE_HEADER).exists()
     assert unrelated.read_bytes() == b'preserve this unrelated file\n'
     assert run(repo, 'restore', state).returncode == 0, 'restore must be idempotent'
-    print('PASS actual production DXMT source staging composes all 22 owned files; restores byte-exact originals/new-header absence, preserves unrelated files and permits repeated cleanup')
+    print('PASS actual production DXMT source staging composes all 24 owned files; restores byte-exact originals/new-header absence, preserves unrelated files and permits repeated cleanup')
 
     # Emulate interruption halfway through application, before applied=true.
     half = Path(directory) / 'half'
@@ -103,7 +107,7 @@ with tempfile.TemporaryDirectory(prefix='madeira-dxmt-transaction-') as director
     native = Path(directory) / 'native.a'
     native.write_bytes(b'archive fixture' + b'\0'.join(package.NATIVE_MARKERS))
     package.markers(native, package.NATIVE_MARKERS)
-    for lane in (b'[texture-live-budget-v2]', b'[transient-reuse-v2]', b'[cpu-command-cache-v1]', b'[cpu-command-vm-v1]'):
+    for lane in (b'[texture-live-budget-v2]', b'[transient-reuse-v2]', b'[cpu-command-cache-v1]', b'[cpu-command-vm-v1]', b'[shader-bytecode-v1]', b'policy=lossless-lz-v1'):
         assert lane in package.NATIVE_MARKERS
         native.write_bytes(b'archive fixture' + b'\0'.join(marker for marker in package.NATIVE_MARKERS if marker != lane))
         try:

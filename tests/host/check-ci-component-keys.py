@@ -108,6 +108,7 @@ cases = {
     'dxmt-native-batch': ('tools/build/stage-dxmt-native-batch.py', {'dxmt', 'ipa'}),
     'dxmt-task-wake': ('tools/build/stage-dxmt-task-wake.py', {'dxmt', 'ipa'}),
     'dxmt-shader-singleflight': ('tools/build/stage-dxmt-shader-singleflight.py', {'dxmt', 'ipa'}),
+    'dxmt-shader-bytecode': ('build/dxmt-ios/shader_bytecode.hpp', {'dxmt', 'ipa'}),
     'dxmt-texture-accounting': ('tools/build/stage-dxmt-texture-accounting.py', {'dxmt', 'ipa'}),
     'dxmt-texture-admission': ('tools/build/stage-dxmt-texture-admission.py', {'dxmt', 'ipa'}),
     'dxmt-native-descriptor-owner': ('tools/build/stage-dxmt-descriptor-lifetime.py', {'dxmt', 'ipa'}),

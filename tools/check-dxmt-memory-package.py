@@ -22,7 +22,8 @@ PE_MARKERS = (b'[dynamic-memory-pressure-v1]', b'policy=bounded-hot-v3', b'stora
               b'counter-storage=census-perf-heap-v1', b'scan=registered-cursor-v2',
               b'pe-command-state=dedup-hud-v1', b'scheduler=ready-work-v1', b'shader-create=singleflight-v1', b'[upload-memory-v1]',
               b'texture-admission=physical-v1', b'texture-accounting=bc-blocks-v1', b'[initializer-failure-v1]',
-              b'[cpu-encode-memory-v1]', b'[transient-reuse-v2]', b'[cpu-command-cache-v1]', b'[cpu-command-vm-v1]')
+              b'[cpu-encode-memory-v1]', b'[transient-reuse-v2]', b'[cpu-command-cache-v1]', b'[cpu-command-vm-v1]',
+              b'[shader-bytecode-v1]', b'policy=lossless-lz-v1')
 NATIVE_MARKERS = (*PE_MARKERS, b'[madeira-memory-pressure-v1]', b'[native-heap-relief-v1]',
                   b'[metal-resource-batch-v1]', b'release-probe=opt-in',
                   b'[texture-growth-budget-v1]', b'[metal-vertex-descriptor-owner-v1]',
@@ -44,6 +45,7 @@ RECIPES = (
     'tools/build/build-shader-headers.sh',
     'tools/check-dxmt-memory-package.py', 'tools/check-system-programs.py',
     'build/dxmt-ios/build.sh', 'build/dxmt-ios/memory_pressure.hpp',
+    'build/dxmt-ios/shader_bytecode.hpp',
     'build/dxmt-ios/memory_pressure_native.h', 'build/dxmt-ios/graphics_diagnostics.h',
     'build/dxmt-ios/resource_growth_event_native.h', 'build/dxmt-ios/native_heap_relief.h',
     'build/dxmt-ios/metal_lifecycle.h', 'build/dxmt-ios/metal_submission_gate.h',

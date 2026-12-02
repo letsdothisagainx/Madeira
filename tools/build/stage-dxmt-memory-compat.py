@@ -31,6 +31,7 @@ TEXTURE_ACCOUNTING = ('src/dxmt/dxmt_mem_census.hpp', 'src/dxmt/dxmt_texture.cpp
 INITIALIZER_FAILURE = ('src/dxmt/dxmt_resource_initializer.cpp', 'src/dxmt/dxmt_resource_initializer.hpp')
 TEXTURE_ADMISSION = ('src/d3d11/d3d11_texture_device.cpp', 'src/dxmt/dxmt_resource_initializer.hpp')
 HEADER = 'src/dxmt/memory_pressure.hpp'
+SHADER_BYTECODE_HEADER = 'src/d3d11/madeira_shader_bytecode.hpp'
 
 
 def sha(data):
@@ -105,12 +106,13 @@ def prepare(root, state):
     assert text.count(marker) == 1, 'DXMT counter storage capability anchor changed'
     path.write_text(text.replace(marker, 'storage=owner-heap-v1 counter-storage=census-perf-heap-v1 pe-command-state=dedup-hud-v1 scheduler=ready-work-v1 shader-create=singleflight-v1 texture-admission=physical-v1 texture-accounting=bc-blocks-v1 cache-detached=', 1))
     outputs[HEADER] = root / 'build/dxmt-ios/memory_pressure.hpp'
+    outputs[SHADER_BYTECODE_HEADER] = root / 'build/dxmt-ios/shader_bytecode.hpp'
     records = {}
     for name, staged in outputs.items():
         path = source / name
         existed = path.exists()
-        assert existed or name == HEADER, 'DXMT source disappeared: ' + name
-        assert not (name == HEADER and existed), 'DXMT memory header is already staged'
+        assert existed or name in (HEADER, SHADER_BYTECODE_HEADER), 'DXMT source disappeared: ' + name
+        assert not (name in (HEADER, SHADER_BYTECODE_HEADER) and existed), 'DXMT memory header is already staged'
         old = read(path) if existed else b''
         new = read(staged)
         backup = state / 'original' / name
