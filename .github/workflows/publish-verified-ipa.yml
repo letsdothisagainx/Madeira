@@ -13,7 +13,7 @@ permissions:
   contents: write
 
 concurrency:
-  group: publish-ipa-736095ae
+  group: publish-ipa-6859b6d5
   cancel-in-progress: false
 
 jobs:
@@ -22,15 +22,15 @@ jobs:
     timeout-minutes: 10
     env:
       GH_TOKEN: ${{ github.token }}
-      SOURCE_REVISION: 736095ae1865866637e05c92532b165c86ec69d6
-      SOURCE_RUN: '46861733800'
-      CHECKS_RUN: '46861731009'
-      SOURCE_UUID: 680A35B7-475E-3133-8203-F76904BBC706
-      SOURCE_ARCHIVE_SHA256: 8e08b1013ed9ce8bc2e886fba164db66df388c8897651ca71e22f260d33741e2
-      SOURCE_ARTIFACT_ID: '15593414361'
-      SYMBOL_ARTIFACT_ID: '15595106760'
-      SYMBOL_ARCHIVE_SHA256: 9ba75ff53240b5d12c40040498bcf0f1d46fa739088a485976bb1ee2b1751920
-      RELEASE_TAG: ipa-736095ae
+      SOURCE_REVISION: 6859b6d5c259240831067ac07b9339d6c62aa1fb
+      SOURCE_RUN: '46987014497'
+      CHECKS_RUN: '46984366962'
+      SOURCE_UUID: 3D0579B8-9BEB-307A-AA22-F95B17AF8CE9
+      SOURCE_ARCHIVE_SHA256: b0cb84ea6c1367aef44cb4a46f713298929f80c8ed865a9525cdefeeef2c8f5f
+      SOURCE_ARTIFACT_ID: '15664851799'
+      SYMBOL_ARTIFACT_ID: '15664776935'
+      SYMBOL_ARCHIVE_SHA256: a16ef52e2991bd1a88da72100be04871e0d5a1bfb2236b4a974ece9c00a45671
+      RELEASE_TAG: ipa-6859b6d5
     steps:
       - name: Require the exact successful build and artifact
         run: |
@@ -71,7 +71,7 @@ jobs:
           PY
       - uses: actions/checkout@v4
         with:
-          ref: 736095ae1865866637e05c92532b165c86ec69d6
+          ref: 6859b6d5c259240831067ac07b9339d6c62aa1fb
           persist-credentials: false
       - uses: actions/checkout@v4
         with:
@@ -91,6 +91,15 @@ jobs:
           echo "SOURCE_IPA_SHA256=$SOURCE_IPA_SHA256" >> "$GITHUB_ENV"
           printf '::notice title=Built IPA SHA256::%s\n' "$SOURCE_IPA_SHA256"
           python3 tools/build/native-provenance.py check --root "$GITHUB_WORKSPACE" --revision "$SOURCE_REVISION" --ipa release-output/Madeira.ipa
+          python3 - <<'PY_FEX_SCRATCH'
+          import runpy, zipfile
+          gate=runpy.run_path('tools/check-io-abi-package.py')
+          with zipfile.ZipFile('release-output/Madeira.ipa') as archive:
+              for backend,path in [('wow64','aarch64-windows/xtajit.dll'),('arm64ec','arm64ec-windows/xtajit64.dll')]:
+                  gate['fex_cpu'](archive.read('Payload/Madeira.app/'+path),backend)
+              assert b'[compiler-scratch-budget-v1]' in archive.read('Payload/Madeira.app/Madeira.debug.dylib')
+          print('PASS actual published CPU images: initialized scratch ABI, bounded startup preparer and decoder, pressure policy and native provider')
+          PY_FEX_SCRATCH
           python3 delivery-tools/tests/host/check-store-recovery-package-inspector.py
           python3 delivery-tools/tools/check-store-recovery-package.py --ipa release-output/Madeira.ipa --revision "$SOURCE_REVISION" --require-pressure-boundary --require-recovery-scope --require-cs2-tso-profile --require-cs2-churn-backing --require-loader-cleanup > release-output/recovery-package.json
           cat release-output/recovery-package.json
@@ -153,22 +162,22 @@ jobs:
       - name: Publish the same IPA as a stable prerelease asset
         run: |
           cat > "$RUNNER_TEMP/ipa-release-notes.txt" <<'NOTES'
-          Madeira 736095ae1865866637e05c92532b165c86ec69d6 — lossless shader-cache headroom candidate
+          Madeira 6859b6d5c259240831067ac07b9339d6c62aa1fb — proactive compiler-scratch headroom candidate
 
-          Normal runtime change: validated shader bytecode is retained losslessly in a bounded packed representation when it saves at least 12.5%; incompressible, tiny and oversized inputs retain raw bytes. The SM50 preparation object, which owns its own bytecode copy, is released before packing scratch. A real later compilation restores the exact original bytes under the existing parse lock. Packing scratch has a 4 MiB payload cap per DXMT image.
+          Normal runtime changes: decoder scratch storage follows the existing instruction-count bound instead of reserving 65,536 decoded-instruction slots for every use. The checked first-dispatch preparer requests the same bounded storage, so it cannot preallocate the old maximum before decoding. Completed compiler scopes trim only relinquished scratch buffers when freshly measured headroom (minus outstanding graphics credits) falls below 512 MiB or twice the admission floor. The query is globally bounded to once per 100 ms per FEX CPU image; each pool uses a try-lock, a 250 ms interval, bounded scans and a maximum 16-buffer release batch. Reowning races use the existing ownership CAS; active buffers and executable/JIT backing are excluded. One recent spare and a small idle allowance preserve reuse.
 
-          Run36 recorded roughly 80 MiB of retained shader source before its first physical-budget texture refusal. This candidate reduces that owner's allocation capacity when eligible source compresses. Its physical-headroom and gameplay benefit need iPhone validation. The safety floor, truthful allocation errors, texture contents, GPU completion ownership, installation, JIT1152 MiB split768/384, and startup/input safeguards are preserved.
+          DXMT reduces optional completed warm-buffer retention from 96 MiB to 4 MiB below 512 MiB available memory on the tested 6 GiB budget, restoring only above 640 MiB. The existing genuine GPU-completion/reuse checks and safety reserve are unchanged. Released capacity is not reported as physical savings: native headroom is measured again. The prior lossless shader-cache saving remains in place.
 
-          Source: 736095ae1865866637e05c92532b165c86ec69d6
-          Native UUID: 680A35B7-475E-3133-8203-F76904BBC706
+          Source: 6859b6d5c259240831067ac07b9339d6c62aa1fb
+          Native UUID: 3D0579B8-9BEB-307A-AA22-F95B17AF8CE9
           IPA SHA256: __BUILT_IPA_SHA256__
-          Build: https://github.com/letsdothisagainx/Madeira/actions/runs/46861733800
-          Normal regressions and iPhone SDK checks: https://github.com/letsdothisagainx/Madeira/actions/runs/46861731009
-          Symbols: Madeira-native-symbols in build 46861733800
+          Build: https://github.com/letsdothisagainx/Madeira/actions/runs/46987014497
+          Normal regressions and iPhone SDK checks: https://github.com/letsdothisagainx/Madeira/actions/runs/46984366962
+          Symbols: Madeira-native-symbols in build 46987014497
 
-          The build/package gates verify the native DXMT safeguards and all three rebuilt PE D3D11 implementations, including exact staged sources, recipe hashes and the compiled lossless-storage policy in the changed D3D11 producers. The public IPA download is compared byte-for-byte with the built artifact and SHA256SUMS.
+          Normal owned fixtures cover the real pool release/reown race and active writer, bounded batches, stale clients, ABI/version/busy/error handling, query caching and hysteresis, decoder sizing before pointer publication, existing startup and lossless shader bytes. Final package gates require both rebuilt FEX CPUs' initialized ABI and compiled policies, the native budget provider, rebuilt DXMT policy and matching source/component provenance. The published IPA is downloaded without authentication and compared byte-for-byte with the built artifact and SHA256SUMS.
 
-          Phone test: launch CS2, attempt the practice map, then Export Run. Check retained shader storage versus logical source, actual headroom, texture outcomes and sustained frame progress. The renderer null-object chain, playable gameplay, visuals and physical-controller delivery remain unverified.
+          The 300–500 MiB loading-headroom target, sustained gameplay/frame pacing, visuals, physical-controller delivery and iPhone observer latency remain unvalidated. The abrupt prior log ending is not an authoritative jetsam report. Phone test: launch CS2, attempt the practice map, then tap Export Run. Compare actual available/compressed memory, compiler release requests, decoder policy exercise, texture failures and sustained frame progress. No reinstall, account reset or manual configuration edits are required.
           NOTES
           python3 - <<'PY_NOTES'
           import os
@@ -177,9 +186,9 @@ jobs:
           p.write_text(p.read_text().replace('__BUILT_IPA_SHA256__', os.environ['SOURCE_IPA_SHA256']))
           PY_NOTES
           if gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            gh release edit "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --title 'Madeira 736095ae - lossless shader-cache headroom candidate' --notes-file "$RUNNER_TEMP/ipa-release-notes.txt"
+            gh release edit "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --title 'Madeira 6859b6d5 - proactive compiler-scratch headroom candidate' --notes-file "$RUNNER_TEMP/ipa-release-notes.txt"
           else
-            gh release create "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --title 'Madeira 736095ae - lossless shader-cache headroom candidate' --notes-file "$RUNNER_TEMP/ipa-release-notes.txt" --draft --prerelease
+            gh release create "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --title 'Madeira 6859b6d5 - proactive compiler-scratch headroom candidate' --notes-file "$RUNNER_TEMP/ipa-release-notes.txt" --draft --prerelease
           fi
           gh release upload "$RELEASE_TAG" release-output/Madeira.ipa release-output/SHA256SUMS release-output/recovery-package.json release-output/run-evidence-package.json release-output/native-symbols.json --repo "$GITHUB_REPOSITORY" --clobber
           gh release edit "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --draft=false --prerelease --latest=false
