@@ -62,6 +62,7 @@ registry += ''.join(body(signal, marker) for marker in (
     'int ios_thread_registry_count(void)',
     'int ios_thread_registry_purge_range(',
     'static int ios_thread_port_gone(',
+    'int ios_thread_mach_port_is_dead(',
     'int ios_thread_registry_range_busy(',
 ))
 reapers = body(thread, 'struct ios_thread_group\n{') + ';\n'
@@ -71,7 +72,26 @@ static pthread_mutex_t ios_thread_group_mutex = PTHREAD_MUTEX_INITIALIZER;
 static pthread_mutex_t ios_thread_reapers[64];
 static pthread_once_t ios_thread_reapers_once = PTHREAD_ONCE_INIT;
 '''
-reapers += body(thread, 'static void ios_thread_reapers_init(') + body(thread, 'int ios_thread_process_forget(')
+windows=windows.replace('ios_thread_process_quiescent_lease(expected_peb)', 'fixture_retired_lease(expected_peb)')
+reapers += body(thread, 'static void ios_thread_reapers_init(') + body(thread, 'int ios_thread_process_forget(') + body(thread, 'int ios_thread_process_window_retirement(') + body(thread, 'unsigned long long ios_thread_process_snapshot(')
+
+reapers += r'''
+/* This VA/guard fixture supplies retired generation metadata. Native/Mach,
+ * boot-gate and actual child-prefix transitions are covered by the common
+ * child fixture; an owner address alone is no longer retirement evidence. */
+static unsigned long long fixture_retired_lease(void *owner) {
+    static unsigned long long next;
+    unsigned i;
+    for(i=0;i<ARRAY_SIZE(ios_thread_groups);i++)
+        if(ios_thread_groups[i].owner==owner) return ios_thread_groups[i].lease;
+    for(i=0;i<ARRAY_SIZE(ios_thread_groups);i++) if(!ios_thread_groups[i].owner) {
+        ios_thread_groups[i].owner=owner;ios_thread_groups[i].lease=++next;
+        ios_thread_groups[i].exiting=ios_thread_groups[i].reclaimed=1;
+        return next;
+    }
+    assert(!"fixture retirement capacity");return 0;
+}
+'''
 
 code = r'''
 #include <assert.h>
@@ -97,7 +117,7 @@ typedef int kern_return_t, task_t;
 typedef int *task_info_t, *thread_info_t;
 typedef void *vm_region_info_t;
 typedef struct { int protection, max_protection, shared; } vm_region_basic_info_data_64_t;
-typedef struct { unsigned long long max_address; } task_vm_info_data_t;
+typedef struct { unsigned long long max_address, phys_footprint; } task_vm_info_data_t;
 struct thread_basic_info { int words[10]; };
 #define ARRAY_SIZE(a) (sizeof(a) / sizeof((a)[0]))
 #define min(a,b) ((a) < (b) ? (a) : (b))
@@ -115,6 +135,7 @@ struct thread_basic_info { int words[10]; };
 #define THREAD_BASIC_INFO_COUNT 10
 #define TASK_VM_INFO 22
 #define TASK_VM_INFO_COUNT 1
+#define TASK_VM_INFO_REV1_COUNT 1
 #define VM_REGION_BASIC_INFO_64 9
 #define VM_REGION_BASIC_INFO_COUNT_64 1
 #define VM_PROT_NONE 0
@@ -135,6 +156,11 @@ static _Thread_local void *current_peb;
 static void *ios_jit_current_peb(void) { return current_peb; }
 static time_t now = 100;
 static time_t test_time(time_t *out) { if (out) *out = now; return now; }
+static int ios_child_boot_is_held(void) { return 1; }
+static unsigned mach_thread_self(void) { return 63; }
+static size_t os_proc_available_memory(void) { return 512u<<20; }
+static int test_clock_gettime(clockid_t c, struct timespec *out) { (void)c;out->tv_sec=now;out->tv_nsec=0;return 0; }
+#define clock_gettime test_clock_gettime
 static int test_nanosleep(const struct timespec *delay, struct timespec *remaining)
 { (void)remaining; assert(delay->tv_sec <= 3); now += delay->tv_sec; return 0; }
 #define time test_time
@@ -168,11 +194,12 @@ static int overlaps(ULONG_PTR lo, ULONG_PTR hi)
 static task_t mach_task_self(void) { return 1; }
 static char *ios_query_map_floor(void) { return (char *)map_floor; }
 static kern_return_t mach_port_deallocate(task_t task, mach_port_t object)
-{ assert(task == 1 && object == 42); vm_released_ports++; return KERN_SUCCESS; }
+{ if (object == 63) return KERN_SUCCESS; /* separate pinned release right */
+  assert(task == 1 && object == 42); vm_released_ports++; return KERN_SUCCESS; }
 static kern_return_t task_info(task_t task, int flavor, task_info_t raw, mach_msg_type_number_t *count)
 {
     (void)task; (void)count; assert(flavor == TASK_VM_INFO);
-    ((task_vm_info_data_t *)raw)->max_address = map_end; return KERN_SUCCESS;
+    ((task_vm_info_data_t *)raw)->max_address = map_end; ((task_vm_info_data_t *)raw)->phys_footprint=512ull<<20; return KERN_SUCCESS;
 }
 static kern_return_t mach_vm_region(task_t task, mach_vm_address_t *addr, mach_vm_size_t *size,
                                     int flavor, vm_region_info_t raw, mach_msg_type_number_t *count, mach_port_t *object)
@@ -280,7 +307,7 @@ void ios_proc_ident_release(void *owner) { assert(owner == last_dead_owner); ide
 void ios_fd_cache_release(void *owner) { assert(owner == last_dead_owner); fd_drops++; }
 '''
 code += body(virtual, 'static ULONG_PTR ios_fex_arena_free_va(void)')
-code += windows + body(virtual, 'static int ios_wow_window_teardown( ULONG_PTR base, void *dead_peb, unsigned guard_owned )')
+code += windows + body(virtual, 'static int ios_wow_window_teardown( ULONG_PTR base, void *dead_peb, unsigned guard_owned,')
 code += f'#include "{root / "app/Madeira/steam_client_identity.h"}"\n'
 code += 'static void publish_launch(void)\n{\n' + native_publication + client + session + publication + '\n}\n'
 code += r'''
@@ -299,6 +326,7 @@ static pthread_cond_t changed = PTHREAD_COND_INITIALIZER;
 static void *boot(void *context)
 {
     struct proc *p = context;
+    ios_wow_reclaim_dead_windows();
     p->status = ios_wow_window_reserve();
     if (!p->status)
     {

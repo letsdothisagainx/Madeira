@@ -131,3 +131,20 @@ for arguments in ((False, True, False), (True, False, False), (False, True, True
         continue
     raise AssertionError('inspector accepted a missing production call path')
 print('PASS read-only Mach-O inspector: ARM64 call targets, import stubs, discovery interleaving and post-scan clock order; no code executed')
+
+policy=b'[wow-window-reclaim-v1] policy=common-child-retire-v1 scope=host-app physical-freed=unmeasured'
+required=['_ios_wow_reclaim_dead_windows','_ios_child_boot_is_held',
+          '_ios_thread_process_window_retirement','_ios_thread_mach_port_is_dead']
+symbols=[(name,0xf,1,0x1000+i*16) for i,name in enumerate(required)]
+calls={'_wine_ios_child_main':[(0x2000,required[0])],required[0]:[(0x2010,required[1])]}
+assert module.wow_cleanup_contract(policy,symbols,calls)['wowCommonCleanupRequired']
+for data,entries,graph in [(b'',symbols,calls),(policy,symbols[1:],calls),
+                           (policy,[(n,1,0,0) for n in required],calls),
+                           (policy,symbols,{}),(policy,symbols,{'_wine_ios_child_main':calls['_wine_ios_child_main']})]:
+    try: module.wow_cleanup_contract(data,entries,graph)
+    except ValueError: pass
+    else: raise AssertionError('stale or uncalled native cleanup producer accepted')
+try: module.inspect(image(),require_wow_common_cleanup=True)
+except ValueError: pass
+else: raise AssertionError('old Mach-O image passed common child cleanup requirement')
+print('PASS common-child package contract: defined native producers, compiled child-to-cleanup and cleanup-to-gate calls; stale/undefined/uncalled producers rejected')

@@ -3895,6 +3895,11 @@ static pthread_key_t ios_child_boot_key;
 static int ios_child_boot_key_ok;
 static __thread int ios_child_boot_held;
 
+int ios_child_boot_is_held(void)
+{
+    return ios_child_boot_held;
+}
+
 static void ios_child_boot_key_dtor( void *held )
 {
     if (!held) return;
@@ -3981,6 +3986,11 @@ DECLSPEC_EXPORT void wine_ios_child_main( int argc, char *argv[], int child_fd_s
     } while (0)
     CHILD_STAGE( "entry" );
     ios_child_boot_lock( argc > 1 ? argv[1] : "?" );   /* ml1213 */
+    CHILD_STAGE( "retired-window-cleanup" );
+    /* Before either machine's furniture/TEB, in the same native context that
+     * previously reaped only from 32-bit reserve. The callee positively checks
+     * the gate: disabled/timed-out serialization is a safe cleanup deferral. */
+    ios_wow_reclaim_dead_windows();
 
     /* X1 recon: EC-ness is currently session-wide (main_image_info /
      * current_machine are shared ntdll-unix globals). Log what this child

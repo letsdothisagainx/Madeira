@@ -105,6 +105,7 @@ struct ios_thread_group
     int reclaimed;
     void *prev_teb;
     pthread_t prev_pthread;
+    int prev_joinable;
 };
 static struct ios_thread_group ios_thread_groups[64];
 static unsigned long long ios_thread_next_lease;
@@ -411,6 +412,39 @@ int ios_thread_process_forget(void *owner)
     pthread_mutex_unlock(&ios_thread_group_mutex);
     pthread_mutex_unlock(&ios_thread_reapers[i]);
     return 1;
+}
+
+/* A retired window is claimed by generation and all its Mach threads have
+ * been proved dead before either call. Keep its lease through VM/JIT cleanup;
+ * a busy deferred handoff is never waited on or erased. */
+int ios_thread_process_window_retirement(void *owner, unsigned long long lease, int forget)
+{
+    unsigned i;
+    int ready = 0;
+    if (!owner || !lease) return 0;
+    pthread_once(&ios_thread_reapers_once, ios_thread_reapers_init);
+    pthread_mutex_lock(&ios_thread_group_mutex);
+    for (i = 0; i < ARRAY_SIZE(ios_thread_groups); ++i)
+        if (ios_thread_groups[i].owner == owner && ios_thread_groups[i].lease == lease) break;
+    pthread_mutex_unlock(&ios_thread_group_mutex);
+    if (i == ARRAY_SIZE(ios_thread_groups) || pthread_mutex_trylock(&ios_thread_reapers[i])) return 0;
+    pthread_mutex_lock(&ios_thread_group_mutex);
+    struct ios_thread_group *group = &ios_thread_groups[i];
+    if (group->owner == owner && group->lease == lease && !group->count &&
+        group->exiting && group->reclaimed && !group->native_threads)
+    {
+        ready = 1;
+        if (forget)
+        {
+            /* Same deferred-pthread ownership as the previous window forget,
+             * now with a matching lease and proven native/Mach quiescence. */
+            if (group->prev_pthread && group->prev_joinable) pthread_detach(group->prev_pthread);
+            memset(group, 0, sizeof(*group));
+        }
+    }
+    pthread_mutex_unlock(&ios_thread_group_mutex);
+    pthread_mutex_unlock(&ios_thread_reapers[i]);
+    return ready;
 }
 
 /* Native 64-bit pseudo-processes have no WoW window teardown to release
@@ -1934,10 +1968,16 @@ static void ios_thread_qos_named( HANDLE handle, const char *name )
  *
  * Startup routine for a newly created thread.
  */
+/* Child bootstrap pthreads are detached by the spawner; start_thread creates
+ * joinable Wine workers. Never operate on an expired detached pthread handle. */
+static _Thread_local int ios_native_pthread_joinable;
+
 static void start_thread( TEB *teb )
 {
     struct ntdll_thread_data *thread_data = (struct ntdll_thread_data *)&teb->GdiTebBatch;
     BOOL suspend;
+
+    ios_native_pthread_joinable = 1;
 
     /* iOS-Madeira 2026-07-04 perf: promote guest threads to USER_INTERACTIVE
      * QoS. Default-QoS pthreads on iOS are E-core-eligible and get heavy
@@ -2603,6 +2643,7 @@ static DECLSPEC_NORETURN void exit_thread( int status )
     TEB *current = NtCurrentTeb(), *previous = NULL;
     struct ios_thread_group *group;
     pthread_t previous_pthread = 0;
+    int previous_joinable = 0;
     unsigned long long lease = 0;
     unsigned index = ARRAY_SIZE(ios_thread_groups);
 
@@ -2630,13 +2671,15 @@ static DECLSPEC_NORETURN void exit_thread( int status )
         {
             previous = group->prev_teb;
             previous_pthread = group->prev_pthread;
+            previous_joinable = group->prev_joinable;
             group->prev_teb = current;
             group->prev_pthread = pthread_self();
+            group->prev_joinable = ios_native_pthread_joinable;
         }
         pthread_mutex_unlock(&ios_thread_group_mutex);
         /* No global registry lock across a join or VM teardown. Only this
          * process's reaper is serialized; other processes can create/exit. */
-        if (previous && previous_pthread && !pthread_join(previous_pthread, NULL)) virtual_free_teb(previous);
+        if (previous && previous_pthread && previous_joinable && !pthread_join(previous_pthread, NULL)) virtual_free_teb(previous);
         pthread_mutex_unlock(&ios_thread_reapers[index]);
     }
     pthread_exit_wrapper( status );

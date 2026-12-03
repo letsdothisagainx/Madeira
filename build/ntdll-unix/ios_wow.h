@@ -67,13 +67,15 @@ extern void ios_wow_session_arm(void);
 /* Reserve a window for the calling thread.  Idempotent per thread.  Returns
  * STATUS_NO_MEMORY when the address map cannot afford another window. */
 extern NTSTATUS ios_wow_window_reserve(void);
+/* Common child boot, before either architecture installs its TEB. No cleanup
+ * unless the caller actually owns the child-boot gate; never a worker task. */
+extern void ios_wow_reclaim_dead_windows(void);
 /* Bind the window reserved on this thread to a pseudo-process. */
 extern void ios_wow_window_bind( void *peb_id );
 /* Release a pseudo-process's window (process EXIT).  The slot stops resolving
  * at once; the 4 GB range and Wine's bookkeeping inside it are torn down when
- * the next 32-bit pseudo-process wants a slot (release-on-next-adopt: nothing
- * joins a dead pseudo-process's threads on iOS, so the teardown cannot run on
- * the dying thread, which still stands on a TEB inside the window). */
+ * the next serialized child boots (including 64-bit children). Teardown cannot
+ * run on the dying thread, which still stands on a TEB inside the window. */
 extern void ios_wow_window_release( void *peb_id );
 /* Same, for the calling thread's own pseudo-process. */
 extern void ios_wow_window_release_current(void);

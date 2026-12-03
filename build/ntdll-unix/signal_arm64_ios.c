@@ -1145,6 +1145,13 @@ static int ios_thread_port_gone( thread_t port )
     return kr == KERN_INVALID_ARGUMENT || kr == MACH_SEND_INVALID_DEST || kr == KERN_TERMINATED;
 }
 
+/* The window release owns a pinned send reference, never an unpinned/recycled
+ * port number. Unknown query results and an unavailable reference stay busy. */
+int ios_thread_mach_port_is_dead( unsigned port )
+{
+    return port && ios_thread_port_gone( (thread_t)port );
+}
+
 /* Is a thread whose TEB lies in [base, base+size) still alive?  An exited
  * process's workers can stay asleep long after its main thread is gone.  Only
  * the Mach thread's existence is asked, its TEB is never dereferenced; an

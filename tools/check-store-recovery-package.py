@@ -14,7 +14,26 @@ import struct
 import zipfile
 
 
-def inspect(data, require_pressure_boundary=False, require_recovery_scope=False, require_churn_backing=False):
+def wow_cleanup_contract(data, symbols, functions):
+    for marker in (b'[wow-window-reclaim-v1]', b'policy=common-child-retire-v1', b'scope=host-app physical-freed=unmeasured'):
+        if marker not in data:
+            raise ValueError('missing common child cleanup policy: ' + marker.decode())
+    for expected in ('_ios_wow_reclaim_dead_windows', '_ios_child_boot_is_held',
+                     '_ios_thread_process_window_retirement', '_ios_thread_mach_port_is_dead'):
+        if not any(name == expected and kind & 0xe == 0xe and not kind & 0xe0 and section and address
+                   for name, kind, section, address in symbols):
+            raise ValueError('common child cleanup producer is not defined: ' + expected)
+    if not any(target == '_ios_wow_reclaim_dead_windows'
+               for _, target in functions.get('_wine_ios_child_main', [])):
+        raise ValueError('compiled common child does not call retired-window cleanup')
+    if not any(target == '_ios_child_boot_is_held'
+               for _, target in functions.get('_ios_wow_reclaim_dead_windows', [])):
+        raise ValueError('compiled cleanup does not check the actual boot gate')
+    return {'wowCommonCleanupRequired': True, 'wowCleanupPolicy': 'common-child-retire-v1'}
+
+
+def inspect(data, require_pressure_boundary=False, require_recovery_scope=False, require_churn_backing=False,
+            require_wow_common_cleanup=False):
     if struct.unpack_from('<II', data) != (0xfeedfacf, 0x100000c):
         raise ValueError('expected thin ARM64 Mach-O native image')
     sections, symtab, indirect = [], None, None
@@ -101,7 +120,9 @@ def inspect(data, require_pressure_boundary=False, require_recovery_scope=False,
     boundaries = {index: sorted(addresses) for index, addresses in boundaries.items()}
     functions = {}
     for name, kind, index, address in symbols:
-        if not name.startswith('_ios_stuck_store_') or kind & 0xe != 0xe or kind & 0xe0 or not index:
+        selected = name.startswith('_ios_stuck_store_') or (require_wow_common_cleanup and
+                   name in ('_wine_ios_child_main', '_ios_wow_reclaim_dead_windows'))
+        if not selected or kind & 0xe != 0xe or kind & 0xe0 or not index:
             continue
         section = sections[index - 1]
         if section['name'] != b'__text':
@@ -122,6 +143,8 @@ def inspect(data, require_pressure_boundary=False, require_recovery_scope=False,
             destination = address + i + delta * 4
             calls.append((address + i, names.get(destination, hex(destination))))
         functions[name] = calls
+    if require_wow_common_cleanup:
+        wow_cleanup_contract(data, symbols, functions)
     check = functions.get('_ios_stuck_store_check')
     hot = '_ios_stuck_store_hot_check'
     checkpoint = '_ios_stuck_store_discovery_checkpoint'
@@ -181,6 +204,7 @@ def main():
     parser.add_argument('--require-cs2-churn-backing', action='store_true',
                         help='Require linked bounded churn consumer and fresh native budget provider')
     parser.add_argument('--require-loader-cleanup',action='store_true')
+    parser.add_argument('--require-wow-common-cleanup', action='store_true')
     args = parser.parse_args()
     with zipfile.ZipFile(args.ipa) as ipa:
         info = plistlib.loads(ipa.read('Payload/Madeira.app/Info.plist'))
@@ -188,7 +212,9 @@ def main():
             raise ValueError('package source revision mismatch')
         native = ipa.read('Payload/Madeira.app/Madeira.debug.dylib')
         result = inspect(native, args.require_pressure_boundary,
-                         args.require_recovery_scope, args.require_cs2_churn_backing)
+                         args.require_recovery_scope, args.require_cs2_churn_backing, args.require_wow_common_cleanup)
+        result['wowCommonCleanupRequired'] = args.require_wow_common_cleanup
+        if args.require_wow_common_cleanup: result['wowCleanupPolicy'] = 'common-child-retire-v1'
         result['cs2ChurnBackingRequired'] = args.require_cs2_churn_backing
         if args.require_cs2_tso_profile:
             import hashlib

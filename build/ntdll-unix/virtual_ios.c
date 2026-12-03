@@ -11917,7 +11917,7 @@ struct ios_wow_window
                                    never matched by a lookup again */
     unsigned   dead;            /* the owning pseudo-process has EXITED and the
                                    window waits to be torn down by the next
-                                   32-bit pseudo-process that wants a slot
+                                   serialized child boot, regardless of machine
                                    (release-on-next-adopt).  A dead slot still
                                    owns its VA and is still excluded from
                                    furniture placement, but no lookup resolves
@@ -11925,6 +11925,9 @@ struct ios_wow_window
     void      *dead_peb;        /* the exited owner's PEB, kept for the deferred
                                    teardown (JIT ledger, fd cache) */
     time_t     released_at;     /* when the owner exited, see IOS_WOW_SETTLE_SEC */
+    uint64_t   released_ns;     /* monotonic grace, never wall-clock eligibility */
+    unsigned long long dead_lease;
+    unsigned   release_mach;    /* pinned issuer send right, released on teardown */
     unsigned   guard_owned;     /* 1: the overrun guard page at B+4G is part of
                                    OUR reservation.  0: it is a pre-existing
                                    inaccessible neighbour we verified and
@@ -13344,13 +13347,12 @@ static void ios_wow_session_start(void)
 /* ---- end of lazy-window policy ---- */
 
 /* Tear a dead window down.  Defined next to delete_view(), which it needs. */
-static int ios_wow_window_teardown( ULONG_PTR base, void *dead_peb, unsigned guard_owned );
+static int ios_wow_window_teardown( ULONG_PTR base, void *dead_peb, unsigned guard_owned,
+                                    unsigned long long dead_lease );
 
-/* How long after a pseudo-process's exit the teardown waits before replacing
- * its window.  Nothing joins a pseudo-process's threads on iOS, so a laggard
- * thread can still be unwinding through the window for a moment after the
- * exit.  The teardown runs from the NEXT 32-bit process's boot, so in practice
- * the interval has long passed and nothing sleeps. */
+/* Preserve the retirement grace in addition to actual Mach/lease/reaper
+ * quiescence. Common child boot shares one monotonic three-second wait budget
+ * across all claimed generations; waiting never holds cleanup locks. */
 #define IOS_WOW_SETTLE_SEC 3
 
 /* The native D3D9 frontend's per-process teardown (dxmt,
@@ -13376,101 +13378,175 @@ void __attribute__((weak)) d3d9_native_window_teardown( unsigned long window_bas
              (void *)window_base );
 }
 
-/* RELEASE-ON-NEXT-ADOPT, step 2: tear down every window whose owner has exited.
- *
- * Runs at the top of ios_wow_window_reserve(), on the booting thread of the
- * next 32-bit pseudo-process, with no lock held.  At exit the dying thread is
- * still standing on its own TEB inside the window it would be unmapping. */
-static void ios_wow_reclaim_dead_windows(void)
+/* Common child boot, before any new TEB/furniture. The gate is required
+ * because teardown also restores session-wide PEB/WoW globals. */
+static uint64_t ios_wow_cleanup_now_ns(void)
 {
-    unsigned i;
+    struct timespec ts;
+    if (clock_gettime(CLOCK_MONOTONIC, &ts) || ts.tv_sec < 0) return 0;
+    return (uint64_t)ts.tv_sec * 1000000000ULL + ts.tv_nsec;
+}
 
-    for (i = 0; i < IOS_WOW_MAX_WINDOWS; i++)
+static int ios_wow_reclaim_matches(const struct ios_wow_window *slot,
+                                   const struct ios_wow_window *claim)
+{
+    return slot->dead == 2 && !slot->leaked && slot->base == claim->base &&
+           slot->generation == claim->generation && slot->dead_peb == claim->dead_peb &&
+           slot->dead_lease == claim->dead_lease && slot->released_ns == claim->released_ns &&
+           slot->release_mach == claim->release_mach;
+}
+
+static void ios_wow_reclaim_result(const struct ios_wow_window *claim, const char *result)
+{
+    static unsigned reports;
+    if (__atomic_fetch_add(&reports, 1, __ATOMIC_RELAXED) < 128)
+        dprintf(2, "[wow-window-reclaim-v1] policy=common-child-retire-v1 result=%s "
+                   "base=%p owner=%p lease=%llu generation=%u release-mach=%u\n",
+                result, (void *)claim->base, claim->dead_peb, claim->dead_lease,
+                claim->generation, claim->release_mach);
+}
+
+struct ios_wow_cleanup_memory { uint64_t footprint, available; int valid; };
+static struct ios_wow_cleanup_memory ios_wow_cleanup_memory_sample(void)
+{
+    struct ios_wow_cleanup_memory result = {0};
+    task_vm_info_data_t info = {0};
+    mach_msg_type_number_t count = TASK_VM_INFO_COUNT;
+    extern size_t os_proc_available_memory(void);
+    int saved = errno;
+    if (task_info(mach_task_self(), TASK_VM_INFO, (task_info_t)&info, &count) == KERN_SUCCESS &&
+        count >= TASK_VM_INFO_REV1_COUNT && info.phys_footprint)
     {
-        ULONG_PTR base;
-        void *dead_peb;
-        unsigned guard_owned;
-        time_t released_at, now;
-
-        pthread_mutex_lock( &ios_wow_mutex );
-        if (!ios_wow_windows[i].base || ios_wow_windows[i].dead != 1)
-        {
-            pthread_mutex_unlock( &ios_wow_mutex );
-            continue;
-        }
-        base        = ios_wow_windows[i].base;
-        dead_peb    = ios_wow_windows[i].dead_peb;
-        guard_owned = ios_wow_windows[i].guard_owned;
-        released_at = ios_wow_windows[i].released_at;
-        ios_wow_windows[i].dead = 2;
-        pthread_mutex_unlock( &ios_wow_mutex );
-
-        now = time( NULL );
-        if (released_at && now >= released_at && now - released_at < IOS_WOW_SETTLE_SEC)
-        {
-            struct timespec ts;
-
-            ts.tv_sec  = IOS_WOW_SETTLE_SEC - (now - released_at);
-            ts.tv_nsec = 0;
-            nanosleep( &ts, NULL );
-        }
-
-        /* Worker threads of the exited process can stay asleep long after its
-         * main thread is gone; their TEBs are inside the window.  Keep it (the
-         * next process takes another slot) while any of them still exists.
-         * MADEIRA_WOW_LIVE_WINDOW_GUARD=0 disables the check. */
-        {
-            extern int ios_thread_registry_range_busy( uintptr_t base, uintptr_t size );
-            const char *env = getenv( "MADEIRA_WOW_LIVE_WINDOW_GUARD" );
-            if ((!env || strcmp( env, "0" )) &&
-                ios_thread_registry_range_busy( base, IOS_WOW_WINDOW_SIZE ))
-            {
-                pthread_mutex_lock( &ios_wow_mutex );
-                ios_wow_windows[i].dead = 1;
-                pthread_mutex_unlock( &ios_wow_mutex );
-                continue;
-            }
-        }
-
-        /* Before ios_wow_window_teardown(), which replaces the range with
-         * PROT_NONE and purges its JIT code: native D3D9 objects are dropped
-         * first, while the memory they point into still exists.  Keyed by the
-         * window base, which the registry no longer resolves from the dead
-         * PEB at this point.  No lock is held here; the call is idempotent,
-         * so a teardown that fails and is retried later is harmless. */
-        d3d9_native_window_teardown( (unsigned long)base );
-
-        if (!ios_wow_window_teardown( base, dead_peb, guard_owned ))
-        {
-            pthread_mutex_lock( &ios_wow_mutex );
-            ios_wow_windows[i].dead = 1;   /* still dead, still not reclaimable */
-            pthread_mutex_unlock( &ios_wow_mutex );
-            continue;
-        }
-
-        pthread_mutex_lock( &ios_wow_mutex );
-        /* free the registry entry and hand the reservation back to its
-         * placeholder, unadopted, or drop it from the registry */
-        memset( &ios_wow_windows[i], 0, sizeof(ios_wow_windows[i]) );
-        {
-            struct ios_wow_placeholder *ph = ios_wow_placeholder_find( base );
-            if (ph) ph->adopted = 0;
-            else
-            {
-                /* no placeholder: keep the PROT_NONE reservation as one, so the
-                 * slot is not handed back to the kernel (the teardown replaced
-                 * it in place and it is still a Wine reserved area) */
-                if (ios_wow_placeholder_count < IOS_WOW_MAX_WINDOWS)
-                {
-                    ph = &ios_wow_placeholders[ios_wow_placeholder_count++];
-                    ph->base = base;
-                    ph->guard_owned = guard_owned;
-                    ph->adopted = 0;
-                }
-            }
-        }
-        pthread_mutex_unlock( &ios_wow_mutex );
+        uint64_t available = os_proc_available_memory();
+        if (available != UINT64_MAX && available <= UINT64_MAX - info.phys_footprint)
+            result = (struct ios_wow_cleanup_memory){info.phys_footprint, available, 1};
     }
+    errno = saved;
+    return result;
+}
+
+void ios_wow_reclaim_dead_windows(void)
+{
+    extern int ios_child_boot_is_held(void);
+    extern int ios_thread_registry_range_busy(uintptr_t, uintptr_t);
+    extern int ios_thread_mach_port_is_dead(unsigned);
+    extern unsigned long long ios_thread_process_snapshot(void *, unsigned *, int *, int *);
+    extern int ios_thread_process_window_retirement(void *, unsigned long long, int);
+    struct ios_wow_window claims[IOS_WOW_MAX_WINDOWS];
+    unsigned indices[IOS_WOW_MAX_WINDOWS], n = 0, completed = 0, deferred = 0, i;
+    struct ios_wow_cleanup_memory before, after;
+    const uint64_t grace = (uint64_t)IOS_WOW_SETTLE_SEC * 1000000000ULL;
+    uint64_t start, deadline, due, now;
+    int clock_ok = 1;
+    int saved_errno = errno;
+    static unsigned gate_reports;
+
+    if (!ios_child_boot_is_held())
+    {
+        if (__atomic_fetch_add(&gate_reports, 1, __ATOMIC_RELAXED) < 8)
+            dprintf(2, "[wow-window-reclaim-v1] policy=common-child-retire-v1 result=deferred-gate gate=0\n");
+        errno = saved_errno;
+        return;
+    }
+    start = ios_wow_cleanup_now_ns();
+    deadline = start && start <= UINT64_MAX - grace ? start + grace : 0;
+    due = start;
+    /* Claim each generation once. No window/VM/group/reaper lock survives
+     * this snapshot, including the bounded remaining-grace wait below. */
+    pthread_mutex_lock(&ios_wow_mutex);
+    for (i = 0; i < IOS_WOW_MAX_WINDOWS; ++i)
+        if (ios_wow_windows[i].base && ios_wow_windows[i].dead == 1 && !ios_wow_windows[i].leaked)
+        {
+            claims[n] = ios_wow_windows[i]; indices[n++] = i;
+            ios_wow_windows[i].dead = 2;
+        }
+    pthread_mutex_unlock(&ios_wow_mutex);
+    if (!n) { errno = saved_errno; return; }
+    before = ios_wow_cleanup_memory_sample();
+    for (i = 0; i < n; ++i)
+    {
+        uint64_t released = claims[i].released_ns;
+        if (deadline && released && released <= UINT64_MAX - grace && released + grace <= deadline)
+            if (released + grace > due) due = released + grace;
+    }
+    /* One shared deadline, not three seconds per slot. Newly released or
+     * unknown-clock generations outside that budget are left for a later boot. */
+    while (deadline && (now = ios_wow_cleanup_now_ns()) && now < due)
+    {
+        uint64_t remaining = due - now;
+        struct timespec ts = {(time_t)(remaining / 1000000000ULL), (long)(remaining % 1000000000ULL)};
+        if (nanosleep(&ts, NULL) && errno != EINTR) { clock_ok = 0; break; }
+    }
+    now = ios_wow_cleanup_now_ns();
+    for (i = 0; i < n; ++i)
+    {
+        const struct ios_wow_window *claim = &claims[i];
+        struct ios_wow_window *slot = &ios_wow_windows[indices[i]];
+        const char *result = "stale-generation";
+        unsigned threads = 0;
+        int exiting = 0, reclaimed = 0, matches;
+        pthread_mutex_lock(&ios_wow_mutex);
+        matches = ios_wow_reclaim_matches(slot, claim);
+        pthread_mutex_unlock(&ios_wow_mutex);
+        if (!matches) goto report;
+        result = "deferred-gate";
+        if (!ios_child_boot_is_held()) goto retain;
+        result = "deferred-grace";
+        if (!clock_ok || !deadline || !now || !claim->released_ns ||
+            claim->released_ns > UINT64_MAX - grace || claim->released_ns + grace > deadline ||
+            now < claim->released_ns || now - claim->released_ns < grace) goto retain;
+        result = "busy-native-thread";
+        if (!ios_thread_mach_port_is_dead(claim->release_mach) ||
+            ios_thread_registry_range_busy(claim->base, IOS_WOW_WINDOW_SIZE)) goto retain;
+        if (claim->dead_peb)
+        {
+            result = "busy-owner-lease";
+            if (!claim->dead_lease || ios_thread_process_snapshot(claim->dead_peb, &threads, &exiting, &reclaimed) != claim->dead_lease ||
+                threads || !exiting || !reclaimed) goto retain;
+            result = "busy-teb-reaper";
+            if (!ios_thread_process_window_retirement(claim->dead_peb, claim->dead_lease, 0)) goto retain;
+        }
+        /* Native graphics release is idempotent and precedes VM replacement.
+         * The claimed window cannot be adopted while its locks are dropped. */
+        d3d9_native_window_teardown((unsigned long)claim->base);
+        result = "teardown-refused";
+        if (!ios_wow_window_teardown(claim->base, claim->dead_peb, claim->guard_owned, claim->dead_lease)) goto retain;
+        pthread_mutex_lock(&ios_wow_mutex);
+        if (ios_wow_reclaim_matches(slot, claim))
+        {
+            struct ios_wow_placeholder *ph = ios_wow_placeholder_find(claim->base);
+            memset(slot, 0, sizeof(*slot));
+            if (ph) ph->adopted = 0;
+            else if (ios_wow_placeholder_count < IOS_WOW_MAX_WINDOWS)
+            {
+                ph = &ios_wow_placeholders[ios_wow_placeholder_count++];
+                ph->base = claim->base; ph->guard_owned = claim->guard_owned; ph->adopted = 0;
+            }
+            ++completed; result = "completed";
+        }
+        else result = "stale-generation";
+        pthread_mutex_unlock(&ios_wow_mutex);
+        if (!strcmp(result, "completed"))
+            mach_port_deallocate(mach_task_self(), claim->release_mach); /* only our pinned reference */
+        goto report;
+retain:
+        pthread_mutex_lock(&ios_wow_mutex);
+        if (ios_wow_reclaim_matches(slot, claim)) slot->dead = 1; /* retryable, never a new lifetime */
+        pthread_mutex_unlock(&ios_wow_mutex);
+report:
+        if (strcmp(result, "completed")) ++deferred;
+        ios_wow_reclaim_result(claim, result);
+    }
+    after = ios_wow_cleanup_memory_sample();
+    now = ios_wow_cleanup_now_ns();
+    dprintf(2, "[wow-window-reclaim-summary-v1] policy=common-child-retire-v1 gate=1 candidates=%u completed=%u deferred=%u "
+               "elapsed-us=%llu elapsed-valid=%d footprint-before=%llu available-before=%llu before-valid=%d "
+               "footprint-after=%llu available-after=%llu after-valid=%d scope=host-app physical-freed=unmeasured\n",
+            n, completed, deferred, (unsigned long long)(now >= start ? (now - start) / 1000 : 0),
+            !!(start && now && clock_ok),
+            (unsigned long long)before.footprint, (unsigned long long)before.available, before.valid,
+            (unsigned long long)after.footprint, (unsigned long long)after.available, after.valid);
+    errno = saved_errno;
 }
 
 /***********************************************************************
@@ -13491,9 +13567,8 @@ NTSTATUS ios_wow_window_reserve(void)
 
     ios_wow_session_arm();
 
-    /* give back what a previous 32-bit pseudo-process left behind first —
-     * this is what makes launcher -> program work */
-    ios_wow_reclaim_dead_windows();
+    /* Retired windows are serviced once at common child boot, before either
+     * architecture installs its furniture. Initial session boot has none. */
 
     /* Snapshot with the VM lock before taking the window lock. It is an
      * advisory budget; the final no-clobber reservation decides placement. */
@@ -13560,9 +13635,13 @@ NTSTATUS ios_wow_window_reserve(void)
     slot->dead          = 0;
     slot->dead_peb      = NULL;
     slot->released_at   = 0;
+    slot->released_ns   = 0;
+    slot->dead_lease    = 0;
+    slot->release_mach  = 0;
     slot->guard_owned   = guard_owned;
     slot->base          = base;
-    slot->generation    = ++ios_wow_next_generation;
+    if (!++ios_wow_next_generation) ++ios_wow_next_generation;
+    slot->generation    = ios_wow_next_generation;
     ios_wow_boot_slot = slot;
     ios_wow_boot_generation = slot->generation;
     __sync_synchronize();
@@ -13633,32 +13712,30 @@ static void ios_wow_window_retire( struct ios_wow_window *slot )
 /* RELEASE-ON-NEXT-ADOPT, step 1: the owning pseudo-process has EXITED.
  *
  * The slot stops resolving for anybody and the owner's identity is recorded,
- * but the teardown itself waits for the next 32-bit process (see
+ * but the teardown itself waits for the next serialized child boot (see
  * ios_wow_reclaim_dead_windows): this runs on the dead process's own last
  * thread, which is still standing inside the range. */
-static void ios_wow_window_mark_released( struct ios_wow_window *slot )
+static void ios_wow_window_mark_released( struct ios_wow_window *slot, unsigned generation, void *expected_peb )
 {
-    ULONG_PTR base;
-    void *peb_id;
-
-    pthread_mutex_lock( &ios_wow_mutex );
-    base   = slot->base;
-    peb_id = slot->peb;
-    if (base && !slot->leaked && !slot->dead)
+    ULONG_PTR base = 0;
+    extern unsigned long long ios_thread_process_quiescent_lease(void *);
+    unsigned long long lease = expected_peb ? ios_thread_process_quiescent_lease(expected_peb) : 0;
+    uint64_t released_ns = ios_wow_cleanup_now_ns();
+    unsigned release_mach = mach_thread_self(); /* pinned until a successful teardown */
+    pthread_mutex_lock(&ios_wow_mutex);
+    if (slot->base && slot->generation == generation && slot->peb == expected_peb && !slot->leaked && !slot->dead)
     {
-        slot->dead          = 1;
-        slot->dead_peb      = peb_id;
-        slot->released_at   = time( NULL );
-        slot->peb           = NULL;
-        slot->teb_block     = NULL;
-        slot->next_free_teb = NULL;
-        slot->teb_block_pos = 0;
+        base = slot->base;
+        slot->dead = 1; slot->dead_peb = expected_peb; slot->dead_lease = lease;
+        slot->released_at = time(NULL); slot->released_ns = released_ns; slot->release_mach = release_mach;
+        slot->peb = NULL; slot->teb_block = NULL; slot->next_free_teb = NULL; slot->teb_block_pos = 0;
     }
-    else base = 0;
-    pthread_mutex_unlock( &ios_wow_mutex );
+    pthread_mutex_unlock(&ios_wow_mutex);
     if (base)
-        dprintf( 2, "[wow-window] slot %d B=%p released (owner peb=%p exited); torn down when the "
-                    "next 32-bit process starts\n", (int)(slot - ios_wow_windows), (void *)base, peb_id );
+        dprintf(2, "[wow-window] slot %d B=%p released (owner peb=%p lease=%llu generation=%u exited); "
+                   "teardown deferred to serialized next child boot\n", (int)(slot - ios_wow_windows),
+                (void *)base, expected_peb, lease, generation);
+    else if (release_mach) mach_port_deallocate(mach_task_self(), release_mach);
 }
 
 /* Release the window owned by the calling thread's pseudo-process, from that
@@ -13666,14 +13743,16 @@ static void ios_wow_window_mark_released( struct ios_wow_window *slot )
 void ios_wow_window_release_current(void)
 {
     struct ios_wow_window *slot;
+    unsigned generation = 0;
 
     pthread_mutex_lock( &ios_wow_mutex );
     slot = ios_wow_slot_boot();
     /* Bootstrap failure only. A bound process may still have live threads;
      * its normal process-exit path owns quarantine and release. */
     if (slot && slot->peb) slot = NULL;
+    if (slot) generation = slot->generation;
     pthread_mutex_unlock( &ios_wow_mutex );
-    if (slot) ios_wow_window_mark_released( slot );
+    if (slot) ios_wow_window_mark_released( slot, generation, NULL );
 }
 
 /* Abandon the calling thread's window for good — see ios_wow_window_retire(). */
@@ -13690,11 +13769,13 @@ void ios_wow_window_retire_current(void)
 void ios_wow_window_release( void *peb_id )
 {
     struct ios_wow_window *slot;
+    unsigned generation = 0;
 
     pthread_mutex_lock( &ios_wow_mutex );
     slot = ios_wow_slot_for_peb( peb_id );
+    if (slot) generation = slot->generation;
     pthread_mutex_unlock( &ios_wow_mutex );
-    if (slot) ios_wow_window_mark_released( slot );
+    if (slot) ios_wow_window_mark_released( slot, generation, peb_id );
 }
 
 /* ml1354: PER-PROCESS DEP for 32-bit pseudo-processes.
@@ -13801,6 +13882,7 @@ int ios_wow_in_window( const void *addr ) { return 0; }
 ULONG ios_wow_guest_addr( const void *host ) { return PtrToUlong( host ); }
 void ios_wow_translate_limits( ULONG_PTR *l, ULONG_PTR *h ) { }
 NTSTATUS ios_wow_window_reserve(void) { return STATUS_NOT_SUPPORTED; }
+void ios_wow_reclaim_dead_windows(void) { }
 void ios_wow_window_bind( void *peb_id ) { }
 void ios_wow_window_release( void *peb_id ) { }
 void ios_wow_window_release_current(void) { }
@@ -17033,22 +17115,16 @@ static void ios_jit_purge_window( ULONG_PTR base, ULONG_PTR size )
  *
  *   4. The session globals that point into the window.
  *
- * LIVE THREADS.  The precondition everybody wants — "no thread of the owner is
- * still running" — cannot be proved on iOS: pseudo-processes are threads of one
- * Mach task, NtTerminateProcess longjmps out of the CALLING thread only
- * (process_ios.c), nothing joins the others, and a pseudo-process's own boot TEB
- * is never freed, so counting teb_list entries with teb->Peb == dead_peb always
- * finds at least one and proves nothing.  What this function does instead:
- * unlink those TEBs from teb_list and report how many there were, wait out a
- * settle interval after the exit (see
- * IOS_WOW_SETTLE_SEC, and note that the teardown only runs when the NEXT 32-bit
- * process boots, which is at least one process creation later), and leave the
- * range PROT_NONE — so a laggard thread of the dead process FAULTS on its first
- * access instead of quietly writing into the next process's memory.  That is
- * strictly better than the previous behaviour, which was to leak the slot and
- * make every later 32-bit process fail to start.
+ * QUIESCENCE. The common boot reaper claims the window generation, preserves
+ * the grace, validates the owner's lease and proves the issuer and every
+ * registered Mach thread dead. Unknown queries remain busy. The per-process
+ * TEB reaper must be idle before graphics/VM cleanup. Keep its generation
+ * registered through JIT/alias retirement, and forget it only afterwards.
+ * PROT_NONE is the retained reservation/guard contract, never a way to make
+ * a live worker fault in lieu of establishing its actual retirement.
  */
-static int ios_wow_window_teardown( ULONG_PTR base, void *dead_peb, unsigned guard_owned )
+static int ios_wow_window_teardown( ULONG_PTR base, void *dead_peb, unsigned guard_owned,
+                                    unsigned long long dead_lease )
 {
     struct ntdll_thread_data *thread_data, *next_thread_data;
     struct file_view *batch[256];
@@ -17060,14 +17136,50 @@ static int ios_wow_window_teardown( ULONG_PTR base, void *dead_peb, unsigned gua
     /* Drain native deferred-thread bookkeeping before ANY TEB is unmapped.
      * Lock order is thread-group -> virtual_mutex, matching exit_thread. */
     {
-        extern int ios_thread_process_forget(void *owner);
-        if (!ios_thread_process_forget(dead_peb))
+        extern int ios_thread_process_window_retirement(void *, unsigned long long, int);
+        if (dead_peb && !ios_thread_process_window_retirement(dead_peb, dead_lease, 0))
         {
             dprintf(2, "[process-quarantine] peb=%p native TEB reaper still busy; window retained\n", dead_peb);
             return 0;
         }
     }
     server_enter_uninterrupted_section( &virtual_mutex, &sigset );
+
+    {
+        struct file_view *view;
+        if ((ULONG_PTR)peb >= base && (ULONG_PTR)peb - base < IOS_WOW_WINDOW_SIZE &&
+            (!ios_session_peb || ((ULONG_PTR)ios_session_peb >= base &&
+             (ULONG_PTR)ios_session_peb - base < IOS_WOW_WINDOW_SIZE)))
+        {
+            server_leave_uninterrupted_section(&virtual_mutex, &sigset);
+            return 0; /* no safe session PEB to restore before this range goes */
+        }
+        WINE_RB_FOR_EACH_ENTRY(view, &views_tree, struct file_view, entry)
+        {
+            ULONG_PTR vb = (ULONG_PTR)view->base;
+            if (vb + view->size <= base) continue;
+            if (vb >= base + IOS_WOW_WINDOW_SIZE) break;
+            if (vb < base || view->size > base + IOS_WOW_WINDOW_SIZE - vb)
+            {
+                server_leave_uninterrupted_section(&virtual_mutex, &sigset);
+                return 0; /* no partial destruction or clobber of a straddling view */
+            }
+        }
+    }
+
+    if (!alloc_pages_vprot((void *)base, IOS_WOW_WINDOW_SIZE))
+    {
+        server_leave_uninterrupted_section(&virtual_mutex, &sigset);
+        return 0; /* do not report completion with stale guest-page bookkeeping */
+    }
+
+    /* Restore dead-window globals BEFORE any view is removed. A native
+     * replacement error must leave the continuing child with a valid fallback
+     * PEB too; keeping the window retryable is not enough if globals dangle. */
+    if ((ULONG_PTR)peb >= base && (ULONG_PTR)peb - base < IOS_WOW_WINDOW_SIZE)
+        peb = ios_session_peb;
+    if (wow_peb && (ULONG_PTR)wow_peb >= base && (ULONG_PTR)wow_peb - base < IOS_WOW_WINDOW_SIZE)
+        wow_peb = NULL;
 
     /* teb_list is threaded THROUGH THE TEBs themselves (the entry is a field of
      * the ntdll_thread_data inside each TEB), and this process's TEBs are inside
@@ -17115,8 +17227,7 @@ static int ios_wow_window_teardown( ULONG_PTR base, void *dead_peb, unsigned gua
 
     /* 2. pages_vprot for the whole range (delete_view cleared the covered
      *    pages; this catches anything that was never a view) */
-    if (alloc_pages_vprot( (void *)base, IOS_WOW_WINDOW_SIZE ))
-        set_page_vprot( (void *)base, IOS_WOW_WINDOW_SIZE, 0 );
+    set_page_vprot( (void *)base, IOS_WOW_WINDOW_SIZE, 0 );
 
     /* 3. ONE fixed mapping over the whole window.  Deliberately not munmap +
      *    mmap: that would open the hole this whole mechanism exists to close. */
@@ -17166,6 +17277,12 @@ static int ios_wow_window_teardown( ULONG_PTR base, void *dead_peb, unsigned gua
         ios_fd_cache_release( dead_peb );
     }
 
+    if (dead_peb)
+    {
+        extern int ios_thread_process_window_retirement(void *, unsigned long long, int);
+        if (!ios_thread_process_window_retirement(dead_peb, dead_lease, 1)) return 0;
+    }
+
     /* 6. session globals that pointed into the window.  user_space_wow_limit is
      *    republished from the next 32-bit main image's large-address-aware bit
      *    (virtual_set_large_address_space); wow_peb is
@@ -17176,27 +17293,8 @@ static int ios_wow_window_teardown( ULONG_PTR base, void *dead_peb, unsigned gua
      *    "peb stays as child_peb on this thread"), so after a 32-bit child dies
      *    the global names a PEB inside the window we have just made PROT_NONE,
      *    and the next unix-side `peb->...` on any thread would fault. */
-    if ((ULONG_PTR)peb >= base && (ULONG_PTR)peb < base + IOS_WOW_WINDOW_SIZE)
-    {
-        if (ios_session_peb &&
-            !((ULONG_PTR)ios_session_peb >= base &&
-              (ULONG_PTR)ios_session_peb < base + IOS_WOW_WINDOW_SIZE))
-        {
-            dprintf( 2, "[wow-window] session global peb=%p was the released window's — put back "
-                        "to the session PEB %p\n", peb, ios_session_peb );
-            peb = ios_session_peb;
-        }
-        else
-            ERR( "[wow-window] session global peb=%p is inside the released window %p and there is "
-                 "no session PEB outside it — every later unix-side peb dereference will fault\n",
-                 peb, (void *)base );
-    }
-    if (wow_peb && (ULONG_PTR)wow_peb >= base && (ULONG_PTR)wow_peb < base + IOS_WOW_WINDOW_SIZE)
-    {
-        dprintf( 2, "[wow-peb] session wow_peb=%p belonged to the released window — cleared\n",
-                 wow_peb );
-        wow_peb = NULL;
-    }
+    /* PEB/WoW globals were restored under the VM lock before deleting the
+     * first view, including the retryable native-replacement failure path. */
     /*    user_space_wow_limit is a GUEST-namespace ceiling and a session global,
      *    so it belongs to every live 32-bit pseudo-process at once.  With more
      *    than one window slot in use (the [cage] carve) clearing it on one

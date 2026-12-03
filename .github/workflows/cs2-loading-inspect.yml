@@ -44,6 +44,7 @@ jobs:
           python3 tests/host/check-cs2-fresh-subcommit.py
           python3 tests/host/check-loader-thread-cleanup.py
           python3 tests/host/check-loader-wow64.py
+          python3 tests/host/check-wow-common-child-cleanup.py
           python3 tests/host/check-process-machine-selection.py
           python3 tests/host/check-process-socket-registry.py
           python3 tests/host/check-first-process-exiting.py

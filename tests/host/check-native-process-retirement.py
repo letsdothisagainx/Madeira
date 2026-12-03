@@ -22,7 +22,7 @@ assert 'group->owner == current->Peb && group->lease == lease' in thread
 exit_tail = thread[thread.index('static DECLSPEC_NORETURN void exit_thread('):thread.index('\nvoid exit_process(', thread.index('static DECLSPEC_NORETURN void exit_thread('))]
 assert exit_tail.index('lease = ios_thread_groups[index].lease;') < exit_tail.index('ios_thread_retire_current()')
 assert 'ios_thread_group_locked' not in exit_tail
-assert 'ios_thread_process_forget(dead_peb)' in (root / 'build/ntdll-unix/virtual_ios.c').read_text()
+assert 'ios_thread_process_window_retirement(dead_peb, dead_lease, 1)' in (root / 'build/ntdll-unix/virtual_ios.c').read_text()
 
 code = r'''
 #define _GNU_SOURCE

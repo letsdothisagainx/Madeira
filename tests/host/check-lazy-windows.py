@@ -73,11 +73,12 @@ typedef struct { int protection; } vm_region_basic_info_data_64_t;
 #define min(a,b) ((a) < (b) ? (a) : (b))
 #define TASK_VM_INFO 22
 #define TASK_VM_INFO_COUNT 1
+#define TASK_VM_INFO_REV1_COUNT 1
 #define VM_REGION_BASIC_INFO_64 9
 #define VM_REGION_BASIC_INFO_COUNT_64 1
 #define VM_PROT_NONE 0
 #define MACH_PORT_NULL 0
-typedef struct { unsigned long long max_address; } task_vm_info_data_t;
+typedef struct { unsigned long long max_address, phys_footprint; } task_vm_info_data_t;
 #define IOS_WOW_WINDOW_SIZE ((ULONG_PTR)1 << 32)
 #define IOS_CAGE_BASE      0x7200000000ULL
 #define IOS_CAGE_REAL_SIZE 0x1ffff0000ULL
@@ -107,11 +108,18 @@ static void add_region( ULONG_PTR lo, ULONG_PTR hi, int prot ) {
 static int overlaps( ULONG_PTR lo, ULONG_PTR hi ) {
     int i; for (i = 0; i < nmap; i++) if (map[i].lo < hi && lo < map[i].hi) return 1; return 0; }
 static task_t mach_task_self( void ) { return 1; }
+static unsigned mach_thread_self(void) { return 3; }
+static int ios_child_boot_is_held(void) { return 1; }
+static int ios_thread_mach_port_is_dead(unsigned port) { return port==3; }
+static size_t os_proc_available_memory(void) { return 512u<<20; }
+unsigned long long ios_thread_process_quiescent_lease(void *p) { (void)p;return 0; }
+unsigned long long ios_thread_process_snapshot(void *p,unsigned *t,int *e,int *r) { (void)p;*t=0;*e=0;*r=0;return 0; }
+int ios_thread_process_window_retirement(void *p,unsigned long long l,int f) { (void)p;(void)l;(void)f;return 0; }
 static char *ios_query_map_floor( void ) { return (char *)0x100000000ULL; }
 static kern_return_t mach_port_deallocate( task_t task, mach_port_t object ) { (void)task; (void)object; return 0; }
 static kern_return_t task_info( task_t t, int flavor, task_info_t out, mach_msg_type_number_t *cnt ) {
     (void)t; (void)flavor; (void)cnt; task_info_calls++;
-    ((task_vm_info_data_t *)out)->max_address = fake_max; return KERN_SUCCESS; }
+    ((task_vm_info_data_t *)out)->max_address = fake_max; ((task_vm_info_data_t *)out)->phys_footprint=512ull<<20; return KERN_SUCCESS; }
 static kern_return_t mach_vm_region( task_t t, mach_vm_address_t *a, mach_vm_size_t *s, int f, vm_region_info_t info,
                                      mach_msg_type_number_t *c, mach_port_t *o ) {
     int i; (void)t; (void)f; (void)c; (void)o;
@@ -147,14 +155,15 @@ static void *ios_jit_current_peb( void ) { return NULL; }
 """ + block + r"""
 static int teardowns;
 int ios_thread_registry_range_busy( uintptr_t base, uintptr_t size ) { (void)base; (void)size; return 0; }
-static int ios_wow_window_teardown( ULONG_PTR base, void *dead_peb, unsigned guard_owned )
-{ (void)base; (void)dead_peb; (void)guard_owned; teardowns++; return 1; }
+static int ios_wow_window_teardown( ULONG_PTR base, void *dead_peb, unsigned guard_owned, unsigned long long lease )
+{ (void)base; (void)dead_peb; (void)guard_owned; (void)lease; teardowns++; return 1; }
 
 static NTSTATUS last_status; static ULONG_PTR last_base;
 static pthread_mutex_t gate = PTHREAD_MUTEX_INITIALIZER; static pthread_cond_t cond = PTHREAD_COND_INITIALIZER;
 static int done, quit;
 static void *proc( void *arg ) {                /* one 32-bit pseudo-process boot thread */
     int release = arg != NULL; ULONG_PTR b;
+    ios_wow_reclaim_dead_windows();
     last_status = ios_wow_window_reserve();
     b = ios_wow_base();
     if (!last_status) {

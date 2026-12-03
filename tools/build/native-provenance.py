@@ -27,6 +27,7 @@ EXTRA_SOURCES = {
     # The immutable ISA proof is part of the virtual-memory implementation.
     # Bind it into the linked compile-input digest, including header-only edits.
     'virtual': ('build/ntdll-unix/pe_x64_write_span.h',
+                'build/ntdll-unix/ios_wow.h',
                 'build/ntdll-unix/cs2_churn_backing.h',
                 'build/ntdll-unix/fex_alias_contract.h',
                 'build/ntdll-unix/fex_view_ownership.h',
