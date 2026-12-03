@@ -281,7 +281,8 @@ uint64_t
 DynamicBuffer::TrimCompletedForQueue(uint64_t queue_domain, uint64_t coherent_seq_id, bool critical,
                                      const DynamicBuffer *pending_request, uint64_t upcoming_bytes) {
   if (!queue_domain) return 0;
-  const auto pressure = memoryPressureSnapshot();
+  auto pressure = memoryPressureSnapshot();
+  const auto pressure_before = pressure;
   const bool force_critical = critical;
   const uint64_t request_bytes = pending_request && pending_request->buffer ? pending_request->buffer->length() : 0;
   // External texture admission can request a normal cold-cache sweep before
@@ -316,8 +317,9 @@ DynamicBuffer::TrimCompletedForQueue(uint64_t queue_domain, uint64_t coherent_se
     *stamp = {queue_domain, coherent_seq_id, epoch, warm_budget, critical, true};
   }
   uint64_t detached_bytes = 0, detached_count = 0;
+  bool recovered = false;
   // Return cold/oversized leases before distributing the bounded hot credits.
-  for (unsigned phase = 0; phase < (warm_budget ? 2u : 1u); ++phase) {
+  for (unsigned phase = 0; !recovered && phase < (warm_budget ? 2u : 1u); ++phase) {
     DynamicSweep sweep;
     bool saw_busy = false, made_progress = false, retried_busy = false;
     for (;;) {
@@ -333,6 +335,15 @@ DynamicBuffer::TrimCompletedForQueue(uint64_t queue_domain, uint64_t coherent_se
         const uint64_t previous_budget = warm_budget;
         critical = force_critical || decision.critical;
         warm_budget = dynamicWarmBudgetLocked(pressure, decision, force_critical);
+        if (!critical && !decision.reclaim) {
+          recovered = true;
+          // This was a partial walk, not a completed pressure sweep. Invalidate
+          // same-domain suppression conservatively so renewed pressure at the
+          // same GPU frontier can visit the names deliberately preserved here.
+          for (auto &stamp : dynamicRegistryState().completed_sweeps)
+            if (stamp.domain == queue_domain) stamp.valid = false;
+          break;
+        }
         // An emergency must also visit hot nodes skipped earlier in this
         // normal phase. Hysteresis/sample ordering is still controller-owned.
         if ((critical && !was_critical) || warm_budget < previous_budget) sweep.cursor.next = dynamicRegistryState().head;
@@ -394,10 +405,14 @@ DynamicBuffer::TrimCompletedForQueue(uint64_t queue_domain, uint64_t coherent_se
           finished = sweep.cursor.next == nullptr;
         }
       }
-      // All native releases happen after BOTH locks, in a bounded stack batch.
-      // Even the final batch can latch a newer emergency during its native
-      // releases. Recheck once without revisiting any node; a critical upgrade
-      // above restarts the cursor so previously retained hot names are drained.
+      // Destroy the retired references after BOTH locks, before sampling. A
+      // detached Rc is not physical headroom: other GPU/CPU owners may retain
+      // its backing. One fresh sample per nonempty bounded batch feeds the
+      // existing ordered controller, including upcoming growth and hysteresis.
+      for (size_t i = 0; i < count; ++i) retired[i] = nullptr;
+      if (count) pressure = memoryPressureSnapshot(true);
+      // Recheck even after the final release batch: a newer emergency restarts
+      // the cursor above; measured recovery stops ordinary eviction instead.
       if (finished && !count) break;
     }
   }
@@ -406,10 +421,10 @@ DynamicBuffer::TrimCompletedForQueue(uint64_t queue_domain, uint64_t coherent_se
     g_trim_total_bytes.fetch_add(detached_bytes, std::memory_order_relaxed);
     const uint64_t report = dynamicRegistryState().reports.fetch_add(1, std::memory_order_relaxed);
     if (report < 4 || (report & 63) == 0) {
-      const auto after = memoryPressureSnapshot(true);
-      ERR("[dynamic-memory-pressure-v1] policy=bounded-hot-v3 retention=early-headroom-v1 scan=registered-cursor-v2 storage=owner-heap-v1 cache-detached=", detached_bytes,
+      const auto after = pressure; // Already sampled after the actual releases.
+      ERR("[dynamic-memory-pressure-v1] policy=bounded-hot-v3 retention=early-headroom-v1 feedback=post-release-batch-v1 scan=registered-cursor-v2 storage=owner-heap-v1 cache-detached=", detached_bytes,
           " entries=", detached_count, " coherent=", coherent_seq_id,
-          " warm-budget=", warm_budget, " available-before=", pressure.available,
+          " warm-budget=", warm_budget, " available-before=", pressure_before.available,
           " available-after=", after.available, " available-after-valid=", after.valid, " physical-freed=unmeasured");
     }
   }
