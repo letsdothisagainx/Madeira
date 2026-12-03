@@ -13,7 +13,7 @@ permissions:
   contents: write
 
 concurrency:
-  group: publish-ipa-9fbae40f
+  group: publish-ipa-fb097e01
   cancel-in-progress: false
 
 jobs:
@@ -22,15 +22,15 @@ jobs:
     timeout-minutes: 10
     env:
       GH_TOKEN: ${{ github.token }}
-      SOURCE_REVISION: 9fbae40fd3e799639ef0607655fa03cb3c11e431
-      SOURCE_RUN: '47067764012'
-      CHECKS_RUN: '47067758967'
-      SOURCE_UUID: 1C5FF5E7-1C65-37EB-A290-E54038B443B8
-      SOURCE_ARCHIVE_SHA256: ddc9eb56671948e7113e32a9a930b099d4faae7d5ca6e6095313b7d8635ab218
-      SOURCE_ARTIFACT_ID: '15702655820'
-      SYMBOL_ARTIFACT_ID: '15703005287'
-      SYMBOL_ARCHIVE_SHA256: 3deacdae2c61a78754a9af8d77b694e40b081ff1fc0c04651d4ec184cdea5208
-      RELEASE_TAG: ipa-9fbae40f
+      SOURCE_REVISION: fb097e01cd9f154a67ee6475cb6f921ddc3e17d3
+      SOURCE_RUN: '47206419487'
+      CHECKS_RUN: '47206411222'
+      SOURCE_UUID: 724FB822-F6B9-3E90-881B-FEA0BC996638
+      SOURCE_ARCHIVE_SHA256: a7846a589709eb785aa335e36d404cd674a7e986920ead989a9f70c17bd1da87
+      SOURCE_ARTIFACT_ID: '15778115214'
+      SYMBOL_ARTIFACT_ID: '15777148465'
+      SYMBOL_ARCHIVE_SHA256: ed54fbec9189cc07ae05bb76dc0164dc863c7b26322c0a6cfffaeffa741e9e11
+      RELEASE_TAG: ipa-fb097e01
     steps:
       - name: Require the exact successful build and artifact
         run: |
@@ -71,7 +71,7 @@ jobs:
           PY
       - uses: actions/checkout@v4
         with:
-          ref: 9fbae40fd3e799639ef0607655fa03cb3c11e431
+          ref: fb097e01cd9f154a67ee6475cb6f921ddc3e17d3
           persist-credentials: false
       - uses: actions/checkout@v4
         with:
@@ -104,13 +104,15 @@ jobs:
           print('PASS actual published native/all-D3D11 feedback policy and preserved scratch reuse in both FEX CPUs')
           PY_FEX_SCRATCH
           python3 delivery-tools/tests/host/check-store-recovery-package-inspector.py
-          python3 delivery-tools/tools/check-store-recovery-package.py --ipa release-output/Madeira.ipa --revision "$SOURCE_REVISION" --require-pressure-boundary --require-recovery-scope --require-cs2-tso-profile --require-cs2-churn-backing --require-loader-cleanup > release-output/recovery-package.json
+          python3 delivery-tools/tools/check-store-recovery-package.py --ipa release-output/Madeira.ipa --revision "$SOURCE_REVISION" --require-pressure-boundary --require-recovery-scope --require-cs2-tso-profile --require-cs2-churn-backing --require-loader-cleanup --require-wow-common-cleanup > release-output/recovery-package.json
           cat release-output/recovery-package.json
           python3 - <<'PY'
           import json, os
           package = json.load(open('release-output/recovery-package.json'))
           assert package['bundleIdentifier'] == 'com.willfaust.madeora', 'installation identity changed'
           assert package['pressureBoundaryRequired'] is True
+          assert package['wowCommonCleanupRequired'] is True
+          assert package['wowCleanupPolicy'] == 'common-child-retire-v1'
           assert package['recoveryScopeRequired'] is True
           assert package['cs2TSOProfileRequired'] is True
           assert package['cs2ChurnBackingRequired'] is True
@@ -165,22 +167,24 @@ jobs:
       - name: Publish the same IPA as a stable prerelease asset
         run: |
           cat > "$RUNNER_TEMP/ipa-release-notes.txt" <<'NOTES'
-          Madeira 9fbae40fd3e799639ef0607655fa03cb3c11e431 — post-release graphics cache feedback candidate
+          Madeira fb097e01cd9f154a67ee6475cb6f921ddc3e17d3 — retired WOW64 prerequisite cleanup candidate
 
-          Normal runtime change: DynamicBuffer::TrimCompletedForQueue destroys each bounded batch of retired Rc references outside the registry and instance locks, then obtains a fresh native physical-memory sample. The existing ordered controller re-evaluates upcoming allocation demand and unchanged recovery watermarks before ordinary eviction continues. Once measured recovery is established, the sweep preserves remaining useful completed buffers. Explicit forced drains, persistent/unknown pressure, real GPU-completion eligibility, queue isolation, ownership and the global cache limits remain intact. An early stop invalidates duplicate-sweep suppression so later genuine pressure at the same frontier is not skipped. Detached bytes are never credited as physical savings.
+          Normal runtime correction: every serialized wine_ios_child_main launch services retired 32-bit guest address windows before either machine installs its TEB/furniture. A 64-bit child previously bypassed the only cleanup entry at the next 32-bit reservation. The common path positively checks actual boot-gate ownership; disabled, timed-out or lost gates defer safely. It shares one monotonic remaining-grace wait of at most three requested seconds across the claimed windows, outside window/VM/group/reaper locks, then revalidates generation, owner lease, pinned releasing-thread Mach death, all registered Mach threads and deferred TEB-reaper readiness. Unknown results remain busy. No background sweeper or forced worker termination is introduced.
 
-          The actual staged function and intrusive Rc/controller fixture demonstrates the difference: baseline evicts all 193 eligible entries before refreshing and remints the next 129 requests. After actual first-batch destruction, the candidate refreshes once, observes recovery and preserves/reuses 129 entries without minting. Each owner stays within the unchanged allocation-path cap; the existing reuse-first path and required cleanup remain enabled. Other cases cover persistent/invalid measurements, forced drains, upcoming growth, separate GPU owners, incomplete GPU work, queue isolation, ordered newer pressure, cursor deletion/reentrancy, busy retry and renewed same-frontier pressure. Tests use ordinary owned buffers and controlled measurement adapters; no protected-page, crash, UAF or fault experiments are executed.
+          The original owner lease remains registered through graphics, VM, JIT/alias and identity cleanup. Only successful teardown publishes a reusable placeholder and releases the owned Mach reference. PROT_NONE reservation and guards remain intact, with no JIT-pool discard/decommit. Partial/refused work retains its matching generation for retry. A failed native replacement leaves valid session PEB/WoW fallback pointers because they are restored before the first view is deleted. Native worker joinability is recorded so retired detached bootstrap handles are not treated as joinable handles.
 
-          Source: 9fbae40fd3e799639ef0607655fa03cb3c11e431
-          Native UUID: 1C5FF5E7-1C65-37EB-A290-E54038B443B8
+          Source: fb097e01cd9f154a67ee6475cb6f921ddc3e17d3
+          Native UUID: 724FB822-F6B9-3E90-881B-FEA0BC996638
           IPA SHA256: __BUILT_IPA_SHA256__
-          Build: https://github.com/letsdothisagainx/Madeira/actions/runs/47067764012
-          Normal regressions and iPhone SDK checks: https://github.com/letsdothisagainx/Madeira/actions/runs/47067758967
-          Symbols: Madeira-native-symbols in build 47067764012
+          Build: https://github.com/letsdothisagainx/Madeira/actions/runs/47206419487
+          Normal regressions and iPhone SDK checks: https://github.com/letsdothisagainx/Madeira/actions/runs/47206411222
+          Symbols: Madeira-native-symbols in build 47206419487
 
-          Final package gates require feedback=post-release-batch-v1 in native DXMT and all three real D3D11 ABI producers, matching staged/recipe/source hashes and exact IPA copies. Both FEX CPU images retain reuse-before-grow-v1. The public download is compared byte-for-byte with the built IPA and its SHA256. Installation/prefix/account/game data/configuration, bundle identity, entitlements, safety floor, TSO/STLR/recovery/QoS, input safeguards and the 1152 MiB JIT split remain unchanged.
+          Regression fixtures execute the actual pre-TEB child prefix, boot mutex/TLS, window publication/claim/reserve/teardown, native retirement and Mach predicates on owned kernel/clock/VM metadata. The baseline 64-bit child leaves a retired window/view mapped. The candidate services the observed 1.2-second gap after a remaining 1.8-second wait; two recorded tuples share one 1.9-second wait in the fixture. Tests cover live/unknown native threads, pending reaper, detached/joinable handoffs, stale slot/base/owner/lease, disabled/timeout/lost gate, competing launch/adoption, 32-bit reuse, bootstrap failure, page-metadata and native-map refusal/retry, repeated cleanup and unavailable clocks. No real protected/fixed mapping, deliberate fault/crash, or captured instructions are executed. Existing lazy/window-capacity and native-process retirement regressions also pass.
 
-          This corrects a demonstrated stale reclamation-decision path and fixture reallocation cost; its iPhone memory/performance benefit remains unmeasured. The major observed churn followed the first OOM and does not prove the original refusal was caused by this defect. The renderer crash chain, post-exit worker quiescence, prior kernel-heavy gameplay stalls, visuals and physical-controller delivery remain open. Quarantine stays intact until genuine quiescence. Incremental query cost is one fresh native sample per nonempty batch of up to 64 entries; phone latency/overhead is not yet measured. Phone test: launch CS2, attempt the same map/server, then tap Export Run. Compare headroom, trim regret, allocations/reuse, resource failures and sustained rendered progress. No reinstall, prefix reset or manual file editing is required.
+          Package verification requires matching source/native/symbol identities, defined cleanup providers and actual compiled child-to-cleanup and cleanup-to-gate ARM64 call targets. Both FEX reuse/idle scratch and all three DXMT post-release feedback producers remain required. Installation/prefix/account/game data/configuration, bundle identity/entitlements, TSO/STLR/recovery/QoS, input safeguards, admission floor/credits, bounded backing and the 768/384 MiB JIT split remain unchanged. The public IPA is downloaded without authentication and compared byte-for-byte with the built artifact.
+
+          This fixes retained contents of eligible dead prerequisite address windows; physical savings and gameplay benefit remain unmeasured. An approximately 8 MB dirty-region observation is not measured footprint savings, and two 4 GB reservations are not 8 GB of RAM. Before/after headroom is reported separately as a whole-host-app sample with validity, not credited detached bytes. CS2's own surviving post-crash workers remain quarantined until actual quiescence; this change does not fix that cancellation defect. Phone test: launch CS2, verify completed prerequisite cleanup before heavy loading, attempt map interaction, then Export Run. Compare actual headroom, truthful admission failures and responsive rendered play. No desktop, reinstall, prefix reset or manual file edit is required.
           NOTES
           python3 - <<'PY_NOTES'
           import os
@@ -189,9 +193,9 @@ jobs:
           p.write_text(p.read_text().replace('__BUILT_IPA_SHA256__', os.environ['SOURCE_IPA_SHA256']))
           PY_NOTES
           if gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            gh release edit "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --title 'Madeira 9fbae40f - post-release graphics cache feedback candidate' --notes-file "$RUNNER_TEMP/ipa-release-notes.txt"
+            gh release edit "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --title 'Madeira fb097e01 - retired WOW64 prerequisite cleanup candidate' --notes-file "$RUNNER_TEMP/ipa-release-notes.txt"
           else
-            gh release create "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --title 'Madeira 9fbae40f - post-release graphics cache feedback candidate' --notes-file "$RUNNER_TEMP/ipa-release-notes.txt" --draft --prerelease
+            gh release create "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --title 'Madeira fb097e01 - retired WOW64 prerequisite cleanup candidate' --notes-file "$RUNNER_TEMP/ipa-release-notes.txt" --draft --prerelease
           fi
           gh release upload "$RELEASE_TAG" release-output/Madeira.ipa release-output/SHA256SUMS release-output/recovery-package.json release-output/run-evidence-package.json release-output/native-symbols.json --repo "$GITHUB_REPOSITORY" --clobber
           gh release edit "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --draft=false --prerelease --latest=false
