@@ -13,7 +13,7 @@ permissions:
   contents: write
 
 concurrency:
-  group: publish-ipa-6859b6d5
+  group: publish-ipa-c2045452
   cancel-in-progress: false
 
 jobs:
@@ -22,15 +22,15 @@ jobs:
     timeout-minutes: 10
     env:
       GH_TOKEN: ${{ github.token }}
-      SOURCE_REVISION: 6859b6d5c259240831067ac07b9339d6c62aa1fb
-      SOURCE_RUN: '46987014497'
-      CHECKS_RUN: '46984366962'
-      SOURCE_UUID: 3D0579B8-9BEB-307A-AA22-F95B17AF8CE9
-      SOURCE_ARCHIVE_SHA256: b0cb84ea6c1367aef44cb4a46f713298929f80c8ed865a9525cdefeeef2c8f5f
-      SOURCE_ARTIFACT_ID: '15664851799'
-      SYMBOL_ARTIFACT_ID: '15664776935'
-      SYMBOL_ARCHIVE_SHA256: a16ef52e2991bd1a88da72100be04871e0d5a1bfb2236b4a974ece9c00a45671
-      RELEASE_TAG: ipa-6859b6d5
+      SOURCE_REVISION: c20454529f6204db71b641a63afd264b4b99e895
+      SOURCE_RUN: '47009876137'
+      CHECKS_RUN: '47009870418'
+      SOURCE_UUID: D4380695-D658-3555-B543-F76EF85B2748
+      SOURCE_ARCHIVE_SHA256: 1ef16d824c37ce81ce8d0debcd12c1ce3a69667d42bf6cd161212d855f9dcb50
+      SOURCE_ARTIFACT_ID: '15674223411'
+      SYMBOL_ARTIFACT_ID: '15674048683'
+      SYMBOL_ARCHIVE_SHA256: 3762fb896105d884e51bc550110a56e20665977fe9c1443c938df780d8e1abd0
+      RELEASE_TAG: ipa-c2045452
     steps:
       - name: Require the exact successful build and artifact
         run: |
@@ -71,7 +71,7 @@ jobs:
           PY
       - uses: actions/checkout@v4
         with:
-          ref: 6859b6d5c259240831067ac07b9339d6c62aa1fb
+          ref: c20454529f6204db71b641a63afd264b4b99e895
           persist-credentials: false
       - uses: actions/checkout@v4
         with:
@@ -98,7 +98,7 @@ jobs:
               for backend,path in [('wow64','aarch64-windows/xtajit.dll'),('arm64ec','arm64ec-windows/xtajit64.dll')]:
                   gate['fex_cpu'](archive.read('Payload/Madeira.app/'+path),backend)
               assert b'[compiler-scratch-budget-v1]' in archive.read('Payload/Madeira.app/Madeira.debug.dylib')
-          print('PASS actual published CPU images: initialized scratch ABI, bounded startup preparer and decoder, pressure policy and native provider')
+          print('PASS actual published CPU images: pressure scratch reuse, initialized ABI, bounded startup preparer/decoder and native provider')
           PY_FEX_SCRATCH
           python3 delivery-tools/tests/host/check-store-recovery-package-inspector.py
           python3 delivery-tools/tools/check-store-recovery-package.py --ipa release-output/Madeira.ipa --revision "$SOURCE_REVISION" --require-pressure-boundary --require-recovery-scope --require-cs2-tso-profile --require-cs2-churn-backing --require-loader-cleanup > release-output/recovery-package.json
@@ -162,22 +162,22 @@ jobs:
       - name: Publish the same IPA as a stable prerelease asset
         run: |
           cat > "$RUNNER_TEMP/ipa-release-notes.txt" <<'NOTES'
-          Madeira 6859b6d5c259240831067ac07b9339d6c62aa1fb — proactive compiler-scratch headroom candidate
+          Madeira c20454529f6204db71b641a63afd264b4b99e895 — pressure-aware compiler scratch reuse candidate
 
-          Normal runtime changes: decoder scratch storage follows the existing instruction-count bound instead of reserving 65,536 decoded-instruction slots for every use. The checked first-dispatch preparer requests the same bounded storage, so it cannot preallocate the old maximum before decoding. Completed compiler scopes trim only relinquished scratch buffers when freshly measured headroom (minus outstanding graphics credits) falls below 512 MiB or twice the admission floor. The query is globally bounded to once per 100 ms per FEX CPU image; each pool uses a try-lock, a 250 ms interval, bounded scans and a maximum 16-buffer release batch. Reowning races use the existing ownership CAS; active buffers and executable/JIT backing are excluded. One recent spare and a small idle allowance preserve reuse.
+          Normal runtime change: under the existing measured headroom pressure policy, a compiler scratch pool reuses a sufficient recently DISOWNED buffer before mapping additional backing. The five-second locality preference previously permitted unnecessary allocation overlap. The existing DISOWNED-to-FREE ownership CAS remains mandatory; live OWNED buffers are preserved. Candidate selection visits at most 128 nodes plus one bounded retry pass. Existing trim thresholds, safety floor, upload credits, native release/quarantine rules, TSO, recovery, aliases and the 1152 MiB JIT pool are unchanged.
 
-          DXMT reduces optional completed warm-buffer retention from 96 MiB to 4 MiB below 512 MiB available memory on the tested 6 GiB budget, restoring only above 640 MiB. The existing genuine GPU-completion/reuse checks and safety reserve are unchanged. Released capacity is not reported as physical savings: native headroom is measured again. The prior lossless shader-cache saving remains in place.
+          The actual PoolBufferWithTimedRetirement caller fixture completes 1,000 alternating compiler scopes with one 16 MiB buffer; the baseline retains two. This demonstrates avoided allocated capacity in the fixture, not measured iPhone physical savings or a solved renderer crash. Scratch native frees already reach MEM_RELEASE/backing replacement. Cumulative returned capacity is now labeled per CPU-image lifetime; bounded reuse receipts identify their owning pool, with query/reporting outside the pool mutex. No new guest reads, fault experiments, hot-path file I/O or controller routing changes are introduced.
 
-          Source: 6859b6d5c259240831067ac07b9339d6c62aa1fb
-          Native UUID: 3D0579B8-9BEB-307A-AA22-F95B17AF8CE9
+          Source: c20454529f6204db71b641a63afd264b4b99e895
+          Native UUID: D4380695-D658-3555-B543-F76EF85B2748
           IPA SHA256: __BUILT_IPA_SHA256__
-          Build: https://github.com/letsdothisagainx/Madeira/actions/runs/46987014497
-          Normal regressions and iPhone SDK checks: https://github.com/letsdothisagainx/Madeira/actions/runs/46984366962
-          Symbols: Madeira-native-symbols in build 46987014497
+          Build: https://github.com/letsdothisagainx/Madeira/actions/runs/47009876137
+          Normal regressions and iPhone SDK checks: https://github.com/letsdothisagainx/Madeira/actions/runs/47009870418
+          Symbols: Madeira-native-symbols in build 47009876137
 
-          Normal owned fixtures cover the real pool release/reown race and active writer, bounded batches, stale clients, ABI/version/busy/error handling, query caching and hysteresis, decoder sizing before pointer publication, existing startup and lossless shader bytes. Final package gates require both rebuilt FEX CPUs' initialized ABI and compiled policies, the native budget provider, rebuilt DXMT policy and matching source/component provenance. The published IPA is downloaded without authentication and compared byte-for-byte with the built artifact and SHA256SUMS.
+          Checks cover the actual staged allocator header and compiler wrapper, repeated allocation/reuse/release, best fit, active writers, replacement ordering, stale cleanup, independent pools, concurrent reown, bounded selection, initialized package ABI/policy markers in both rebuilt CPU images and component cache invalidation. Final release gates validate installation/source/native/symbol identities and compare an unauthenticated public download byte-for-byte with the built IPA.
 
-          The 300–500 MiB loading-headroom target, sustained gameplay/frame pacing, visuals, physical-controller delivery and iPhone observer latency remain unvalidated. The abrupt prior log ending is not an authoritative jetsam report. Phone test: launch CS2, attempt the practice map, then tap Export Run. Compare actual available/compressed memory, compiler release requests, decoder policy exercise, texture failures and sustained frame progress. No reinstall, account reset or manual configuration edits are required.
+          Device performance, physical-headroom recovery, the 300–500 MiB loading-headroom target, sustained gameplay, visuals and physical-controller delivery remain unvalidated. The identified post-crash GlobPool worker still lacks proven cancellation acknowledgement; quarantine is preserved until real quiescence. This candidate does not claim that cleanup, accepted paging advice, cumulative released capacity or successful compilation establishes playable CS2. Phone test: launch CS2, attempt a practice map, then tap Export Run. Compare reuse exercise, available/compressed memory, texture refusals and sustained frame progress. No reinstall, prefix/account reset or manual configuration edit is required.
           NOTES
           python3 - <<'PY_NOTES'
           import os
@@ -186,9 +186,9 @@ jobs:
           p.write_text(p.read_text().replace('__BUILT_IPA_SHA256__', os.environ['SOURCE_IPA_SHA256']))
           PY_NOTES
           if gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            gh release edit "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --title 'Madeira 6859b6d5 - proactive compiler-scratch headroom candidate' --notes-file "$RUNNER_TEMP/ipa-release-notes.txt"
+            gh release edit "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --title 'Madeira c2045452 - pressure-aware compiler scratch reuse candidate' --notes-file "$RUNNER_TEMP/ipa-release-notes.txt"
           else
-            gh release create "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --title 'Madeira 6859b6d5 - proactive compiler-scratch headroom candidate' --notes-file "$RUNNER_TEMP/ipa-release-notes.txt" --draft --prerelease
+            gh release create "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --title 'Madeira c2045452 - pressure-aware compiler scratch reuse candidate' --notes-file "$RUNNER_TEMP/ipa-release-notes.txt" --draft --prerelease
           fi
           gh release upload "$RELEASE_TAG" release-output/Madeira.ipa release-output/SHA256SUMS release-output/recovery-package.json release-output/run-evidence-package.json release-output/native-symbols.json --repo "$GITHUB_REPOSITORY" --clobber
           gh release edit "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --draft=false --prerelease --latest=false
