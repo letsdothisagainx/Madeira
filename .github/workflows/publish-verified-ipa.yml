@@ -13,7 +13,7 @@ permissions:
   contents: write
 
 concurrency:
-  group: publish-ipa-c2045452
+  group: publish-ipa-9fbae40f
   cancel-in-progress: false
 
 jobs:
@@ -22,15 +22,15 @@ jobs:
     timeout-minutes: 10
     env:
       GH_TOKEN: ${{ github.token }}
-      SOURCE_REVISION: c20454529f6204db71b641a63afd264b4b99e895
-      SOURCE_RUN: '47009876137'
-      CHECKS_RUN: '47009870418'
-      SOURCE_UUID: D4380695-D658-3555-B543-F76EF85B2748
-      SOURCE_ARCHIVE_SHA256: 1ef16d824c37ce81ce8d0debcd12c1ce3a69667d42bf6cd161212d855f9dcb50
-      SOURCE_ARTIFACT_ID: '15674223411'
-      SYMBOL_ARTIFACT_ID: '15674048683'
-      SYMBOL_ARCHIVE_SHA256: 3762fb896105d884e51bc550110a56e20665977fe9c1443c938df780d8e1abd0
-      RELEASE_TAG: ipa-c2045452
+      SOURCE_REVISION: 9fbae40fd3e799639ef0607655fa03cb3c11e431
+      SOURCE_RUN: '47067764012'
+      CHECKS_RUN: '47067758967'
+      SOURCE_UUID: 1C5FF5E7-1C65-37EB-A290-E54038B443B8
+      SOURCE_ARCHIVE_SHA256: ddc9eb56671948e7113e32a9a930b099d4faae7d5ca6e6095313b7d8635ab218
+      SOURCE_ARTIFACT_ID: '15702655820'
+      SYMBOL_ARTIFACT_ID: '15703005287'
+      SYMBOL_ARCHIVE_SHA256: 3deacdae2c61a78754a9af8d77b694e40b081ff1fc0c04651d4ec184cdea5208
+      RELEASE_TAG: ipa-9fbae40f
     steps:
       - name: Require the exact successful build and artifact
         run: |
@@ -71,7 +71,7 @@ jobs:
           PY
       - uses: actions/checkout@v4
         with:
-          ref: c20454529f6204db71b641a63afd264b4b99e895
+          ref: 9fbae40fd3e799639ef0607655fa03cb3c11e431
           persist-credentials: false
       - uses: actions/checkout@v4
         with:
@@ -98,7 +98,10 @@ jobs:
               for backend,path in [('wow64','aarch64-windows/xtajit.dll'),('arm64ec','arm64ec-windows/xtajit64.dll')]:
                   gate['fex_cpu'](archive.read('Payload/Madeira.app/'+path),backend)
               assert b'[compiler-scratch-budget-v1]' in archive.read('Payload/Madeira.app/Madeira.debug.dylib')
-          print('PASS actual published CPU images: pressure scratch reuse, initialized ABI, bounded startup preparer/decoder and native provider')
+              assert b'feedback=post-release-batch-v1' in archive.read('Payload/Madeira.app/Madeira.debug.dylib')
+              for farm in ('aarch64-windows','arm64ec-windows','i386-windows'):
+                  assert b'feedback=post-release-batch-v1' in archive.read('Payload/Madeira.app/'+farm+'/d3d11.dll')
+          print('PASS actual published native/all-D3D11 feedback policy and preserved scratch reuse in both FEX CPUs')
           PY_FEX_SCRATCH
           python3 delivery-tools/tests/host/check-store-recovery-package-inspector.py
           python3 delivery-tools/tools/check-store-recovery-package.py --ipa release-output/Madeira.ipa --revision "$SOURCE_REVISION" --require-pressure-boundary --require-recovery-scope --require-cs2-tso-profile --require-cs2-churn-backing --require-loader-cleanup > release-output/recovery-package.json
@@ -162,22 +165,22 @@ jobs:
       - name: Publish the same IPA as a stable prerelease asset
         run: |
           cat > "$RUNNER_TEMP/ipa-release-notes.txt" <<'NOTES'
-          Madeira c20454529f6204db71b641a63afd264b4b99e895 — pressure-aware compiler scratch reuse candidate
+          Madeira 9fbae40fd3e799639ef0607655fa03cb3c11e431 — post-release graphics cache feedback candidate
 
-          Normal runtime change: under the existing measured headroom pressure policy, a compiler scratch pool reuses a sufficient recently DISOWNED buffer before mapping additional backing. The five-second locality preference previously permitted unnecessary allocation overlap. The existing DISOWNED-to-FREE ownership CAS remains mandatory; live OWNED buffers are preserved. Candidate selection visits at most 128 nodes plus one bounded retry pass. Existing trim thresholds, safety floor, upload credits, native release/quarantine rules, TSO, recovery, aliases and the 1152 MiB JIT pool are unchanged.
+          Normal runtime change: DynamicBuffer::TrimCompletedForQueue destroys each bounded batch of retired Rc references outside the registry and instance locks, then obtains a fresh native physical-memory sample. The existing ordered controller re-evaluates upcoming allocation demand and unchanged recovery watermarks before ordinary eviction continues. Once measured recovery is established, the sweep preserves remaining useful completed buffers. Explicit forced drains, persistent/unknown pressure, real GPU-completion eligibility, queue isolation, ownership and the global cache limits remain intact. An early stop invalidates duplicate-sweep suppression so later genuine pressure at the same frontier is not skipped. Detached bytes are never credited as physical savings.
 
-          The actual PoolBufferWithTimedRetirement caller fixture completes 1,000 alternating compiler scopes with one 16 MiB buffer; the baseline retains two. This demonstrates avoided allocated capacity in the fixture, not measured iPhone physical savings or a solved renderer crash. Scratch native frees already reach MEM_RELEASE/backing replacement. Cumulative returned capacity is now labeled per CPU-image lifetime; bounded reuse receipts identify their owning pool, with query/reporting outside the pool mutex. No new guest reads, fault experiments, hot-path file I/O or controller routing changes are introduced.
+          The actual staged function and intrusive Rc/controller fixture demonstrates the difference: baseline evicts all 193 eligible entries before refreshing and remints the next 129 requests. After actual first-batch destruction, the candidate refreshes once, observes recovery and preserves/reuses 129 entries without minting. Each owner stays within the unchanged allocation-path cap; the existing reuse-first path and required cleanup remain enabled. Other cases cover persistent/invalid measurements, forced drains, upcoming growth, separate GPU owners, incomplete GPU work, queue isolation, ordered newer pressure, cursor deletion/reentrancy, busy retry and renewed same-frontier pressure. Tests use ordinary owned buffers and controlled measurement adapters; no protected-page, crash, UAF or fault experiments are executed.
 
-          Source: c20454529f6204db71b641a63afd264b4b99e895
-          Native UUID: D4380695-D658-3555-B543-F76EF85B2748
+          Source: 9fbae40fd3e799639ef0607655fa03cb3c11e431
+          Native UUID: 1C5FF5E7-1C65-37EB-A290-E54038B443B8
           IPA SHA256: __BUILT_IPA_SHA256__
-          Build: https://github.com/letsdothisagainx/Madeira/actions/runs/47009876137
-          Normal regressions and iPhone SDK checks: https://github.com/letsdothisagainx/Madeira/actions/runs/47009870418
-          Symbols: Madeira-native-symbols in build 47009876137
+          Build: https://github.com/letsdothisagainx/Madeira/actions/runs/47067764012
+          Normal regressions and iPhone SDK checks: https://github.com/letsdothisagainx/Madeira/actions/runs/47067758967
+          Symbols: Madeira-native-symbols in build 47067764012
 
-          Checks cover the actual staged allocator header and compiler wrapper, repeated allocation/reuse/release, best fit, active writers, replacement ordering, stale cleanup, independent pools, concurrent reown, bounded selection, initialized package ABI/policy markers in both rebuilt CPU images and component cache invalidation. Final release gates validate installation/source/native/symbol identities and compare an unauthenticated public download byte-for-byte with the built IPA.
+          Final package gates require feedback=post-release-batch-v1 in native DXMT and all three real D3D11 ABI producers, matching staged/recipe/source hashes and exact IPA copies. Both FEX CPU images retain reuse-before-grow-v1. The public download is compared byte-for-byte with the built IPA and its SHA256. Installation/prefix/account/game data/configuration, bundle identity, entitlements, safety floor, TSO/STLR/recovery/QoS, input safeguards and the 1152 MiB JIT split remain unchanged.
 
-          Device performance, physical-headroom recovery, the 300–500 MiB loading-headroom target, sustained gameplay, visuals and physical-controller delivery remain unvalidated. The identified post-crash GlobPool worker still lacks proven cancellation acknowledgement; quarantine is preserved until real quiescence. This candidate does not claim that cleanup, accepted paging advice, cumulative released capacity or successful compilation establishes playable CS2. Phone test: launch CS2, attempt a practice map, then tap Export Run. Compare reuse exercise, available/compressed memory, texture refusals and sustained frame progress. No reinstall, prefix/account reset or manual configuration edit is required.
+          This corrects a demonstrated stale reclamation-decision path and fixture reallocation cost; its iPhone memory/performance benefit remains unmeasured. The major observed churn followed the first OOM and does not prove the original refusal was caused by this defect. The renderer crash chain, post-exit worker quiescence, prior kernel-heavy gameplay stalls, visuals and physical-controller delivery remain open. Quarantine stays intact until genuine quiescence. Incremental query cost is one fresh native sample per nonempty batch of up to 64 entries; phone latency/overhead is not yet measured. Phone test: launch CS2, attempt the same map/server, then tap Export Run. Compare headroom, trim regret, allocations/reuse, resource failures and sustained rendered progress. No reinstall, prefix reset or manual file editing is required.
           NOTES
           python3 - <<'PY_NOTES'
           import os
@@ -186,9 +189,9 @@ jobs:
           p.write_text(p.read_text().replace('__BUILT_IPA_SHA256__', os.environ['SOURCE_IPA_SHA256']))
           PY_NOTES
           if gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            gh release edit "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --title 'Madeira c2045452 - pressure-aware compiler scratch reuse candidate' --notes-file "$RUNNER_TEMP/ipa-release-notes.txt"
+            gh release edit "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --title 'Madeira 9fbae40f - post-release graphics cache feedback candidate' --notes-file "$RUNNER_TEMP/ipa-release-notes.txt"
           else
-            gh release create "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --title 'Madeira c2045452 - pressure-aware compiler scratch reuse candidate' --notes-file "$RUNNER_TEMP/ipa-release-notes.txt" --draft --prerelease
+            gh release create "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --title 'Madeira 9fbae40f - post-release graphics cache feedback candidate' --notes-file "$RUNNER_TEMP/ipa-release-notes.txt" --draft --prerelease
           fi
           gh release upload "$RELEASE_TAG" release-output/Madeira.ipa release-output/SHA256SUMS release-output/recovery-package.json release-output/run-evidence-package.json release-output/native-symbols.json --repo "$GITHUB_REPOSITORY" --clobber
           gh release edit "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --draft=false --prerelease --latest=false
