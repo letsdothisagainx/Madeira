@@ -135,6 +135,7 @@ cases = {
     'cs2-window-allowlist': ('build/ntdll-unix/cs2_observation.h', {'ipa'}),
     'cs2-exact-stall-scope': ('build/ntdll-unix/cs2_stall_watch.h', {'ipa'}),
     'cs2-churn-backing': ('build/ntdll-unix/cs2_churn_backing.h', {'ipa'}),
+    'fex-pressure-reuse': ('build/fex-compat/pressure-reuse.patch', {'fex-pe', 'ipa'}),
     'fex-scratch-overlay': ('build/fex-compat/scratch-pressure.patch', {'fex-pe', 'ipa'}),
     'fex-scratch-budget': ('tools/build/stage-fex-scratch-budget.py', {'ipa'}),
     'fex-alias-overlay': ('build/fex-compat/alias-registration.patch', {'fex-pe', 'ipa'}),

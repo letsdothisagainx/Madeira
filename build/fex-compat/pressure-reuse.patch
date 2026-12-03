@@ -1,0 +1,152 @@
+--- a/FEXCore/include/FEXCore/Utils/ThreadPoolAllocator.h
++++ b/FEXCore/include/FEXCore/Utils/ThreadPoolAllocator.h
+@@ -22,9 +22,11 @@
+ #ifdef FEX_IOS_HOST
+ bool CompilerScratchUnderPressure();
+ void CompilerScratchReturned(size_t Bytes);
++void CompilerScratchReuseReport(const void* Pool, size_t Count, size_t Bytes);
+ #else
+ inline bool CompilerScratchUnderPressure() { return false; }
+ inline void CompilerScratchReturned(size_t) {}
++inline void CompilerScratchReuseReport(const void*, size_t, size_t) {}
+ #endif
+ 
+ /**
+@@ -122,26 +124,36 @@
+    * @return iterator to the internal tracking container
+    */
+   std::optional<ContainerType::iterator> TryClaimBuffer(size_t Size, BufferOwnedFlag* CurrentClientFlag) {
++    const bool Pressure = CompilerScratchUnderPressure();
++    const auto Observed = Pressure ? ClockType::now() : ClockType::time_point {};
+     std::unique_lock lk {AllocationMutex};
+-    auto Buffer = ClaimBufferImpl(Size);
++    auto Buffer = ClaimBufferImpl(Size, Pressure);
+     if (Buffer == ClaimedBuffers.end()) return std::nullopt;
+     (*Buffer)->CurrentClientOwnedFlag = CurrentClientFlag;
+     CurrentClientFlag->store(ClientFlags::FLAG_OWNED);
++    const auto Report = PressureReuseReportLocked(Observed, Pressure);
++    lk.unlock();
++    if (Report) CompilerScratchReuseReport(this, Report->Count, Report->Bytes);
+     return Buffer;
+   }
+ 
+   std::optional<ContainerType::iterator> TryResizeBuffer(const ContainerType::iterator& OldBuffer, size_t Size,
+                                                           BufferOwnedFlag* CurrentClientFlag) {
++    const bool Pressure = CompilerScratchUnderPressure();
++    const auto Observed = Pressure ? ClockType::now() : ClockType::time_point {};
+     std::unique_lock lk {AllocationMutex};
+     if (!IsClientBufferOwned(*CurrentClientFlag) || (*OldBuffer)->CurrentClientOwnedFlag != CurrentClientFlag) return std::nullopt;
+     if ((*OldBuffer)->Size >= Size) return OldBuffer;
+-    auto NewBuffer = ClaimBufferImpl(Size);
++    auto NewBuffer = ClaimBufferImpl(Size, Pressure);
+     if (NewBuffer == ClaimedBuffers.end()) return std::nullopt;
+     // Replacement exists before the old client is relinquished. The flag is
+     // the member in PoolBufferWithTimedRetirement, never a temporary atomic.
+     UnclaimBufferImpl(OldBuffer);
+     (*NewBuffer)->CurrentClientOwnedFlag = CurrentClientFlag;
+     CurrentClientFlag->store(ClientFlags::FLAG_OWNED);
++    const auto Report = PressureReuseReportLocked(Observed, Pressure);
++    lk.unlock();
++    if (Report) CompilerScratchReuseReport(this, Report->Count, Report->Bytes);
+     return NewBuffer;
+   }
+ 
+@@ -285,7 +297,7 @@
+ protected:
+   IntrusivePooledAllocator() = default;
+ 
+-  ContainerType::iterator ClaimBufferImpl(size_t Size) {
++  ContainerType::iterator ClaimBufferImpl(size_t Size, bool Pressure = false) {
+     auto BuffersEnd = UnclaimedBuffers.end();
+     ContainerType::iterator BestFit = BuffersEnd;
+     ContainerType::iterator UnsizedFit = BuffersEnd;
+@@ -368,6 +380,15 @@
+       }
+     }
+ 
++    // Unclaimed storage was considered first. Under measured pressure, a
++    // client's recent DISOWNED buffer is reusable too: the five-second delay
++    // is only a locality preference. This is the same ownership transfer the
++    // existing OOM fallback already permits, before creating redundant backing.
++    if (Pressure) {
++      auto Reused = ClaimPressureBuffer(Size);
++      if (Reused != ClaimedBuffers.end()) return Reused;
++    }
++
+     // Need to allocate a new buffer, couldn't fit
+     auto Data = Alloc(Size);
+     if (!Data || Data == reinterpret_cast<void*>(~uintptr_t {})) return ClaimRecentDisownedBuffer(Size);
+@@ -380,6 +401,33 @@
+     }
+     auto Buffer = ::new (Meta) MemoryBuffer {Data, Size, ClockType::now()};
+     return ClaimedBuffers.emplace(ClaimedBuffers.end(), Buffer);
++  }
++
++  ContainerType::iterator ClaimPressureBuffer(size_t Size) {
++    // AllocationMutex protects nodes and ownership publication. Reown can race
++    // without that mutex, so only the existing DISOWNED->FREE CAS grants the
++    // transfer. Never revoke OWNED buffers or keep a pointer to the old client.
++    auto Best = ClaimedBuffers.end();
++    size_t Visited {};
++    for (auto It = ClaimedBuffers.begin(); It != ClaimedBuffers.end() && Visited++ < 128; ++It) {
++      auto* B = *It;
++      if (B->Size >= Size && B->CurrentClientOwnedFlag->load() == ClientFlags::FLAG_DISOWNED &&
++          (Best == ClaimedBuffers.end() || B->Size < (*Best)->Size)) Best = It;
++    }
++    auto Take = [&](auto It) {
++      auto Expected = ClientFlags::FLAG_DISOWNED;
++      if (!(*It)->CurrentClientOwnedFlag->compare_exchange_strong(Expected, ClientFlags::FLAG_FREE)) return false;
++      (*It)->CurrentClientOwnedFlag = nullptr;
++      ++PressureReuses; PressureReuseBytes += (*It)->Size; // Owned pool metadata, not image globals.
++      return true;
++    };
++    if (Best != ClaimedBuffers.end() && Take(Best)) return Best;
++    // A client may win the best-fit reown race. At most one more bounded pass;
++    // memory held by a live client is never an allocation credit.
++    Visited = 0;
++    for (auto It = ClaimedBuffers.begin(); It != ClaimedBuffers.end() && Visited++ < 128; ++It)
++      if (It != Best && (*It)->Size >= Size && Take(It)) return It;
++    return ClaimedBuffers.end();
+   }
+ 
+   ContainerType::iterator ClaimRecentDisownedBuffer(size_t Size) {
+@@ -433,6 +481,17 @@
+    */
+   std::mutex AllocationMutex;
+   ClockType::time_point LastPressureTrim {};
++  // AllocationMutex supplies synchronization. Keep hot counters in this owned
++  // pool object, not mutable PE image data. Reporting never holds that mutex.
++  size_t PressureReuses {}, PressureReuseBytes {}, ReportedPressureReuses {};
++  ClockType::time_point LastPressureReuseReport {};
++  struct ReuseReport { size_t Count, Bytes; };
++  std::optional<ReuseReport> PressureReuseReportLocked(ClockType::time_point Observed, bool Pressure) {
++    if (!Pressure || PressureReuses == ReportedPressureReuses ||
++        Observed - LastPressureReuseReport < std::chrono::seconds(8)) return std::nullopt;
++    LastPressureReuseReport = Observed; ReportedPressureReuses = PressureReuses;
++    return ReuseReport {PressureReuses, PressureReuseBytes};
++  }
+ 
+ private:
+   /**
+--- a/FEXCore/Source/Utils/Allocator.cpp
++++ b/FEXCore/Source/Utils/Allocator.cpp
+@@ -461,6 +461,10 @@
+ namespace FEXCore::Utils {
+ static std::atomic<uint64_t> ScratchReturned {};
+ void CompilerScratchReturned(size_t Bytes) { ScratchReturned.fetch_add(Bytes, std::memory_order_relaxed); }
++void CompilerScratchReuseReport(const void* Pool, size_t Count, size_t Bytes) {
++  LogMan::Msg::EFmt("[compiler-scratch-reuse-v1] policy=reuse-before-grow-v1 scope=compiler-pool-lifetime pool-key={:#x} image-key={:#x} reuses={} reused-capacity={} scope-count=cumulative physical-freed=unmeasured",
++                   reinterpret_cast<uintptr_t>(Pool), reinterpret_cast<uintptr_t>(&MadeiraScratchPressureABIV1), Count, Bytes);
++}
+ bool CompilerScratchUnderPressure() {
+   using Clock = std::chrono::steady_clock;
+   static std::atomic<int64_t> Next {}, ValidUntil {};
+@@ -484,7 +488,7 @@
+       static std::atomic<int64_t> ReportAt {};
+       auto Report = ReportAt.load();
+       if (Low && Now >= Report && ReportAt.compare_exchange_strong(Report, Now + 8000000000LL))
+-        LogMan::Msg::EFmt("[compiler-scratch-pressure-v1] policy=idle-scratch-v1 available={} floor={} enter={} capacity-release-requested={} headroom=host-minus-pending physical-freed=unmeasured", Row.Available, Row.Floor, Enter, ScratchReturned.load());
++        LogMan::Msg::EFmt("[compiler-scratch-pressure-v1] policy=idle-scratch-v1 scope=cpu-image-lifetime image-key={:#x} available={} floor={} enter={} capacity-release-requested={} headroom=host-minus-pending physical-freed=unmeasured", reinterpret_cast<uintptr_t>(&MadeiraScratchPressureABIV1), Row.Available, Row.Floor, Enter, ScratchReturned.load());
+     }
+   }
+   return Now < ValidUntil.load(std::memory_order_acquire) && Pressure.load(std::memory_order_relaxed);
