@@ -268,7 +268,7 @@ with tempfile.TemporaryDirectory() as tmp:
         source = Path(tmp) / (label + '.c')
         binary = Path(tmp) / label
         source.write_text(prelude + actual + PROTECTION + HARNESS)
-        subprocess.run(['cc','-O1','-Wall','-Werror','-Wno-unused-function','-pthread',f'-DNEW_POLICY={enabled}','-o',str(binary),str(source)],check=True)
+        subprocess.run(['cc','-O1','-Wall','-Werror','-Wno-unused-function','-pthread',f'-DNEW_POLICY={enabled}','-o',str(binary),str(source),str(ns['write_budget_provider'](tmp))],check=True)
         result = subprocess.run([str(binary)],capture_output=True,text=True,env=dict(os.environ))
         if result.returncode:
             raise SystemExit(result.stdout + result.stderr + f'FAIL: {label} exited {result.returncode}')

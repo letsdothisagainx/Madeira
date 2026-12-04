@@ -245,6 +245,13 @@ static NTSTATUS set_protection(struct file_view*v,void*b,size_t n,ULONG p){
 }
 '''
 
+def write_budget_provider(directory):
+    # Keep the native supplier in a distinct TU, matching the real app link.
+    # Darwin does not give an absent weak definition ELF's null behavior.
+    path=Path(directory)/'unavailable-native-budget.c'
+    path.write_text('#include <stdint.h>\nint madeira_private_commit_budget(uint64_t*a,uint64_t*f){*a=0;*f=0;return 0;}\n')
+    return path
+
 harness = r'''
 static unsigned long long ios_swap_footprint_mb( void ) { return 4321; }
 /* ml1257: defined after the core in virtual_ios.c (madeira.cfg and fstat); classic cfg, no disk use here */
@@ -661,7 +668,7 @@ with tempfile.TemporaryDirectory() as tmp:
     c = Path(tmp) / 'swap.c'
     exe = Path(tmp) / 'swap'
     c.write_text(prelude + core + harness)
-    subprocess.run(['cc', '-O1', '-Wall', '-Wno-unused-function', '-Werror', '-pthread', '-o', str(exe), str(c)], check=True)
+    subprocess.run(['cc', '-O1', '-Wall', '-Wno-unused-function', '-Werror', '-pthread', '-o', str(exe), str(c), str(write_budget_provider(tmp))], check=True)
     r = subprocess.run([str(exe)], capture_output=True, text=True, env=dict(os.environ))
     print(r.stdout.strip())
     check(r.returncode == 0, 'swap-tier core run failed:\n' + r.stdout + r.stderr)

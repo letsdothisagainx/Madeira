@@ -497,7 +497,7 @@ def main():
             source, binary = tmp / (name + '.c'), tmp / name
             source.write_text(prelude + INJECT + core_of(text) + HARNESS)
             command = [compiler, '-std=gnu11', '-O1', '-g', '-pthread', '-Wno-unused-function',
-                       '-Wno-unused-variable', str(source), '-o', str(binary)]
+                       '-Wno-unused-variable', str(source), str(namespace['write_budget_provider'](tmp)), '-o', str(binary)]
             if name == 'old':
                 command.insert(1, '-DBASELINE_OLD=1')
             if os.environ.get('MADEIRA_REMAP_SANITIZERS') == '1':

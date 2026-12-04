@@ -147,7 +147,7 @@ with tempfile.TemporaryDirectory(prefix='madeira-mixed-fresh-') as d:
     d=Path(d)
     for name,body in [('baseline',core.replace(current,baseline)),('candidate',core)]:
         c=d/(name+'.c');exe=d/name;c.write_text(prelude+adapter+body+harness)
-        command=[os.environ.get('CC','cc'),'-std=gnu11','-O1','-Wall','-Werror','-Wno-unused-function','-Wno-unused-variable','-pthread',str(c),'-o',str(exe)]
+        command=[os.environ.get('CC','cc'),'-std=gnu11','-O1','-Wall','-Werror','-Wno-unused-function','-Wno-unused-variable','-pthread',str(c),str(ns['write_budget_provider'](d)),'-o',str(exe)]
         if name=='baseline':command.insert(1,'-DOLD_WHOLE_SPAN=1')
         subprocess.run(command,check=True,timeout=90);subprocess.run([str(exe)],check=True,timeout=30)
 print('PASS production-extract baseline/candidate on ordinary owned RW/sparse-file mappings; no captured instructions or forced faults')
