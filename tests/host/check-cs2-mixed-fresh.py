@@ -84,7 +84,7 @@ int main(void){
  CHECK(ios_swap_ext[0].va==(char*)region+P);value(P,2*M-P,0);disjoint();
  CHECK(!commit(0,2*M));CHECK(ios_swap_n==1&&ios_swap_fresh_stats.backed==2*M-P);value(0,P,0xa5);
  puts("PASS real caller + mapper: one committed guest page preserves its entire host-page sentinel, fresh remainder zero-backed once");
- reset();struct ios_swap_extent a=seed(512u<<10,256u<<10,0x5b),b=seed(1536u<<10,256u<<10,0x6c);
+ reset();struct ios_swap_extent b=seed(1536u<<10,256u<<10,0x6c),a=seed(512u<<10,256u<<10,0x5b);
  old_page(256u<<10,0xa5);old_page(3*M,0xa6);CHECK(!commit(0,4*M));same(&a);same(&b);
  value(512u<<10,256u<<10,0x5b);value(1536u<<10,256u<<10,0x6c);value(256u<<10,P,0xa5);value(3*M,P,0xa6);disjoint();
  CHECK(ios_swap_fresh_stats.present==(512u<<10)&&ios_swap_fresh_stats.committed==2*P);

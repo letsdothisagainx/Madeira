@@ -201,6 +201,8 @@ def production_function(signature):
 prelude += '\n#include "' + str(root/'build/ntdll-unix/cs2_churn_backing.h') + '"\n'
 prelude += r'''
 #define ARRAY_SIZE(a) (sizeof(a)/sizeof((a)[0]))
+/* Mach declares host_page_size(); Wine supplies this metadata variable. */
+#define host_page_size fixture_host_page_size
 #define IOS_VIEW_QUARANTINED 4
 #define FORCE_EXEC_AT(a) fixture_force_exec
 static int fixture_force_exec,ios_alloc_ec_code;

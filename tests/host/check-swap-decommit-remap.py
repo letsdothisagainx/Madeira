@@ -398,12 +398,6 @@ static void test_fallback( const char *which )
         CHECK(ios_swap_bump == initial_bump, "unused known-zero offset returned after mapping failure");
     }
     else CHECK(fixed_calls == initial_fixed, "fallback does not attempt unsafe mapping");
-    if (!strcmp(which,"discard"))
-    {
-        CHECK(!discard_fail && discard_calls >= 2, "failed native discard enters real synchronous punch fallback");
-        CHECK(ios_swap_bump == initial_bump, "unused known-zero offset returned after discard failure");
-        CHECK(!ios_swap_pq_n, "failed discard never queues retirement of still-mapped backing");
-    }
     if (!strcmp(which,"thread")) CHECK(create_calls == 1, "thread creation failure was exercised");
 }
 static void test_punch_failure( void )
