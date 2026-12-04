@@ -65,10 +65,16 @@ jobs:
           assert str(symbols['workflow_run']['id']) == os.environ['SOURCE_RUN']
           assert symbols['workflow_run']['head_sha'] == os.environ['SOURCE_REVISION']
           assert symbols['digest'] == 'sha256:' + os.environ['SYMBOL_ARCHIVE_SHA256']
-          # Publication owns its lightweight tag as well as the asset. This
-          # keeps delivery possible when a workstation credential expires.
-          # Never replace an existing ref or publish from a different source.
+          # The release ref names the publication revision. Its only permitted
+          # difference from the built source is this delivery workflow. Runtime
+          # provenance, immutable artifact and symbols remain pinned above.
           source = os.environ['SOURCE_REVISION']
+          publication = os.environ['GITHUB_SHA']
+          assert re.fullmatch(r'[0-9a-f]{40}', publication)
+          comparison = api('/compare/' + source + '...' + publication)
+          assert comparison['status'] == 'ahead'
+          assert comparison['merge_base_commit']['sha'] == source
+          assert {v['filename'] for v in comparison['files']} == {'.github/workflows/publish-verified-ipa.yml'}
           release_tag = os.environ['RELEASE_TAG']
           assert re.fullmatch(r'[0-9a-f]{40}', source)
           assert release_tag == 'ipa-' + source[:8]
@@ -78,10 +84,10 @@ jobs:
           if matches:
               tag = matches[0]
           else:
-              payload = json.dumps(dict(ref=ref, sha=source)).encode()
+              payload = json.dumps(dict(ref=ref, sha=publication)).encode()
               tag = json.loads(subprocess.check_output(['gh', 'api', '--method', 'POST',
                   'repos/' + repo + '/git/refs', '--input', '-'], input=payload))
-          assert tag['ref'] == ref and tag['object']['type'] == 'commit' and tag['object']['sha'] == source
+          assert tag['ref'] == ref and tag['object']['type'] == 'commit' and tag['object']['sha'] == publication
           print('PASS exact successful build, source revision and immutable artifact identity')
           PY
       - uses: actions/checkout@v4
@@ -177,7 +183,7 @@ jobs:
               assert actual == os.environ['SOURCE_UUID']
               receipt = dict(schema='madeira-symbol-receipt-v1', source=os.environ['SOURCE_REVISION'],
                   run=os.environ['SOURCE_RUN'], artifact=os.environ['SYMBOL_ARTIFACT_ID'], nativeUUID=actual,
-                  archiveSHA256=os.environ['SYMBOL_ARCHIVE_SHA256'])
+                  archiveSHA256=os.environ['SYMBOL_ARCHIVE_SHA256'], publicationRevision=os.environ['GITHUB_SHA'])
               Path('release-output/native-symbols.json').write_text(json.dumps(receipt, sort_keys=True) + '\n')
               print('PASS actual retained dSYM UUID:', actual)
           PY_SYMBOLS
@@ -192,6 +198,7 @@ jobs:
 
           Source: ecf3f650907d7f0f07e19d490685621016ba49ec
           Native UUID: C491A142-F4E6-3F7C-9F9D-3DB90BD34AB9
+          Publication revision (delivery workflow only): __PUBLICATION_REVISION__
           IPA SHA256: __BUILT_IPA_SHA256__
           Build: https://github.com/letsdothisagainx/Madeira/actions/runs/47258122296
           Normal regressions and iPhone SDK checks: https://github.com/letsdothisagainx/Madeira/actions/runs/47258118041
@@ -209,7 +216,7 @@ jobs:
           import os
           from pathlib import Path
           p = Path(os.environ['RUNNER_TEMP']) / 'ipa-release-notes.txt'
-          p.write_text(p.read_text().replace('__BUILT_IPA_SHA256__', os.environ['SOURCE_IPA_SHA256']))
+          p.write_text(p.read_text().replace('__BUILT_IPA_SHA256__', os.environ['SOURCE_IPA_SHA256']).replace('__PUBLICATION_REVISION__', os.environ['GITHUB_SHA']))
           PY_NOTES
           if gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             gh release edit "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --title 'Madeira ecf3f650 - fresh CS2 mixed-commit coverage candidate' --notes-file "$RUNNER_TEMP/ipa-release-notes.txt"
