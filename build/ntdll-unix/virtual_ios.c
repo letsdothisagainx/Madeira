@@ -24849,12 +24849,13 @@ static int ios_swap_fresh_plan(struct file_view *view, void *base, size_t size,
     /* Overflow cannot authorize even the old metadata walk. set_protection
      * remains the authority on the original request and its return status. */
     if (!size || b>UINTPTR_MAX-size || (b & (page_size-1)) || (size & (page_size-1))) return 2;
+    if (view && ((uintptr_t)view->base>UINTPTR_MAX-view->size ||
+        b<(uintptr_t)view->base || size>view->size || b-(uintptr_t)view->base>view->size-size)) return 2;
     if (ios_swap_fd<0 || !ios_swap_v2 || !ios_swap_wide || ios_swap_broad ||
         host_page_size!=16384 || host_page_mask!=16383 || page_size!=4096 ||
         !view || !view->ios_evidence_id || (view->ios_flags & IOS_VIEW_QUARANTINED) ||
         view->ios_fex_owner || view->ios_cef_owner || ios_alloc_ec_code ||
         ((vprot|view->protect) & (VPROT_EXEC|VPROT_WRITECOPY|VPROT_GUARD|VPROT_WRITEWATCH|VPROT_ARM64EC)) ||
-        b<(uintptr_t)view->base || size>view->size || b-(uintptr_t)view->base>view->size-size ||
         size>(uintptr_t)user_space_limit || b>(uintptr_t)user_space_limit-size ||
         !ios_cs2_current_private_owner(view->ios_evidence_owner) ||
         !ios_native_current_process_identity(&owner,&lease,&pid) || !lease || owner!=view->ios_evidence_owner ||

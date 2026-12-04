@@ -118,6 +118,8 @@ int main(void){
  reset();ios_swap_n=1;ios_swap_ext[0]=(struct ios_swap_extent){.va=(char*)(UINTPTR_MAX-P+1),.len=2*P};
  CHECK(ios_swap_fresh_plan(&view,region,2*M,3,&plan)==2);CHECK(!fixture_map_calls);
  reset();CHECK(ios_swap_fresh_plan(&view,(void*)(UINTPTR_MAX-4095),8192,3,&plan)==2);
+ view.base=(void*)(UINTPTR_MAX-4*P+1);view.size=8*P;
+ CHECK(ios_swap_fresh_plan(&view,view.base,P,3,&plan)==2);reset();
  view.size=(size_t)2<<30;CHECK(ios_swap_fresh_plan(&view,region,((size_t)1<<30)+P,3,&plan)==0);view.size=N;
  for(unsigned i=0;i<65;++i)old_page((size_t)i*((256u<<10)+P)+(256u<<10),0x93);
  CHECK(!commit(0,65*((256u<<10)+P)));CHECK(!fixture_map_calls&&ios_swap_fresh_stats.fallbacks==1);
