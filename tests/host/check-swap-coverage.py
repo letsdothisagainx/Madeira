@@ -241,7 +241,10 @@ static NTSTATUS set_protection(struct file_view*v,void*b,size_t n,ULONG p){
  if(coverage_protection_result)return coverage_protection_result;
  if(get_vprot_flags(p,&flags,0))return STATUS_INVALID_PAGE_PROTECTION;
  for(size_t at=((uintptr_t)b-(uintptr_t)v->base)/page_size;at<((uintptr_t)b-(uintptr_t)v->base+n)/page_size;++at)coverage_guest[at]=flags|VPROT_COMMITTED;
- return mprotect(b,n,get_unix_prot(flags|VPROT_COMMITTED));
+ /* Wine aggregates 4-KiB guest protections over complete host pages. This
+  * owned-data fixture has only RW neighbors, including partial boundaries. */
+ uintptr_t lo=(uintptr_t)b&~host_page_mask,hi=((uintptr_t)b+n+host_page_mask)&~host_page_mask;
+ return mprotect((void*)lo,hi-lo,get_unix_prot(flags|VPROT_COMMITTED));
 }
 '''
 
