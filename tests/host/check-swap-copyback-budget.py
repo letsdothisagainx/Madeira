@@ -100,7 +100,7 @@ OLD_RELEASE = r'''static void ios_swap_release_range( void *base, size_t size, i
                  base, size, copy_back ? " (copied back to anonymous)" : "", ios_swap_bytes >> 20, ios_swap_n, ios_swap_releases, ios_swap_unbacks );
 }'''
 assert hashlib.sha256(OLD_RELEASE.strip().encode()).hexdigest() == 'be06cc03ccd56ffc67626e2e37a3bb93b7922674b7dce8b06155fcbde176ccfb'
-prelude = ns['prelude']
+prelude = ns['prelude'].replace('get_vprot_flags','coverage_get_vprot_flags').replace('set_protection','coverage_set_protection')
 prelude = prelude.replace('static int fail_malloc;\nstatic void *test_malloc( size_t n ) { return fail_malloc ? NULL : malloc( n ); }', r'''
 static int fail_malloc;
 static size_t scratch_peak, scratch_limit = SIZE_MAX;
@@ -121,13 +121,13 @@ prelude += 'static const char *prot_of( const void *p )\n' + ns['body_of'](fixtu
 # Execute the real protection entry point too: a failed migration must not
 # modify guest protection bookkeeping or claim executable/guarded backing.
 PROTECTION_STUBS = r'''
-typedef unsigned int NTSTATUS;
 typedef size_t SIZE_T;
 typedef unsigned int ULONG;
 typedef unsigned char BYTE;
 typedef int BOOL;
 #define STATUS_SUCCESS 0
 #define STATUS_NO_MEMORY 0xc0000017u
+#undef STATUS_INVALID_PAGE_PROTECTION
 #define STATUS_INVALID_PAGE_PROTECTION 0xc0000045u
 #define STATUS_ACCESS_DENIED 0xc0000022u
 #define VPROT_X64DATA 0x8000u
@@ -259,7 +259,7 @@ int main(void)
 }
 '''
 
-core = ns['core']
+core = ns['core'].replace('get_vprot_flags','coverage_get_vprot_flags').replace('set_protection','coverage_set_protection')
 start = core.index('static void ios_swap_release_range( void *base, size_t size, int copy_back )\n{')
 end = core.index('\n/* Decommit wholly covered', start)
 old_core = core[:start] + OLD_RELEASE.strip() + core[end:]

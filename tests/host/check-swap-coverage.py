@@ -116,7 +116,8 @@ typedef unsigned long ULONG_PTR;
 #define SEC_IMAGE   0x01000000
 #define SEC_RESERVE 0x04000000
 #define SEC_COMMIT  0x08000000
-struct file_view { void *base; size_t size; unsigned int protect; };
+struct file_view { void *base; size_t size; unsigned int protect;
+ uint64_t ios_evidence_owner,ios_evidence_id;unsigned ios_flags;void *ios_fex_owner,*ios_cef_owner; };
 static inline int is_view_valloc( const struct file_view *view )
 { return !(view->protect & (SEC_FILE | SEC_RESERVE | SEC_COMMIT)); }
 static uintptr_t host_page_mask = 0x3fff;
@@ -182,10 +183,64 @@ static pthread_mutex_t virtual_mutex = PTHREAD_MUTEX_INITIALIZER;
 #ifdef __linux__
 #define pthread_setname_np( name ) pthread_setname_np( pthread_self(), name )   /* glibc names a given thread */
 #endif
-/* ml1293: Darwin's msync flag (drop the pages without writing them back); a plain msync here */
+/* Legacy comparison adapter; current external retirement never relies on dirty disposal by this flag. */
 #ifndef MS_KILLPAGES
 #define MS_KILLPAGES 0
 #endif
+'''
+
+
+# Production dependencies introduced since the original swap-core harness.
+# These adapters supply owned metadata/native APIs; the entire current core,
+# including caller/selector/map/offset/release bodies, is compiled unmodified.
+def production_function(signature):
+    start=virt.rindex(signature);a=virt.index('{',start);b=a+1;depth=1
+    while depth:
+        depth+=(virt[b]=='{')-(virt[b]=='}');b+=1
+    return virt[start:b]
+prelude += '\n#include "' + str(root/'build/ntdll-unix/cs2_churn_backing.h') + '"\n'
+prelude += r'''
+#define ARRAY_SIZE(a) (sizeof(a)/sizeof((a)[0]))
+#define IOS_VIEW_QUARANTINED 4
+#define FORCE_EXEC_AT(a) fixture_force_exec
+static int fixture_force_exec,ios_alloc_ec_code;
+static uintptr_t user_space_limit=UINTPTR_MAX-16384;
+static size_t page_size=4096,host_page_size=16384;
+static uint64_t ios_ev_extent_id,ios_ev_vm_generation,ios_evidence_backing_file;
+static struct file_view *coverage_view;
+static uintptr_t coverage_owner=1;static uint64_t coverage_lease=34;
+static int coverage_cs2,coverage_alias,coverage_protection_result;
+static unsigned coverage_protection_calls;
+static unsigned char coverage_guest[262144];
+static struct file_view *find_view(const void *b,size_t n){
+ struct file_view *v=coverage_view;return v&&(uintptr_t)b>=(uintptr_t)v->base&&n<=v->size&&
+ (uintptr_t)b-(uintptr_t)v->base<=v->size-n?v:NULL;
+}
+static int ios_jit_anon_alias_overlaps(const void*b,size_t n,uintptr_t*a,uintptr_t*z){return coverage_alias;}
+static void ios_alias_stats_line(void){}
+int ios_cs2_current_private_owner(uintptr_t o){return coverage_cs2&&o==coverage_owner;}
+int ios_native_current_process_identity(uintptr_t*o,uint64_t*l,unsigned*p){*o=coverage_owner;*l=coverage_lease;*p=1;return !!coverage_lease;}
+static unsigned char get_page_vprot(const void *a){return coverage_guest[((uintptr_t)a-(uintptr_t)coverage_view->base)/page_size];}
+static uint64_t ios_runtime_begin(unsigned a,uint64_t b){return 1;}
+static void ios_runtime_end(unsigned a,uint64_t b){}
+static uint64_t ios_evidence_begin(unsigned a,uintptr_t b,uint64_t c,uint64_t d,unsigned e){return 1;}
+static uint64_t ios_evidence_begin_extent(unsigned a,uintptr_t b,uint64_t c,uint64_t d,unsigned e,uint64_t f){return 1;}
+static void ios_evidence_end(uint64_t a,int b,int c){}
+typedef unsigned ULONG,DWORD;typedef int BOOL,NTSTATUS;
+#define STATUS_SUCCESS 0
+#define STATUS_INVALID_PAGE_PROTECTION (-1)
+enum {PAGE_NOACCESS=1,PAGE_READONLY=2,PAGE_READWRITE=4,PAGE_WRITECOPY=8,PAGE_EXECUTE=16,
+ PAGE_EXECUTE_READ=32,PAGE_EXECUTE_READWRITE=64,PAGE_EXECUTE_WRITECOPY=128,PAGE_GUARD=256};
+'''
+prelude += production_function('static NTSTATUS get_vprot_flags(')
+prelude += r'''
+static NTSTATUS set_protection(struct file_view*v,void*b,size_t n,ULONG p){
+ unsigned flags=0;++coverage_protection_calls;
+ if(coverage_protection_result)return coverage_protection_result;
+ if(get_vprot_flags(p,&flags,0))return STATUS_INVALID_PAGE_PROTECTION;
+ for(size_t at=((uintptr_t)b-(uintptr_t)v->base)/page_size;at<((uintptr_t)b-(uintptr_t)v->base+n)/page_size;++at)coverage_guest[at]=flags|VPROT_COMMITTED;
+ return mprotect(b,n,get_unix_prot(flags|VPROT_COMMITTED));
+}
 '''
 
 harness = r'''
@@ -381,7 +436,7 @@ static void test_commit_copyback( void )
     v.base = r; v.size = 4u << 20;
     /* MEM_RESERVE|MEM_COMMIT of 0x110000 (a 1 MB heap block + header) */
     anon_mmap_fixed( r, 0x110000, PROT_READ | PROT_WRITE, 0 );
-    ios_swap_commit( r, 0x110000, rw, &v );
+    ios_swap_commit( r, 0x110000, rw, &v, IOS_SWAP_NOT_FRESH );
     CHECK( ios_swap_n == 1 && ios_swap_bytes == 0x110000, "1 MB heap block backed whole" );
     CHECK( ios_swap_why_bytes[IOS_SW_BACKED] == 0x110000, "census counts it as backed" );
     for (i = 0; i < 0x110000; i++) r[i] = (char)(i * 7 + 3);
@@ -422,7 +477,7 @@ static void test_commit_copyback( void )
     msync( r, 0x110000, MS_SYNC );
     for (i = 0x14000; i < 0x110000; i++) if (r[i] != (char)(i * 7 + 3)) { CHECK( 0, "file-backed neighbours intact" ); break; }
     /* a fresh small commit is refused as small and counted */
-    ios_swap_commit( r + 0x200000, 0x60000, rw, &v );
+    ios_swap_commit( r + 0x200000, 0x60000, rw, &v, IOS_SWAP_NOT_FRESH );
     CHECK( ios_swap_why_bytes[IOS_SW_SMALL] == 0x60000, "small commit counted" );
     ios_swap_release_range( r, v.size, 0 );   /* MEM_RELEASE */
     CHECK( ios_swap_n == 0 && ios_swap_bytes == 0 && ios_swap_bump == 0 && ios_swap_nfree == 0, "release returns all file space" );
@@ -438,9 +493,9 @@ static void test_classic_commit( void )
     reset_tier();
     v.base = r; v.size = 16u << 20;
     anon_mmap_fixed( r, 16u << 20, PROT_READ | PROT_WRITE, 0 );
-    ios_swap_commit( r, 4u << 20, rw, &v );
+    ios_swap_commit( r, 4u << 20, rw, &v, IOS_SWAP_NOT_FRESH );
     CHECK( ios_swap_n == 0, "classic: a 4 MB commit stays anonymous" );
-    ios_swap_commit( r + (4u << 20), 8u << 20, rw, &v );
+    ios_swap_commit( r + (4u << 20), 8u << 20, rw, &v, IOS_SWAP_NOT_FRESH );
     CHECK( ios_swap_n == 1 && ios_swap_bytes == (8u << 20), "classic: an 8 MB commit is backed" );
     CHECK( ios_swap_why_bytes[IOS_SW_BACKED] == 0 && ios_swap_why_bytes[IOS_SW_SMALL] == 0, "classic: no census bookkeeping" );
     ios_swap_reserve( r, 1u << 20, rw, &v );
@@ -466,7 +521,7 @@ static void test_reserve( void )
     CHECK( mprotect( r, 0x10000, PROT_READ | PROT_WRITE ) == 0, "commit = mprotect of file pages" );
     for (i = 0; i < 0x10000; i++) if (r[i]) { CHECK( 0, "fresh commit reads zero" ); break; }
     memset( r, 0x5a, 0x10000 );
-    ios_swap_commit( r, 0x10000, rw, &v );
+    ios_swap_commit( r, 0x10000, rw, &v, IOS_SWAP_NOT_FRESH );
     CHECK( ios_swap_n == 1 && ios_swap_why_bytes[IOS_SW_PRESENT] == 0x10000, "commit inside a backed reservation is not backed twice" );
     ios_swap_release_range( r + 0x400000, 0x100000, 0 );   /* decommit the middle */
     anon_mmap_fixed( r + 0x400000, 0x100000, PROT_READ | PROT_WRITE, 0 );
@@ -563,7 +618,7 @@ static void test_off( void )
     ios_swap_fd = -1;   /* the tier as shipped: swap-mb unset */
     env( "blocks", NULL, NULL );
     reset_tier();
-    ios_swap_commit( (void *)0x7050000000ULL, 64u << 20, VPROT_READ | VPROT_WRITE, &v );
+    ios_swap_commit( (void *)0x7050000000ULL, 64u << 20, VPROT_READ | VPROT_WRITE, &v, IOS_SWAP_NOT_FRESH );
     ios_swap_reserve( (void *)0x7050000000ULL, 64u << 20, VPROT_READ | VPROT_WRITE, &v );
     ios_swap_note( IOS_SW_RECOMMIT, 1u << 20 );
     ios_swap_release_range( (void *)0x7050000000ULL, 64u << 20, 1 );
@@ -619,20 +674,20 @@ with tempfile.TemporaryDirectory() as tmp:
         check(re.search(r'file=\d+/256MB', census[-1]) is not None, 'census carries file use and cap')
     check('[swap] ml1291 deferred F_PUNCHHOLE off (MADEIRA_SWAP_PUNCH_DEFER=0)' in err, 'MADEIRA_SWAP_PUNCH_DEFER=0 keeps the punches synchronous')
     check('[swap] ml1291 deferred F_PUNCHHOLE on' in err, 'the punch thread starts by default')
-    check('range not reused, ml1297' in err, 'ml1297: a failed synchronous punch is logged')
+    check('F_PUNCHHOLE (deferred)' in err, 'failed deferred punch is reported; test_punch_failure verifies both quarantine counters')
 
 # ------------------------------------------------------------ source checks
 avm = body_of(virt, 'static NTSTATUS allocate_virtual_memory(')
-check('if (type & MEM_COMMIT) ios_swap_commit( base, size, vprot, view );' in avm, 'reserve path: commit-time backing through ios_swap_commit')
+check('if (type & MEM_COMMIT) ios_swap_commit( base, size, vprot, view, IOS_SWAP_FRESH_VIEW );' in avm, 'reserve path: commit-time backing through ios_swap_commit')
 check('else if (!(attributes & MEM_EXTENDED_PARAMETER_EC_CODE)) ios_swap_reserve( base, size, vprot, view );' in avm,
       'reserve-only path: reserve-time backing (wide), never for EC code')
-check('if (any_committed) ios_swap_note( IOS_SW_RECOMMIT, size );' in avm, 'commit path: already-committed counted, never backed')
-check('else if (!get_vprot_flags( protect, &sv, 0 )) ios_swap_commit( base, size, sv, view );' in avm, 'commit path: fresh commit through ios_swap_commit')
+check('else status = ios_commit_existing_view( view, base, size, protect );' in avm, 'existing commit uses the production pre-mutation selector')
+check('ios_swap_fresh_apply(view,sv,&plan,planned)' in virt, 'successful protection consumes saved freshness through ordinary backing')
 check('ios_swap_eligible(' not in avm and 'ios_swap_back(' not in avm, 'no direct calls of the classic helpers left in allocate_virtual_memory')
 
 # with the tier off (the default) every new entry point returns first
 for sig, first in [
-    ('static void ios_swap_commit( void *base, size_t size, unsigned int vprot, struct file_view *view )\n{', 'if (ios_swap_fd < 0) return;'),
+    ('static void ios_swap_commit( void *base, size_t size, unsigned int vprot, struct file_view *view,\n                             enum ios_swap_fresh_commit fresh )\n{', 'if (ios_swap_fd < 0) return;'),
     ('static void ios_swap_reserve( void *base, size_t size, unsigned int vprot, struct file_view *view )\n{', 'if (ios_swap_fd < 0 || !ios_swap_wide) return;'),
     ('static void ios_swap_note( int why, size_t size )\n{', 'if (ios_swap_fd < 0 || !ios_swap_v2) return;'),
     ('static void ios_swap_release_range( void *base, size_t size, int copy_back )\n{', 'if (ios_swap_fd < 0 || !ios_swap_n) return;'),
@@ -640,7 +695,7 @@ for sig, first in [
     b = body_of(virt, sig)
     stmts = [l.strip() for l in b.splitlines()[1:] if l.strip() and not re.match(r'^(char|unsigned|int|static|struct|uint64_t|size_t|void)\b', l.strip())]
     check(stmts and stmts[0] == first, sig.split('(')[0] + ': first statement is the tier-off return')
-commit = body_of(virt, 'static void ios_swap_commit( void *base, size_t size, unsigned int vprot, struct file_view *view )\n{')
+commit = body_of(virt, 'static void ios_swap_commit( void *base, size_t size, unsigned int vprot, struct file_view *view,\n                             enum ios_swap_fresh_commit fresh )\n{')
 check('if (!ios_swap_v2) { if (ios_swap_eligible( base, size, vprot, view )) ios_swap_back( base, size, vprot ); return; }' in commit,
       'classic runs the original commit rule')
 tick = body_of(virt, 'static void ios_swap_tick( int force )\n{')

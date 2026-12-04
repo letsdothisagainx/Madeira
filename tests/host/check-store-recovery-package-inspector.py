@@ -84,6 +84,24 @@ struct.pack_into('<IBBHQ', pressure, 0x460, strlen, 0xf, 1, 0, 0x10000005c)
 pressure[stroff + strlen:stroff + strlen + len(callback)] = callback
 pressure.extend(b'[pressure-boundary-v1]\0[pressure-owner-v1]\0')
 assert module.inspect(bytes(pressure), require_pressure_boundary=True)['pressureBoundaryRequired']
+# Mixed commit coverage requires its actual linked census provider plus policy
+# and bounded-plan identity. Source correctness is checked separately against
+# the native compiled-source provenance; no ARM64 fixture bytes are executed.
+mixed = bytearray(pressure)
+mixed_provider = b'_ios_swap_stats_line\0'
+mixed[stroff + strlen:stroff + strlen + len(callback)] = mixed_provider.ljust(len(callback), b'\0')
+mixed.extend(b'[swap-fresh-coverage-v1]\0policy=cs2-mixed-fresh-v1 plan-cap=64 host-page-limit=65536\0'
+             b'scope=cumulative-logical-bytes physical-freed=unmeasured\0')
+module.inspect(bytes(mixed), require_mixed_fresh=True)
+mixed_undefined = bytearray(mixed)
+struct.pack_into('<IBBHQ', mixed_undefined, 0x460, strlen, 1, 0, 0, 0)
+for stale in (bytes(pressure), bytes(mixed_undefined), bytes(mixed).replace(b'cs2-mixed-fresh-v1', b'cs2-stale-fresh-v1')):
+    try:
+        module.inspect(stale, require_mixed_fresh=True)
+    except ValueError:
+        pass
+    else:
+        raise AssertionError('stale mixed fresh package accepted')
 # Non-executable metadata also requires the new linked helper and phase markers.
 scoped = bytearray(pressure)
 name = b'_ios_store_split_crossing_timed\0'

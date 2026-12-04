@@ -14,6 +14,7 @@ def function(sig):
         d+=(source[e]=='{')-(source[e]=='}');e+=1
     return source[a:e]
 pre=r'''
+#define _POSIX_C_SOURCE 200809L
 #ifdef NDEBUG
 #undef NDEBUG
 #endif
@@ -24,6 +25,7 @@ pre=r'''
 #include <string.h>
 #include <stdlib.h>
 #include "cs2_churn_backing.h"
+#define ARRAY_SIZE(x) (sizeof(x)/sizeof((x)[0]))
 #define CHECK(x) do {if(!(x)){fprintf(stderr,"CHECK line %d: %s\n",__LINE__,#x);return 1;}}while(0)
 typedef unsigned DWORD,ULONG;typedef int BOOL,NTSTATUS;
 enum {VPROT_READ=1,VPROT_WRITE=2,VPROT_EXEC=4,VPROT_WRITECOPY=8,VPROT_GUARD=16,VPROT_COMMITTED=32,
@@ -35,11 +37,15 @@ enum {VPROT_READ=1,VPROT_WRITE=2,VPROT_EXEC=4,VPROT_WRITECOPY=8,VPROT_GUARD=16,V
 enum {IOS_SW_BACKED,IOS_SW_SMALL,IOS_SW_BAND,IOS_SW_FEXJIT,IOS_SW_PROT,IOS_SW_VIEW,
  IOS_SW_RECOMMIT,IOS_SW_PRESENT,IOS_SW_REFUSED,IOS_SW_MAPFAIL,IOS_SW_CHURN};
 #define FORCE_EXEC_AT(p) force_exec
-struct file_view {void*base;size_t size;unsigned protect,ios_flags;uint64_t ios_evidence_owner,ios_evidence_id;};
+struct file_view {void*base;size_t size;unsigned protect,ios_flags;uint64_t ios_evidence_owner,ios_evidence_id;void *ios_fex_owner,*ios_cef_owner;};
 static const uintptr_t reservation=UINT64_C(0x100000000);
 static unsigned char guest[262144],file[262144]; /* 1-GiB reservation's 4-KiB metadata, not payload */
 static size_t page_size=4096,host_page_size=MD_CHURN_PAGE,host_page_mask=MD_CHURN_PAGE-1;
 static int ios_swap_fd=1,ios_swap_v2=1,ios_swap_wide=1,ios_swap_broad,ios_alloc_ec_code,force_exec;
+struct ios_swap_extent {char *va;size_t len;uint64_t off,evidence_id;};
+static struct ios_swap_extent ios_swap_ext[16384];
+static uint64_t ios_swap_map_failures;
+#define ios_swap_bytes mapped_bytes
 static unsigned ios_swap_n;static size_t ios_swap_min=MD_CHURN_MIN;
 static uint64_t ios_swap_churn_skips,now=1,maps,mapped_bytes,protect_calls;
 static uintptr_t user_space_limit=UINTPTR_MAX-16384,owner=1;
@@ -64,8 +70,8 @@ static int ios_swap_overlaps(const void*b,size_t n){
 static int get_unix_prot(unsigned p){last_flags=p;return p;}
 static int ios_swap_map(void*b,size_t n,int p){
  (void)p;++maps;map_base=(uintptr_t)b;map_bytes=n;
- if(map_result!=IOS_SW_BACKED)return map_result;
- md_churn_replaced((uintptr_t)b,n,now);mapped_bytes+=n;ios_swap_n=1;
+ if(map_result!=IOS_SW_BACKED){if(map_result==IOS_SW_MAPFAIL)++ios_swap_map_failures;return map_result;}
+ md_churn_replaced((uintptr_t)b,n,now);mapped_bytes+=n;ios_swap_ext[ios_swap_n]=(struct ios_swap_extent){b,n,0,ios_swap_n+1};++ios_swap_n;
  for(size_t i=((uintptr_t)b-reservation)/page_size;i<((uintptr_t)b-reservation+n)/page_size;i++)file[i]=1;
  return IOS_SW_BACKED;
 }
@@ -85,6 +91,7 @@ static NTSTATUS set_protection(struct file_view*v,void*b,size_t n,ULONG p){
 }
 '''
 enum=source[source.index('enum ios_swap_fresh_commit {'):source.index('static void ios_swap_commit(')]
+mixed=source[source.index('/* mixed-fresh core begin:'):source.index('/* mixed-fresh core end */')]
 common=pre+decoder+protection+enum+function('static int ios_swap_why(')+'\n'
 caller=function('static NTSTATUS ios_commit_existing_view(')
 unmap_adapters=r'''
@@ -111,7 +118,8 @@ static struct file_view view;
 static void reset(void){
  memset(guest,0,sizeof(guest));memset(file,0,sizeof(file));memset(md_churn_views,0,sizeof(md_churn_views));
  memset(md_churn_classes,0,sizeof(md_churn_classes));memset(&md_churn_stats,0,sizeof(md_churn_stats));
- view=(struct file_view){(void*)reservation,UINT64_C(1)<<30,VPROT_READ|VPROT_WRITE,0,owner,++generation};
+ view=(struct file_view){(void*)reservation,UINT64_C(1)<<30,VPROT_READ|VPROT_WRITE,0,owner,++generation,NULL,NULL};
+ memset(&ios_swap_fresh_stats,0,sizeof(ios_swap_fresh_stats));ios_swap_map_failures=0;
  reserved_areas=NULL;release_ok=1;ios_swap_n=0;maps=mapped_bytes=query_calls=protect_calls=0;cs2=budget_valid=1;alias=force_exec=ios_alloc_ec_code=0;
  protection_result=0;map_result=IOS_SW_BACKED;native_available=UINT64_C(1024)<<20;lease=34;now++;
 }
@@ -127,12 +135,12 @@ before=common+baseline+r'''
 static void ios_swap_commit(void*b,size_t n,unsigned p,struct file_view*v,enum ios_swap_fresh_commit f){
  (void)f;baseline_commit(b,n,p,v);
 }
-'''+caller+unmap_adapters+setup+r'''
+'''+mixed+caller+unmap_adapters+setup+r'''
 int main(void){reset();CHECK(!commit(32u<<20,2u<<20));CHECK(maps==1&&mapped_bytes==(2u<<20));
  CHECK(!query_calls&&!MD_CHURN_GET(bypasses));
  puts("BASELINE fb64f16a: actual decoder/caller sends flags without COMMITTED; fresh subcommit takes full file mapping, zero budget queries");return 0;}
 '''
-after=common+function('static void ios_swap_commit(')+caller+unmap_adapters+setup+r'''
+after=common+function('static void ios_swap_commit(')+mixed+caller+unmap_adapters+setup+r'''
 int main(void){
  unsigned flags;reset();CHECK(!get_vprot_flags(PAGE_READWRITE,&flags,0));CHECK(flags==3&&!(flags&VPROT_COMMITTED));
  CHECK(!commit(32u<<20,2u<<20));CHECK(!maps&&query_calls==1&&MD_CHURN_GET(bypasses)==1&&MD_CHURN_GET(held)==(2u<<20));
@@ -151,9 +159,9 @@ int main(void){
  CHECK(!MD_CHURN_GET(held)&&maps==1&&MD_CHURN_GET(pressure_denied)==1);
  reset();budget_valid=0;CHECK(!commit(0,2u<<20));CHECK(maps==1&&!MD_CHURN_GET(held)&&MD_CHURN_GET(budget_unavailable)==1);
  puts("PASS fresh pressure/busy query failures keep unchanged floor and ordinary backing");
- reset();guest[2]=VPROT_COMMITTED|3;CHECK(!commit(0,2u<<20));CHECK(!maps&&!query_calls&&last_reason==IOS_SW_RECOMMIT);
+ reset();guest[2]=VPROT_COMMITTED|3;CHECK(!commit(0,2u<<20));CHECK(!maps&&query_calls==1&&ios_swap_fresh_stats.selected==(2u<<20)-16384&&MD_CHURN_GET(held)==(2u<<20)-16384);
  reset();protection_result=-2;CHECK(commit(0,2u<<20)==-2);CHECK(!maps&&!query_calls&&!MD_CHURN_GET(decisions));
- reset();file[0]=1;ios_swap_n=1;CHECK(!commit(0,2u<<20));CHECK(!maps&&!query_calls&&last_reason==IOS_SW_PRESENT);
+ reset();file[0]=1;ios_swap_n=1;ios_swap_ext[0]=(struct ios_swap_extent){(char*)reservation,16384,0,1};CHECK(!commit(0,2u<<20));CHECK(!maps&&query_calls==1&&ios_swap_fresh_stats.present==16384&&ios_swap_fresh_stats.selected==(2u<<20)-16384);
  puts("PASS committed/mixed contents are not replaced; failed normal commit never authorizes decision; existing file backing unchanged");
  unsigned excluded[]={VPROT_EXEC,VPROT_GUARD,VPROT_WRITECOPY,VPROT_WRITEWATCH,VPROT_ARM64EC,VPROT_SYSTEM,
  SEC_FILE,SEC_IMAGE,SEC_RESERVE,SEC_COMMIT,VPROT_PLACEHOLDER,VPROT_FREE_PLACEHOLDER};
@@ -166,9 +174,9 @@ int main(void){
  reset();alias=1;CHECK(!commit(0,2u<<20));CHECK(!query_calls);
  reset();force_exec=1;CHECK(!commit(0,2u<<20));CHECK(!query_calls);
  reset();ios_alloc_ec_code=1;CHECK(!commit(0,2u<<20));CHECK(!query_calls);
- reset();CHECK(!commit(4096,2u<<20));CHECK(!query_calls);
+ reset();CHECK(!commit(4096,2u<<20));CHECK(query_calls==1&&ios_swap_fresh_stats.partial==16384);
  reset();view.size=1u<<20;CHECK(!commit(0,2u<<20));CHECK(!query_calls);
- puts("PASS owner/lease, quarantine, aliases, image/section/executable/watch/guard/placeholder, alignment and containment exclusions");
+ puts("PASS owner/lease, quarantine, aliases, image/section/executable/watch/guard/placeholder and containment exclusions; partial host boundaries stay excluded");
  reset();CHECK(!commit(0,4u<<20));uint64_t id=view.ios_evidence_id;
  /* Failure/no native receipt, decommit and quarantine are NOT release events. */
  view.ios_flags=IOS_VIEW_QUARANTINED;CHECK(MD_CHURN_GET(held)==(4u<<20));view.ios_flags=0;
@@ -217,7 +225,8 @@ allocate=function('static NTSTATUS allocate_virtual_memory(')
 assert 'else status = ios_commit_existing_view( view, base, size, protect );' in allocate
 assert 'ios_swap_commit( base, size, vprot, view, IOS_SWAP_FRESH_VIEW )' in allocate
 assert 'set_protection(' not in allocate.split('else  /* commit the pages */')[1]
-assert caller.index('get_page_vprot')<caller.index('set_protection')<caller.index('ios_swap_commit(')
+assert caller.index('ios_swap_fresh_plan(')<caller.index('set_protection')<caller.index('ios_swap_fresh_apply(')
+assert mixed.index('get_page_vprot')<mixed.index('static void ios_swap_fresh_apply')
 assert 'sv | VPROT_COMMITTED' not in caller
 mapping=function('static int ios_swap_map(')
 assert mapping.index('if (p == MAP_FAILED)')<mapping.index('md_churn_replaced(')<mapping.index('ios_swap_private_pager_advice(')

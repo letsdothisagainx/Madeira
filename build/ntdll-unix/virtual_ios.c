@@ -23792,6 +23792,7 @@ static unsigned ios_swap_nfree;
  * data. The offset space is lost, the disk blocks stay in use. */
 static unsigned long long ios_swap_punch_leaks;
 static unsigned long long ios_swap_bytes, ios_swap_peak, ios_swap_backs, ios_swap_releases, ios_swap_unbacks, ios_swap_refused;
+static unsigned long long ios_swap_map_failures;
 /* madeira-bcd swap-images: image sections in the file now / at most, sections backed, refused */
 static unsigned long long ios_swap_img_bytes, ios_swap_img_peak, ios_swap_img_backs, ios_swap_img_refused;
 
@@ -24310,6 +24311,7 @@ static int ios_swap_map( void *base, size_t size, int unix_prot )
     if (p == MAP_FAILED)
     {
         static int said;
+        ++ios_swap_map_failures;
         if (said++ < 8) dprintf( 2, "[swap] ml1077 mmap MAP_SHARED %p+0x%zx failed errno=%d (range stays anonymous)\n", hs, len, errno );
         ios_swap_give( off, len );
         return IOS_SW_MAPFAIL;
@@ -24626,6 +24628,7 @@ static int ios_swap_overlaps( const void *base, size_t size )
     return 0;
 }
 int ios_swap_overlaps_probe( const void *base, size_t size ) { return ios_swap_overlaps( base, size ); }
+static void ios_swap_fresh_stats_line(void);
 void ios_swap_stats_line( void )
 {
     ios_alias_stats_line();
@@ -24662,6 +24665,7 @@ void ios_swap_stats_line( void )
         (unsigned long long)MD_CHURN_GET(excluded),(unsigned long long)MD_CHURN_GET(subcommits),
         (unsigned long long)MD_CHURN_GET(owner),(unsigned long long)MD_CHURN_GET(lease),
         (unsigned long long)MD_CHURN_GET(decision_ns));
+    ios_swap_fresh_stats_line();
     /* ml1221: the census (bytes by reason) with every stats line, ~10 s, not only
      * after its own 30 s: Ori and the Will of the Wisps was jetsammed at 26 s and never printed one. */
     ios_swap_tick( 1 );
@@ -24812,24 +24816,199 @@ static void ios_swap_commit( void *base, size_t size, unsigned int vprot, struct
     if (churn && why == IOS_SW_BACKED) churn->learned = 1;
     ios_swap_note( why, size );
 }
-/* virtual_mutex held. Read only guest-page metadata BEFORE protection/commit
- * mutation. Failure or even one previously committed guest page cannot authorize
- * replacing populated data with file holes or the new fresh-range choice. */
+/* mixed-fresh core begin: metadata only, under virtual_mutex throughout. */
+#define IOS_SWAP_FRESH_INTERVALS 64
+#define IOS_SWAP_FRESH_HOST_PAGES 65536u /* at most 1 GiB of guest metadata */
+struct ios_swap_fresh_range { uintptr_t lo, hi; };
+struct ios_swap_fresh_plan
+{
+    struct ios_swap_fresh_range ranges[IOS_SWAP_FRESH_INTERVALS];
+    unsigned count;
+    uintptr_t owner, view_base;
+    uint64_t lease, generation;
+    size_t view_size, selected, committed, partial, present, small, excluded;
+};
+static struct
+{
+    uint64_t requests, plans, selected, backed, committed, partial, present, small, excluded;
+    uint64_t fallbacks, protection_failures, mapping_failures, owner, lease, generation;
+} ios_swap_fresh_stats;
+#define IOS_FRESH_ADD(field,value) __atomic_add_fetch(&ios_swap_fresh_stats.field,(uint64_t)(value),__ATOMIC_RELAXED)
+
+/* 0: unchanged legacy path; 1: complete bounded plan; 2: safe optional-backing
+ * fallback. No guest reads, offset allocation, pressure query or mapping here. */
+static int ios_swap_fresh_plan(struct file_view *view, void *base, size_t size,
+                               unsigned vprot, struct ios_swap_fresh_plan *plan)
+{
+    extern int ios_native_current_process_identity(uintptr_t *,uint64_t *,unsigned *);
+    struct ios_swap_fresh_range holes[IOS_SWAP_FRESH_INTERVALS];
+    uintptr_t b=(uintptr_t)base, end, lo, hi, pg, run=0, owner;
+    uint64_t lease;
+    unsigned pid, count=0, i, j, hole=0;
+    memset(plan,0,sizeof(*plan));
+    /* Overflow cannot authorize even the old metadata walk. set_protection
+     * remains the authority on the original request and its return status. */
+    if (!size || b>UINTPTR_MAX-size || (b & (page_size-1)) || (size & (page_size-1))) return 2;
+    if (ios_swap_fd<0 || !ios_swap_v2 || !ios_swap_wide || ios_swap_broad ||
+        host_page_size!=16384 || host_page_mask!=16383 || page_size!=4096 ||
+        !view || !view->ios_evidence_id || (view->ios_flags & IOS_VIEW_QUARANTINED) ||
+        view->ios_fex_owner || view->ios_cef_owner || ios_alloc_ec_code ||
+        ((vprot|view->protect) & (VPROT_EXEC|VPROT_WRITECOPY|VPROT_GUARD|VPROT_WRITEWATCH|VPROT_ARM64EC)) ||
+        b<(uintptr_t)view->base || size>view->size || b-(uintptr_t)view->base>view->size-size ||
+        size>(uintptr_t)user_space_limit || b>(uintptr_t)user_space_limit-size ||
+        !ios_cs2_current_private_owner(view->ios_evidence_owner) ||
+        !ios_native_current_process_identity(&owner,&lease,&pid) || !lease || owner!=view->ios_evidence_owner ||
+        FORCE_EXEC_AT(base) || ios_jit_anon_alias_overlaps(base,size,NULL,NULL) ||
+        ios_swap_why(base,size,vprot,view)!=IOS_SW_BACKED) return 0;
+    plan->owner=owner; plan->lease=lease; plan->generation=view->ios_evidence_id;
+    plan->view_base=(uintptr_t)view->base; plan->view_size=view->size;
+    end=b+size;
+    if (b>UINTPTR_MAX-host_page_mask) return 2;
+    lo=(b+host_page_mask)&~(uintptr_t)host_page_mask;
+    hi=end&~(uintptr_t)host_page_mask;
+    if (hi<=lo) { plan->partial=size; return 1; }
+    plan->partial=size-(hi-lo);
+    /* Larger all-fresh requests retain the original single whole-span walk
+     * and decision; do not turn this new planning budget into less coverage. */
+    if ((hi-lo)/host_page_size>IOS_SWAP_FRESH_HOST_PAGES) return 0;
+    if (ios_swap_n>ARRAY_SIZE(ios_swap_ext)) return 2;
+    /* One extent-table pass, not one pass per guest/host page. Collect only
+     * relevant holes; insertion/merge work is bounded by 64 entries. */
+    for (i=0;i<ios_swap_n;++i)
+    {
+        uintptr_t a=(uintptr_t)ios_swap_ext[i].va, z;
+        if (!ios_swap_ext[i].len || a>UINTPTR_MAX-ios_swap_ext[i].len) return 2;
+        z=a+ios_swap_ext[i].len;
+        if (a>=hi || z<=lo) continue;
+        if ((a|z)&host_page_mask || count==IOS_SWAP_FRESH_INTERVALS) return 2;
+        a=a>lo?a:lo; z=z<hi?z:hi;
+        for (j=count;j && holes[j-1].lo>a;--j) holes[j]=holes[j-1];
+        holes[j]=(struct ios_swap_fresh_range){a,z}; ++count;
+    }
+    for (i=0,j=0;i<count;++i)
+    {
+        if (j && holes[i].lo<=holes[j-1].hi)
+        { if (holes[i].hi>holes[j-1].hi) holes[j-1].hi=holes[i].hi; }
+        else holes[j++]=holes[i];
+    }
+    count=j;
+    for (pg=lo;pg<hi;)
+    {
+        uintptr_t next=pg+host_page_size;
+        int committed=0, excluded=0;
+        while (hole<count && holes[hole].hi<=pg) ++hole;
+        if (hole<count && holes[hole].lo<=pg)
+        { next=holes[hole].hi; plan->present+=next-pg; }
+        else
+        {
+            /* All four PRE-mutation guest commit bits must be clear. A single
+             * committed or specially protected page excludes this host page. */
+            for (uintptr_t guest=pg;guest<next;guest+=page_size)
+            {
+                unsigned old=get_page_vprot((const void *)guest);
+                committed|=!!(old & VPROT_COMMITTED);
+                excluded|=!!(old & (VPROT_EXEC|VPROT_WRITECOPY|VPROT_GUARD|VPROT_WRITEWATCH));
+            }
+            if (committed) plan->committed+=host_page_size;
+            else if (excluded) plan->excluded+=host_page_size;
+            else { if (!run) run=pg; pg=next; continue; }
+        }
+        if (run)
+        {
+            if (pg-run<ios_swap_min) plan->small+=pg-run;
+            else
+            {
+                if (plan->count==IOS_SWAP_FRESH_INTERVALS) return 2;
+                plan->ranges[plan->count++]=(struct ios_swap_fresh_range){run,pg};
+                plan->selected+=pg-run;
+            }
+            run=0;
+        }
+        pg=next;
+    }
+    if (run)
+    {
+        if (hi-run<ios_swap_min) plan->small+=hi-run;
+        else
+        {
+            if (plan->count==IOS_SWAP_FRESH_INTERVALS) return 2;
+            plan->ranges[plan->count++]=(struct ios_swap_fresh_range){run,hi};
+            plan->selected+=hi-run;
+        }
+    }
+    return 1;
+}
+static void ios_swap_fresh_apply(struct file_view *view, unsigned vprot,
+                                 const struct ios_swap_fresh_plan *plan, int result)
+{
+    extern int ios_native_current_process_identity(uintptr_t *,uint64_t *,unsigned *);
+    uintptr_t owner; uint64_t lease; unsigned pid, i;
+    IOS_FRESH_ADD(requests,1);
+    if (result!=1 || !ios_native_current_process_identity(&owner,&lease,&pid) ||
+        owner!=plan->owner || lease!=plan->lease || !ios_cs2_current_private_owner(owner) ||
+        view->ios_evidence_id!=plan->generation || view->ios_evidence_owner!=owner ||
+        (uintptr_t)view->base!=plan->view_base || view->size!=plan->view_size ||
+        (view->ios_flags & IOS_VIEW_QUARANTINED))
+    { IOS_FRESH_ADD(fallbacks,1); return; }
+    IOS_FRESH_ADD(plans,1); IOS_FRESH_ADD(selected,plan->selected);
+    IOS_FRESH_ADD(committed,plan->committed); IOS_FRESH_ADD(partial,plan->partial);
+    IOS_FRESH_ADD(present,plan->present); IOS_FRESH_ADD(small,plan->small); IOS_FRESH_ADD(excluded,plan->excluded);
+    __atomic_store_n(&ios_swap_fresh_stats.owner,owner,__ATOMIC_RELAXED);
+    __atomic_store_n(&ios_swap_fresh_stats.lease,lease,__ATOMIC_RELAXED);
+    __atomic_store_n(&ios_swap_fresh_stats.generation,plan->generation,__ATOMIC_RELAXED);
+    for (i=0;i<plan->count;++i)
+    {
+        uint64_t before=ios_swap_bytes, failures=ios_swap_map_failures;
+        const struct ios_swap_fresh_range *range=&plan->ranges[i];
+        /* Reuse every ordinary eligibility, minimum, cap, zero-offset, pager
+         * and bounded anonymous-churn decision. The VM lifetime lock was never
+         * dropped; these disjoint ranges cannot have become live in between. */
+        ios_swap_commit((void *)range->lo,range->hi-range->lo,vprot,view,IOS_SWAP_FRESH_SUBCOMMIT);
+        IOS_FRESH_ADD(backed,ios_swap_bytes-before);
+        IOS_FRESH_ADD(mapping_failures,ios_swap_map_failures-failures);
+    }
+}
+static void ios_swap_fresh_stats_line(void)
+{
+#define FRESH_GET(field) ((unsigned long long)__atomic_load_n(&ios_swap_fresh_stats.field,__ATOMIC_RELAXED))
+    dprintf(2,"[swap-fresh-coverage-v1] policy=cs2-mixed-fresh-v1 plan-cap=64 host-page-limit=65536 "
+              "requests=%llu plans=%llu fresh-selected=%llu backed=%llu committed-host-excluded=%llu "
+              "partial-host-excluded=%llu present-excluded=%llu small-excluded=%llu protection-excluded=%llu "
+              "fallbacks=%llu protection-failures=%llu mapping-failures=%llu owner=0x%llx lease=%llu generation=%llu "
+              "scope=cumulative-logical-bytes physical-freed=unmeasured\n",
+            FRESH_GET(requests),FRESH_GET(plans),FRESH_GET(selected),FRESH_GET(backed),FRESH_GET(committed),
+            FRESH_GET(partial),FRESH_GET(present),FRESH_GET(small),FRESH_GET(excluded),FRESH_GET(fallbacks),
+            FRESH_GET(protection_failures),FRESH_GET(mapping_failures),FRESH_GET(owner),FRESH_GET(lease),FRESH_GET(generation));
+#undef FRESH_GET
+}
+/* mixed-fresh core end */
+
+/* virtual_mutex held from PRE-mutation planning through protection and optional
+ * backing. The guest commit is authoritative, once, over the original range. */
 static NTSTATUS ios_commit_existing_view( struct file_view *view, void *base, size_t size, ULONG protect )
 {
-    const char *pg;
-    int any_committed = 0;
+    struct ios_swap_fresh_plan plan;
+    int any_committed=0, planned=0;
     NTSTATUS status;
-    unsigned int sv;
-    for (pg = base; pg < (const char *)base + size; pg += page_size)
-        if (get_page_vprot(pg) & VPROT_COMMITTED) { any_committed = 1; break; }
-    if ((status = set_protection(view,base,size,protect))) return status;
+    unsigned int sv=0;
+    if (!get_vprot_flags(protect,&sv,0)) planned=ios_swap_fresh_plan(view,base,size,sv,&plan);
+    else planned=2;
+    if (!planned)
+    {
+        /* Unsupported callers retain the original whole-request policy. */
+        if ((uintptr_t)base>UINTPTR_MAX-size) planned=2;
+        else for (size_t offset=0;offset<size;offset+=page_size)
+            if (get_page_vprot((const char *)base+offset) & VPROT_COMMITTED) { any_committed=1; break; }
+    }
+    if ((status=set_protection(view,base,size,protect)))
+    { if (planned) IOS_FRESH_ADD(protection_failures,1); return status; }
     ios_swap_init();
-    if (any_committed) ios_swap_note(IOS_SW_RECOMMIT,size);
-    else if (!get_vprot_flags(protect,&sv,0))
-        ios_swap_commit(base,size,sv,view,IOS_SWAP_FRESH_SUBCOMMIT);
+    if (planned) ios_swap_fresh_apply(view,sv,&plan,planned);
+    else if (any_committed) ios_swap_note(IOS_SW_RECOMMIT,size);
+    else if (!get_vprot_flags(protect,&sv,0)) ios_swap_commit(base,size,sv,view,IOS_SWAP_FRESH_SUBCOMMIT);
     return STATUS_SUCCESS;
 }
+
 /* wide: a fresh WRITABLE reservation, mapped from the file PROT_NONE (what
  * map_view left there), so later commits are protection changes of file
  * pages. Holes read as zero, so every first commit is zero-filled. */

@@ -33,7 +33,7 @@ def wow_cleanup_contract(data, symbols, functions):
 
 
 def inspect(data, require_pressure_boundary=False, require_recovery_scope=False, require_churn_backing=False,
-            require_wow_common_cleanup=False):
+            require_wow_common_cleanup=False, require_mixed_fresh=False):
     if struct.unpack_from('<II', data) != (0xfeedfacf, 0x100000c):
         raise ValueError('expected thin ARM64 Mach-O native image')
     sections, symtab, indirect = [], None, None
@@ -83,6 +83,14 @@ def inspect(data, require_pressure_boundary=False, require_recovery_scope=False,
                    kind & 0xe == 0xe and not kind & 0xe0 and section and address
                    for name, kind, section, address in symbols):
             raise ValueError('fresh private-commit budget provider is not defined in native image')
+    if require_mixed_fresh:
+        for marker in (b'[swap-fresh-coverage-v1]', b'policy=cs2-mixed-fresh-v1 plan-cap=64 host-page-limit=65536',
+                       b'scope=cumulative-logical-bytes physical-freed=unmeasured'):
+            if marker not in data:
+                raise ValueError('mixed fresh coverage producer missing: ' + marker.decode())
+        if not any(name == '_ios_swap_stats_line' and kind & 0xe == 0xe and not kind & 0xe0 and section and address
+                   for name, kind, section, address in symbols):
+            raise ValueError('mixed fresh census provider is not defined in native image')
     if require_recovery_scope:
         for marker in (b'[store-recovery-scope-v1]', b'advisory=unheld commit=fresh-held',
                        b'held-qos=user-interactive', b'write0-us=', b'write1-us=',
@@ -205,6 +213,7 @@ def main():
                         help='Require linked bounded churn consumer and fresh native budget provider')
     parser.add_argument('--require-loader-cleanup',action='store_true')
     parser.add_argument('--require-wow-common-cleanup', action='store_true')
+    parser.add_argument('--require-cs2-mixed-fresh', action='store_true')
     args = parser.parse_args()
     with zipfile.ZipFile(args.ipa) as ipa:
         info = plistlib.loads(ipa.read('Payload/Madeira.app/Info.plist'))
@@ -212,9 +221,12 @@ def main():
             raise ValueError('package source revision mismatch')
         native = ipa.read('Payload/Madeira.app/Madeira.debug.dylib')
         result = inspect(native, args.require_pressure_boundary,
-                         args.require_recovery_scope, args.require_cs2_churn_backing, args.require_wow_common_cleanup)
+                         args.require_recovery_scope, args.require_cs2_churn_backing, args.require_wow_common_cleanup,
+                         args.require_cs2_mixed_fresh)
         result['wowCommonCleanupRequired'] = args.require_wow_common_cleanup
         if args.require_wow_common_cleanup: result['wowCleanupPolicy'] = 'common-child-retire-v1'
+        result['mixedFreshCoverageRequired'] = args.require_cs2_mixed_fresh
+        if args.require_cs2_mixed_fresh: result['mixedFreshCoveragePolicy'] = 'cs2-mixed-fresh-v1'
         result['cs2ChurnBackingRequired'] = args.require_cs2_churn_backing
         if args.require_cs2_tso_profile:
             import hashlib

@@ -379,6 +379,15 @@ static void test_fallback( const char *which )
     }
     else MUST(0);
     result = run_decommit(region + 2 * P, 4 * P);
+    if (!strcmp(which,"discard"))
+    {
+        CHECK(result && zeroes(region+2*P,4*P), "external retirement obtains actual zero backing without discard");
+        CHECK(!discard_calls && discard_fail==1, "removed external KILLPAGES path is never called");
+        CHECK(fixed_calls==initial_fixed+1 && offset_at(region+2*P)!=original_off+2*P, "fresh offset replaces retired backing");
+        CHECK(ios_swap_bytes==region_bytes, "no additional live capacity after replacement");
+        CHECK(all_value(region,2*P,0x11)&&all_value(region+6*P,2*P,0x77), "replacement preserves live neighbors");
+        wait_done(1);return;
+    }
     CHECK(result && zeroes(region + 2 * P, 4 * P), "fallback honestly zeroes existing file backing");
     CHECK(offset_at(region + 2 * P) == original_off + 2 * P, "fallback preserves original mapped file offset");
     CHECK(all_value(region, 2 * P, 0x11) && all_value(region + 6 * P, 2 * P, 0x77), "fallback preserves live neighbors");
@@ -464,7 +473,7 @@ int main( int argc, char **argv )
     else MUST(0);
 #endif
     if (bad) return 1;
-    printf("PASS actual %s core %s (controlled host faults/delay; not iPhone performance)\n",
+    printf("PASS actual %s core %s (controlled host API results/delay; not iPhone performance)\n",
 #ifdef BASELINE_OLD
            "old",
 #else
@@ -484,7 +493,9 @@ def main():
     current = (ROOT / 'build/ntdll-unix/virtual_ios.c').read_text()
     start = current.index('static int ios_swap_punch_resv( char *lo, size_t len )\n{')
     end = current.index('\nstatic int ios_swap_overlaps', start)
-    old = current[:start] + OLD_RESV + current[end:]
+    # Only adapt the unchanged observer signature of this frozen old body.
+    old_resv = OLD_RESV.replace('len, "decommit" )','len, "decommit", 0 )')
+    old = current[:start] + old_resv + current[end:]
     compiler = os.environ.get('CC', 'cc')
     with tempfile.TemporaryDirectory(prefix='madeira-decommit-remap-') as tmp:
         tmp = Path(tmp)
