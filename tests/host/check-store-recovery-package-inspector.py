@@ -178,3 +178,9 @@ for data,symbols,functions in [(b'',retry_symbols,retry_calls),(retry_data,[],re
     except ValueError: pass
     else: raise AssertionError('incomplete compiled retry contract passed')
 print('PASS actual Mach retry package contract: stable policy storage, defined producer and both compiled callers; receipt-only/undefined/missing caller rejected')
+
+# Single-use Mach delivery may inline all the way into the real server thread.
+root_calls={'_ios_mach_exception_thread':retry_calls['_ios_mach_deliver_guest_exception_inner'], '_bus_handler.cold.1':retry_calls['_bus_handler']}
+report=retry_contract(retry_data,retry_symbols,root_calls)
+assert report['machCallers']==['_ios_mach_exception_thread'] and report['posixCallers']==['_bus_handler.cold.1']
+print('PASS compiled retry caller contract preserves Mach-server inlining and cold POSIX fragments')

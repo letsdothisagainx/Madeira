@@ -67,3 +67,8 @@ now have retained storage, and the bounded evidence producer is out of line.
 The final gate requires that defined producer plus direct compiled calls from
 both Mach delivery and POSIX bus recovery, not policy text alone. This does not
 change retry or repair eligibility; it makes the actual producer verifiable.
+
+The compiled caller gate also follows the normal single-use delivery inlining
+into `ios_mach_exception_thread` and cold bus-handler fragments. An archived-image
+inspection checks the actual caller names before final delivery; this is static
+compiled-image analysis, not another device sampling mechanism.

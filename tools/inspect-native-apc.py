@@ -88,3 +88,12 @@ if __name__ == '__main__':
         print('::notice title=Native APC image::' + message)
     if args.expected_uuid and image_uuid != args.expected_uuid.upper():
         raise SystemExit('UUID does not match the device report; do not attribute this disassembly to it')
+
+    # Read-only package proof for this producer when present. No guest execution,
+    # payload queries or new device observation; inspect the archived native code.
+    data=Path(args.image).read_bytes()
+    if b'policy=mach-retry-episode-v1 slots=512 verified-native-access' in data:
+        import json,runpy
+        gate=runpy.run_path(str(Path(__file__).with_name('check-store-recovery-package.py')))
+        report={};gate['inspect'](data,require_mach_retry=True,retry_report=report)
+        print('PASS compiled Mach/POSIX retry producer: '+json.dumps(report,sort_keys=True))
