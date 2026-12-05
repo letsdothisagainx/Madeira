@@ -40,6 +40,7 @@ EXTRA_SOURCES = {
                 'build/ntdll-unix/thread_ios.c',
                 'build/ntdll-unix/native_thread_lifetime.h',
                 'build/ntdll-unix/signal_arm64_ios.c',
+                'build/ntdll-unix/fault_retry_episode.h',
                 'build/ntdll-unix/cs2_stall_watch_native.h',
                 'build/ntdll-unix/cs2_stall_watch.h',
                 'build/ntdll-unix/server_ios.c',

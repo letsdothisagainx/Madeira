@@ -125,7 +125,7 @@ jobs:
           print('PASS actual published native/all-D3D11 feedback policy and preserved scratch reuse in both FEX CPUs')
           PY_FEX_SCRATCH
           python3 delivery-tools/tests/host/check-store-recovery-package-inspector.py
-          python3 delivery-tools/tools/check-store-recovery-package.py --ipa release-output/Madeira.ipa --revision "$SOURCE_REVISION" --require-pressure-boundary --require-recovery-scope --require-cs2-tso-profile --require-cs2-churn-backing --require-loader-cleanup --require-wow-common-cleanup --require-cs2-mixed-fresh > release-output/recovery-package.json
+          python3 delivery-tools/tools/check-store-recovery-package.py --ipa release-output/Madeira.ipa --revision "$SOURCE_REVISION" --require-pressure-boundary --require-recovery-scope --require-cs2-tso-profile --require-cs2-churn-backing --require-loader-cleanup --require-wow-common-cleanup --require-cs2-mixed-fresh --require-mach-retry-episode > release-output/recovery-package.json
           cat release-output/recovery-package.json
           python3 - <<'PY'
           import json, os

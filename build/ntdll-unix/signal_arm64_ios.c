@@ -1042,6 +1042,16 @@ static __thread int ios_my_slot = -1;
  * past the 64-entry array. */
 #define IOS_MAX_WINE_THREADS 512
 
+#include "fault_retry_episode.h"
+/* One episode per supported registered thread; no hash eviction or borrowed debt.
+ * Missing/unstable identity or impossible contention takes normal guest delivery,
+ * never an unlimited transient retry. No lock is held by the POSIX repair path.
+ */
+static struct ios_retry_identity_slot ios_retry_identities[IOS_MAX_WINE_THREADS];
+static struct ios_retry_episode ios_retry_episodes[IOS_MAX_WINE_THREADS];
+static uint64_t ios_retry_generation;
+static const char ios_retry_policy[] __attribute__((used)) = "policy=mach-retry-episode-v1 slots=512 verified-native-access";
+
 struct ios_thread_entry {
     thread_t mach_thread;
     uintptr_t teb;
@@ -1123,6 +1133,7 @@ int ios_thread_registry_purge_range( uintptr_t base, uintptr_t size )
         uintptr_t teb = ios_thread_registry[i].teb;
 
         if (!teb || teb < base || teb - base >= size) continue;
+        { struct ios_retry_identity empty={0}; ios_retry_identity_publish(&ios_retry_identities[i],&empty); }
         ios_thread_registry[i].mach_thread = 0;
         __sync_synchronize();
         ios_thread_registry[i].teb = 0;
@@ -1270,6 +1281,27 @@ static int ios_thread_registry_add( thread_t pe_thread, uintptr_t teb, void *tra
     }
     if (idx >= 0)
     {
+        struct thread_identifier_info native;
+        mach_msg_type_number_t native_count=THREAD_IDENTIFIER_INFO_COUNT;
+        struct ios_retry_identity id={0},previous;
+        int native_ok=thread_info(pe_thread,THREAD_IDENTIFIER_INFO,(thread_info_t)&native,&native_count)==KERN_SUCCESS &&
+                      native_count>=THREAD_IDENTIFIER_INFO_COUNT && native.thread_id;
+        if(native_ok && ios_retry_identity_read(&ios_retry_identities[idx],&previous) &&
+           previous.port==pe_thread && previous.teb==teb && previous.native_id==native.thread_id)
+            id=previous; /* Idempotent setup must not replenish retry allowance. */
+        else if(native_ok && ios_retry_generation!=UINT64_MAX)
+        { id.generation=++ios_retry_generation; id.native_id=native.thread_id; id.port=pe_thread; id.teb=teb; }
+        /* Both root/child server initialization and worker lease linking precede
+         * signal_start_thread/init_syscall_frame. Copy the owned TLS identity in
+         * this NORMAL registration context; never call group-lock accessors from
+         * Mach/POSIX handling or keep a pointer to another thread's TLS. */
+        if(id.generation && pe_thread==pthread_mach_thread_np(pthread_self()))
+        {
+            extern int ios_native_current_process_identity(uintptr_t *,uint64_t *,unsigned *);
+            uintptr_t owner=0; uint64_t lease=0; unsigned pid=0;
+            if(ios_native_current_process_identity(&owner,&lease,&pid)) { id.owner=owner; id.lease=lease; }
+        }
+        ios_retry_identity_publish(&ios_retry_identities[idx],&id);
         ios_thread_registry[idx].teb = teb;
         ios_thread_registry[idx].trampoline = trampoline;
         __sync_synchronize();
@@ -1320,6 +1352,52 @@ static int ios_lookup_thread(thread_t mach_thread, uintptr_t *teb_out, void **tr
     *teb_out = 0;
     *tramp_out = NULL;
     return 0;
+}
+
+static struct ios_retry_episode *ios_fault_retry_key(thread_t port,uintptr_t teb,uintptr_t pc,
+                                                     uintptr_t address,unsigned exception,unsigned access,
+                                                     struct ios_retry_key *key)
+{
+    for(unsigned i=0;i<IOS_MAX_WINE_THREADS;i++)
+        if(__atomic_load_n(&ios_retry_identities[i].value.port,__ATOMIC_SEQ_CST)==port &&
+           ios_retry_identity_read(&ios_retry_identities[i],&key->identity) &&
+           key->identity.port==port && key->identity.teb==teb)
+        { key->pc=pc; key->address=address; key->exception=exception; key->access=access; return &ios_retry_episodes[i]; }
+    memset(key,0,sizeof(*key)); key->identity.port=port; key->identity.teb=teb;
+    key->pc=pc; key->address=address; key->exception=exception; key->access=access;
+    return NULL;
+}
+static void ios_fault_retry_note(const char *event,const struct ios_retry_key *key,unsigned count,int verified)
+{
+    static unsigned records[5];
+    unsigned kind=event[0]=='n' ? 0 : event[0]=='d' ? 1 : event[0]=='v' ? 2 : event[0]=='e' ? 3 : 4;
+    unsigned n=__atomic_add_fetch(&records[kind],1,__ATOMIC_RELAXED);
+    /* Rate limits apply only to evidence, never observation or resolution. */
+    if(n<=16 || !(n%1024)) {
+        int saved=errno;
+        dprintf(2,"[mach-retry-episode-v1] event=%s seq=%u generation=%llu native=%llu port=%llu teb=0x%llx owner=0x%llx lease=%llu pc=0x%llx address=0x%llx exception=0x%llx access=%llu count=%u verified=%d\n",
+            event,n,(unsigned long long)key->identity.generation,(unsigned long long)key->identity.native_id,
+            (unsigned long long)key->identity.port,(unsigned long long)key->identity.teb,
+            (unsigned long long)key->identity.owner,(unsigned long long)key->identity.lease,
+            (unsigned long long)key->pc,(unsigned long long)key->address,
+            (unsigned long long)key->exception,(unsigned long long)key->access,count,verified);
+        errno=saved;
+    }
+}
+/* A region query can return the NEXT region. Success alone is not coverage. */
+static int ios_fault_native_access(uintptr_t address,unsigned required,int *protection)
+{
+    mach_vm_address_t base=address; mach_vm_size_t size=0;
+    vm_region_basic_info_data_64_t info;
+    mach_msg_type_number_t count=VM_REGION_BASIC_INFO_COUNT_64;
+    mach_port_t object=MACH_PORT_NULL;
+    kern_return_t kr=mach_vm_region(mach_task_self(),&base,&size,VM_REGION_BASIC_INFO_64,
+                                   (vm_region_info_t)&info,&count,&object);
+    int query_ok=kr==KERN_SUCCESS && count>=VM_REGION_BASIC_INFO_COUNT_64;
+    int covers=ios_retry_region_allows(query_ok,base,size,address,query_ok ? info.protection : 0,required);
+    if(protection) *protection=query_ok && address>=base && address-base<size ? info.protection : -1;
+    if(object!=MACH_PORT_NULL) mach_port_deallocate(mach_task_self(),object);
+    return covers;
 }
 
 /* ml398 (task #60): the webhelper chrome_ipc pump thread wakes ONCE on
@@ -10062,18 +10140,18 @@ static int ios_mach_deliver_guest_exception_inner( thread_t thread, arm_thread_s
           (pc >= 0x7000000000ULL && pc < 0x7400000000ULL)))
         return 0;
 
-    /* transient-retry absorption: races with concurrent mprotect / FEX
-     * invalidation are fixed by re-execution and were free retries under
-     * the decline regime. Dispatch only on the 3rd identical
-     * (thread,pc,addr) fault — still well before the script's 8-stop kill.
-     * Single server thread services all messages: no atomics needed. */
+    /* Two unresolved declines allow the normal thread-port/task-port/POSIX
+     * sequence. Only verified native repair of the exact ticket retires it. */
     if (!is_align && !is_code_guard)
     {
-        static struct { uint64_t key; uint32_t n; } rep[16];
-        uint64_t key = ((uint64_t)thread << 48) ^ pc ^ ((uint64_t)fault_addr << 1);
-        int slot = (int)((key >> 4) & 15);
-        if (rep[slot].key != key) { rep[slot].key = key; rep[slot].n = 1; return 0; }
-        if (++rep[slot].n < 3) return 0;
+        struct ios_retry_key key;
+        struct ios_retry_episode *episode=ios_fault_retry_key(thread,thread_teb,pc,fault_addr,
+                                      exception,(unsigned)rec.ExceptionInformation[0],&key);
+        unsigned count=0;
+        enum ios_retry_result result=episode ? ios_retry_observe(episode,&key,&count) : IOS_RETRY_UNAVAILABLE;
+        ios_fault_retry_note(result==IOS_RETRY_NEW ? "new" : result==IOS_RETRY_DECLINE ? "decline" :
+                             result==IOS_RETRY_ESCALATE ? "escalate" : "unavailable",&key,count,0);
+        if(result==IOS_RETRY_NEW || result==IOS_RETRY_DECLINE) return 0;
     }
 
 dispatch:
@@ -15280,16 +15358,8 @@ static void bus_handler( int signal, siginfo_t *siginfo, void *sigcontext )
                 int is_write = (int)((esr >> 6) & 1);          /* ISS.WnR */
                 extern int ios_page_expected_prot( const void *addr );
                 int want = ios_page_expected_prot( siginfo->si_addr );
-                mach_vm_address_t ra = (mach_vm_address_t)(uintptr_t)siginfo->si_addr;
-                mach_vm_size_t rs = 0;
-                vm_region_basic_info_data_64_t rbi;
-                mach_msg_type_number_t rc = VM_REGION_BASIC_INFO_COUNT_64;
-                mach_port_t ro = MACH_PORT_NULL;
                 int host_prot = -1;
-
-                if (mach_vm_region( mach_task_self(), &ra, &rs, VM_REGION_BASIC_INFO_64,
-                                    (vm_region_info_t)&rbi, &rc, &ro ) == KERN_SUCCESS)
-                    host_prot = rbi.protection;
+                ios_fault_native_access((uintptr_t)siginfo->si_addr,VM_PROT_WRITE,&host_prot);
 
                 {
                     static unsigned long wr_seen, wr_healed;
@@ -15315,16 +15385,30 @@ static void bus_handler( int signal, siginfo_t *siginfo, void *sigcontext )
                     {
                         enum { WR_HPAGE = 0x4000 };
                         char *hp = (char *)((uintptr_t)siginfo->si_addr & ~(uintptr_t)(WR_HPAGE - 1));
-                        if (!mprotect( hp, WR_HPAGE, want ))
+                        struct ios_retry_key key,after;
+                        thread_t port=pthread_mach_thread_np(pthread_self());
+                        uintptr_t retry_teb=(uintptr_t)ios_teb_for_signals;
+                        struct ios_retry_episode *episode=ios_fault_retry_key(port,retry_teb,(uintptr_t)pc,
+                                (uintptr_t)siginfo->si_addr,EXC_BAD_ACCESS,EXCEPTION_WRITE_FAULT,&key);
+                        struct ios_retry_ticket ticket=episode ? ios_retry_capture(episode,&key) : (struct ios_retry_ticket){0};
+                        int repaired=!mprotect(hp,WR_HPAGE,want);
+                        int native_verified=repaired && ios_fault_native_access((uintptr_t)siginfo->si_addr,VM_PROT_WRITE,NULL);
+                        int same=episode && ios_fault_retry_key(port,retry_teb,(uintptr_t)pc,(uintptr_t)siginfo->si_addr,
+                                    EXC_BAD_ACCESS,EXCEPTION_WRITE_FAULT,&after)==episode && ios_retry_key_equal(&key,&after);
+                        int verified=native_verified && same;
+                        int reset=ios_retry_resolve(ticket,verified,same);
+                        if(episode) ios_fault_retry_note(reset ? "verified-reset" : "repair-unresolved",&key,
+                                                        (unsigned)(ticket.token&3),verified);
+                        if (verified)
                         {
                             ++wr_healed;
-                            ERR("[wr-strip] restored prot=%d on %p — resuming "
-                                "(healed=%lu) rev=ml552\n", want, hp, wr_healed);
-                            ios_fixup_x18_for_return( bus_ctx );
+                            ERR("[wr-strip] verified prot=%d on %p — resuming (healed=%lu) policy=mach-retry-episode-v1\n",
+                                want,hp,wr_healed);
+                            ios_fixup_x18_for_return(bus_ctx);
                             return;
                         }
-                        ERR("[wr-strip] mprotect(%p, %d) FAILED errno=%d — falling to AV rev=ml552\n",
-                            (void *)hp, want, errno);
+                        ERR("[wr-strip] repair not verified on %p repaired=%d errno=%d — falling to AV\n",
+                            hp,repaired,errno);
                     }
                     else if (is_write)
                     {

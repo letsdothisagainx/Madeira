@@ -37,9 +37,10 @@ def body(signature):
 
 
 start = source.index('#define IOS_MAX_WINE_THREADS ')
-registry = source[start:source.index('\n', start) + 1]
+registry = source[start:source.index('struct ios_thread_entry {', start)]
 start = source.index('struct ios_thread_entry {')
 end = source.index('static pthread_mutex_t ios_thread_registry_lock = PTHREAD_MUTEX_INITIALIZER;\n', start)
+registry = registry.replace('#include \"fault_retry_episode.h\"', '#include \"'+str(root / 'build/ntdll-unix/fault_retry_episode.h')+'\"')
 registry += source[start:end] + 'static pthread_mutex_t ios_thread_registry_lock = PTHREAD_MUTEX_INITIALIZER;\n'
 functions = '\n'.join(body(s) for s in (
     'int ios_thread_registry_count(void)',
@@ -80,6 +81,11 @@ typedef uint64_t mach_vm_address_t, mach_vm_size_t;
 #define THREAD_BASIC_INFO_COUNT 10
 #define MACH_PORT_RIGHT_SEND 0
 struct thread_basic_info { int words[10]; };
+struct thread_identifier_info { uint64_t thread_id; };
+#define THREAD_IDENTIFIER_INFO 4
+#define THREAD_IDENTIFIER_INFO_COUNT 1
+static unsigned pthread_mach_thread_np(pthread_t p){(void)p;return 0;}
+static int ios_native_current_process_identity(uintptr_t *o,uint64_t *l,unsigned *p){(void)o;(void)l;(void)p;return 0;}
 static mach_port_t mach_task_self(void) { return 1; }
 
 /* fake threads: port FIRST_PORT + n is thread n */
@@ -94,7 +100,9 @@ static kern_return_t thread_info(thread_t port, int flavor, thread_info_t info, 
     if (port < FIRST_PORT || n >= MAX_PORTS) return MACH_SEND_INVALID_DEST;
     switch (__atomic_load_n(&thread_state[n], __ATOMIC_ACQUIRE))
     {
-    case 1: return KERN_SUCCESS;
+    case 1:
+        if(flavor==THREAD_IDENTIFIER_INFO) ((struct thread_identifier_info*)info)->thread_id=(uint64_t)n+1;
+        return KERN_SUCCESS;
     case 3: return KERN_FAILURE;
     default: return MACH_SEND_INVALID_DEST;   /* an exited thread leaves a dead name */
     }
@@ -137,6 +145,8 @@ static void *tramp_of(unsigned n) { return (void *)(uintptr_t)(0x9000000 + n * 1
 static void set_state(unsigned n, unsigned char s) { __atomic_store_n(&thread_state[n], s, __ATOMIC_RELEASE); }
 static void reset(void)
 {
+    memset(ios_retry_episodes,0,sizeof(ios_retry_episodes));
+    memset(ios_retry_identities,0,sizeof(ios_retry_identities));
     memset(ios_thread_registry, 0, sizeof(ios_thread_registry));
     ios_thread_count = 0;
     memset(thread_state, 0, sizeof(thread_state));

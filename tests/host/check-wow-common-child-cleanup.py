@@ -59,6 +59,7 @@ static kern_return_t mach_port_deallocate(task_t task,mach_port_t object){
 '''
 # Predicate adapters use the real lock-free registry and Mach-death policy.
 registry=s[s.index('#define IOS_MAX_WINE_THREADS'):s.index('/* Exact-match registry probes',s.index('#define IOS_MAX_WINE_THREADS'))]
+registry=registry.replace('#include \"fault_retry_episode.h\"', '#include \"'+str(R / 'build/ntdll-unix/fault_retry_episode.h')+'\"')
 registry+=''.join(body(s,x) for x in ['int ios_thread_registry_count(void)','int ios_thread_registry_purge_range(', 'static int ios_thread_port_gone(', 'int ios_thread_mach_port_is_dead(', 'int ios_thread_registry_range_busy('])
 groups=body(t,'struct ios_thread_group\n{')+';\n'+r'''
 static struct ios_thread_group ios_thread_groups[64];

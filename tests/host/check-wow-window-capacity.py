@@ -54,9 +54,10 @@ assert bridge.index(publication) < bridge.index('madeira_child_session_begin(ste
 assert bridge.index(publication) < bridge.index('__wine_main(argc, argv);')
 
 registry_start = signal.index('#define IOS_MAX_WINE_THREADS ')
-registry = signal[registry_start:signal.index('\n', registry_start) + 1]
+registry = signal[registry_start:signal.index('struct ios_thread_entry {', registry_start)]
 registry_start = signal.index('struct ios_thread_entry {')
 registry_end = signal.index('static pthread_mutex_t ios_thread_registry_lock = PTHREAD_MUTEX_INITIALIZER;', registry_start)
+registry = registry.replace('#include \"fault_retry_episode.h\"', '#include \"'+str(root / 'build/ntdll-unix/fault_retry_episode.h')+'\"')
 registry += signal[registry_start:registry_end] + 'static pthread_mutex_t ios_thread_registry_lock = PTHREAD_MUTEX_INITIALIZER;\n'
 registry += ''.join(body(signal, marker) for marker in (
     'int ios_thread_registry_count(void)',

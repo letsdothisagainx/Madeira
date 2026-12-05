@@ -214,6 +214,7 @@ def main():
     parser.add_argument('--require-loader-cleanup',action='store_true')
     parser.add_argument('--require-wow-common-cleanup', action='store_true')
     parser.add_argument('--require-cs2-mixed-fresh', action='store_true')
+    parser.add_argument('--require-mach-retry-episode', action='store_true')
     args = parser.parse_args()
     with zipfile.ZipFile(args.ipa) as ipa:
         info = plistlib.loads(ipa.read('Payload/Madeira.app/Info.plist'))
@@ -223,6 +224,12 @@ def main():
         result = inspect(native, args.require_pressure_boundary,
                          args.require_recovery_scope, args.require_cs2_churn_backing, args.require_wow_common_cleanup,
                          args.require_cs2_mixed_fresh)
+        if args.require_mach_retry_episode:
+            for marker in (b'policy=mach-retry-episode-v1 slots=512 verified-native-access',
+                           b'[mach-retry-episode-v1]', b'verified-reset', b'repair-unresolved'):
+                if marker not in native:
+                    raise ValueError('linked Mach retry episode implementation missing: '+marker.decode())
+            result['machRetryEpisodePolicy']='mach-retry-episode-v1'
         result['wowCommonCleanupRequired'] = args.require_wow_common_cleanup
         if args.require_wow_common_cleanup: result['wowCleanupPolicy'] = 'common-child-retire-v1'
         result['mixedFreshCoverageRequired'] = args.require_cs2_mixed_fresh
