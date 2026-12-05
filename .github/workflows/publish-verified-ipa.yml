@@ -13,7 +13,7 @@ permissions:
   contents: write
 
 concurrency:
-  group: publish-ipa-ecf3f650
+  group: publish-ipa-cffab271
   cancel-in-progress: false
 
 jobs:
@@ -22,15 +22,15 @@ jobs:
     timeout-minutes: 10
     env:
       GH_TOKEN: ${{ github.token }}
-      SOURCE_REVISION: ecf3f650907d7f0f07e19d490685621016ba49ec
-      SOURCE_RUN: '47258122296'
-      CHECKS_RUN: '47258118041'
-      SOURCE_UUID: C491A142-F4E6-3F7C-9F9D-3DB90BD34AB9
-      SOURCE_ARCHIVE_SHA256: 1fbc53189252cd9553fa46cce64a306e4068e3a72d73612dee38a2b4abc19994
-      SOURCE_ARTIFACT_ID: '15806951501'
-      SYMBOL_ARTIFACT_ID: '15807146143'
-      SYMBOL_ARCHIVE_SHA256: 798c9ca2d4e21e8384b08ec16749ab55cecbc571915d47cb75997c579fd97778
-      RELEASE_TAG: ipa-ecf3f650
+      SOURCE_REVISION: cffab27136f479c6a2a7cc6a356b65df6df1ab64
+      SOURCE_RUN: '47514201560'
+      CHECKS_RUN: '47514198333'
+      SOURCE_UUID: A5E3F4C2-1C38-37BA-AC93-D8550AEA254A
+      SOURCE_ARCHIVE_SHA256: 400534ba2fc10d0e4be0169dd25b6672c0facfb0df78bd1b51b35583df25f7d4
+      SOURCE_ARTIFACT_ID: '15931295678'
+      SYMBOL_ARTIFACT_ID: '15930766654'
+      SYMBOL_ARCHIVE_SHA256: c09bdf4c9a7d58406150b3f1d6540ed75748452ec1ce8e63752f9a4881ea2ea2
+      RELEASE_TAG: ipa-cffab271
     steps:
       - name: Require the exact successful build and artifact
         run: |
@@ -92,7 +92,7 @@ jobs:
           PY
       - uses: actions/checkout@v4
         with:
-          ref: ecf3f650907d7f0f07e19d490685621016ba49ec
+          ref: cffab27136f479c6a2a7cc6a356b65df6df1ab64
           persist-credentials: false
       - uses: actions/checkout@v4
         with:
@@ -136,6 +136,8 @@ jobs:
           assert package['wowCleanupPolicy'] == 'common-child-retire-v1'
           assert package['mixedFreshCoverageRequired'] is True
           assert package['mixedFreshCoveragePolicy'] == 'cs2-mixed-fresh-v1'
+          assert package['machRetryEpisodePolicy'] == 'mach-retry-episode-v1'
+          assert package['machRetryCompiledCallers'] == ['Mach-delivery', 'POSIX-bus-repair']
           assert package['recoveryScopeRequired'] is True
           assert package['cs2TSOProfileRequired'] is True
           assert package['cs2ChurnBackingRequired'] is True
@@ -190,27 +192,29 @@ jobs:
       - name: Publish the same IPA as a stable prerelease asset
         run: |
           cat > "$RUNNER_TEMP/ipa-release-notes.txt" <<'NOTES'
-          Madeira ecf3f650907d7f0f07e19d490685621016ba49ec — fresh CS2 mixed-commit coverage candidate
+          Madeira cffab27136f479c6a2a7cc6a356b65df6df1ab64 — verified fault retry episodes candidate
 
-          Production change: ios_commit_existing_view builds a bounded, pre-mutation metadata plan of complete 16-KiB fresh host pages in current-CS2 private writable data views. One committed 4-KiB guest page excludes its entire host page; existing file-backed extents remain untouched. One extent pass collects/merges at most 64 relevant holes, and a linear walk forms at most 64 minimum-sized fresh intervals. The additional scan budget is 65,536 host pages; larger requests retain the old whole-span decision. Fragmentation/identity/arithmetic uncertainty preserves safe anonymous behavior.
+          Production correction: ios_mach_deliver_guest_exception_inner now counts the current unresolved ordinary-fault episode, rather than cumulative XOR matches. Full keys include registered native thread ID and generation, port/TEB, available owner/lease, native PC, address, exception and access. Duplicate native registration preserves identity; purged/reused lifetimes cannot inherit debt. Three unresolved observations still dispatch a real guest exception.
 
-          The existing set_protection runs once on the original request; failure makes no new backing/offset/churn admission. Only success consumes the saved plan, while virtual_mutex still protects the same view. Owner/lease, generation, containment and quarantine are revalidated. Each fresh interval uses the normal ios_swap_commit decision, unchanged file cap, minimum, zero-offset allocator, pager advice, native map and success-only accounting. The existing aggregate 32-MiB anonymous allowance and fresh physical-budget/graphics-credit safeguards remain unchanged. Later optional backing failure preserves guest success and earlier successful accounting. No old guest bytes are copied, zeroed, migrated or remapped by this change.
+          The existing POSIX readable-page write repair captures an exact ticket before mprotect, verifies native query success, actual region coverage and required write access afterward, and rechecks lifetime. Only verified recovery can resolve an unchanged ticket. Failed/denied/noncovering queries, failed repairs, unrelated threads and unrelated VM changes cannot reset it. CAS ordering prevents stale recovery from clearing a later episode, and respects a verified reset racing a new observation. Guard/alignment, alias/SMC ordering, guest AV, FEX replay and fault-stuck handling remain intact. No guest instruction is skipped or emulated by this change.
 
-          Source: ecf3f650907d7f0f07e19d490685621016ba49ec
-          Native UUID: C491A142-F4E6-3F7C-9F9D-3DB90BD34AB9
+          Source: cffab27136f479c6a2a7cc6a356b65df6df1ab64
+          Native UUID: A5E3F4C2-1C38-37BA-AC93-D8550AEA254A
           Publication revision (delivery workflow only): __PUBLICATION_REVISION__
           IPA SHA256: __BUILT_IPA_SHA256__
-          Build: https://github.com/letsdothisagainx/Madeira/actions/runs/47258122296
-          Normal regressions and iPhone SDK checks: https://github.com/letsdothisagainx/Madeira/actions/runs/47258118041
-          Symbols: Madeira-native-symbols in build 47258122296
+          Build: https://github.com/letsdothisagainx/Madeira/actions/runs/47514201560
+          Normal regressions and iPhone SDK checks: https://github.com/letsdothisagainx/Madeira/actions/runs/47514198333
+          Symbols: Madeira-native-symbols in build 47514201560
 
-          The frozen fb097e01 caller excludes the whole 2-MiB request containing one committed guest page, or the fresh gaps around existing backing. The candidate's actual selector/caller/map/offset/release core backs eligible gaps on ordinary owned RW/sparse-file mappings. Sentinels and exact extent/offset identities verify preservation. Cases include unsorted extents, boundaries, below-minimum fragments, failed protection, later map/cap refusal, lifetime changes, exclusions, plan/extent exhaustion, overflow, real zero-on-reuse and repeated release. Existing fresh-subcommit, churn cap/pressure, swap coverage, decommit/remap, copy-back, external-retirement and private-pager checks also run. Native API-return adapters test error contracts without deliberate memory faults. The Darwin harness naming conflict found by the first CI run was corrected before this build.
+          The frozen ecf3f650 counter reproduces two declines followed by stale escalation after repair. The regression executes the production retry and POSIX repair blocks with owned metadata/kernel-result adapters. It covers image-address reuse, unresolved third observation, failure/coverage/protection boundaries, full-key/lifetime separation, fixed capacity, publication concurrency, stale-reset races, reset after an observer snapshot, and genuine near-null delivery. Existing native registry churn, fault-stuck, FEX replay, WoW32 fault observer, embedded signals, memory/backing and export checks run normally. The final embedded-signal route compiles historical SIGSEGV programs without execution and runs only signal-disposition and ordinary pipe checks. An initial invocation mistakenly executed the legacy host child-crash case; that validation mistake was corrected before these final delivery gates. Historical guard/alias/cross-page fixtures are compile-only. A Darwin fixture declaration collision was also corrected before the final checks.
 
-          The existing low-frequency census includes policy=cs2-mixed-fresh-v1, selected/backed logical bytes, host-page commit/boundary/backing exclusions, planning fallback and failures, and owner/lease/generation. No payload reads, new sampling loop or diagnostic I/O is added under virtual_mutex. Fixed plan storage is 1,120 bytes plus 1,024 bytes of nested hole scratch; iPhone cost is not measured. These cumulative logical counters are not physical memory freed.
+          Bookkeeping uses fixed 80-KiB storage plus counters, lock-free atomics and no heap/blocking lock in the exception path. Native registration copies owned lifetime metadata and performs one normal thread-ID query. Write repair adds one post-mprotect region query and deallocates query object rights. Bounded ASCII evidence uses stack formatting/write, independent first-16/per-1024 limits per event class; evidence limits never govern recovery. The production caller/repair fixture also completes 4,096 verified-recovery cycles beyond evidence rate limits, proving logging does not govern resets. Actual iPhone overhead is unmeasured.
 
-          Package gates require exact source/native/symbol provenance, the linked mixed-fresh census producer, preserved compiled common-child cleanup calls, both FEX reuse/idle-scratch CPU policies and all three DXMT post-release feedback producers. The published IPA is downloaded without authentication and compared byte-for-byte with the built artifact. Installation/prefix/accounts/game/configuration, bundle identity/entitlements, input/launch, TSO/STLR/recovery/QoS, alias/lifetime and admission safeguards remain intact. JIT stays 1152 MiB: 768 MiB image and 384 MiB code. No executable-pool discard/reclamation or graphics setting changes.
+          Package gates require matching compile inputs including the episode header, the linked mach-retry-episode-v1 policy and defined evidence producer with compiled Mach/POSIX callers, matching native/dSYM UUIDs, the preserved mixed-fresh coverage/common-child cleanup, both FEX reuse/idle-scratch policies, and all three DXMT post-release feedback producers. The published asset is downloaded without authentication and compared byte-for-byte with the built artifact.
 
-          Memory saved and the effect on CS2 playability remain unmeasured. The run's first refusal was 33,680 bytes above the unchanged safety floor but could not fit the full 1,463,632-byte charge. This patch does not suppress that refusal or the renderer's null-parent validation. The separate renderer crash, post-crash worker quiescence, graphics correctness and physical-controller delivery still require device evidence. Normal phone test: install over Madeira, follow Steam/CS2 launch, attempt the same map/server, then Export Run. Compare actual policy exercise, measured headroom, admission failures and sustained responsive rendered play. No desktop tools or manual phone-file edits are needed.
+          Installation, prefix, accounts/game/configuration, bundle identity/entitlements, input/launch, TSO/STLR/recovery/QoS, memory floors, alias/lifetime, loader/WOW64 and existing backing/cleanup safeguards remain intact. JIT stays 1152 MiB: 768 MiB image and 384 MiB code. No GPU/cache policy or graphics-setting change, executable-pool discard, fake installer success or dummy resource.
+
+          This repairs a definite source defect matching Run42's DXSETUP sequence; XAudio2_7 initialization and DXSETUP completion are not proven on the phone. The separate CS2 null+8 renderer crash, admission shortage, kernel-heavy gameplay stall, visual correctness and physical-controller delivery remain open. No promise of recovering 342 MiB or playable gameplay. Normal phone test: install over Madeira, follow the normal Steam/CS2 launch, attempt the same map/server and Export Run. Check DXSETUP outcome, startup progress, actual headroom/failures and sustained responsive rendering separately. No desktop tools or manual phone-file edits.
           NOTES
           python3 - <<'PY_NOTES'
           import os
@@ -219,9 +223,9 @@ jobs:
           p.write_text(p.read_text().replace('__BUILT_IPA_SHA256__', os.environ['SOURCE_IPA_SHA256']).replace('__PUBLICATION_REVISION__', os.environ['GITHUB_SHA']))
           PY_NOTES
           if gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            gh release edit "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --title 'Madeira ecf3f650 - fresh CS2 mixed-commit coverage candidate' --notes-file "$RUNNER_TEMP/ipa-release-notes.txt"
+            gh release edit "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --title 'Madeira cffab271 - verified fault retry episodes candidate' --notes-file "$RUNNER_TEMP/ipa-release-notes.txt"
           else
-            gh release create "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --title 'Madeira ecf3f650 - fresh CS2 mixed-commit coverage candidate' --notes-file "$RUNNER_TEMP/ipa-release-notes.txt" --draft --prerelease
+            gh release create "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --title 'Madeira cffab271 - verified fault retry episodes candidate' --notes-file "$RUNNER_TEMP/ipa-release-notes.txt" --draft --prerelease
           fi
           gh release upload "$RELEASE_TAG" release-output/Madeira.ipa release-output/SHA256SUMS release-output/recovery-package.json release-output/run-evidence-package.json release-output/native-symbols.json --repo "$GITHUB_REPOSITORY" --clobber
           gh release edit "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --draft=false --prerelease --latest=false
