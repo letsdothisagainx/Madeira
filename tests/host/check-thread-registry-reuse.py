@@ -84,7 +84,8 @@ struct thread_basic_info { int words[10]; };
 struct thread_identifier_info { uint64_t thread_id; };
 #define THREAD_IDENTIFIER_INFO 4
 #define THREAD_IDENTIFIER_INFO_COUNT 1
-static unsigned pthread_mach_thread_np(pthread_t p){(void)p;return 0;}
+static unsigned fixture_thread_port(pthread_t p){(void)p;return 0;}
+#define pthread_mach_thread_np fixture_thread_port
 static int ios_native_current_process_identity(uintptr_t *o,uint64_t *l,unsigned *p){(void)o;(void)l;(void)p;return 0;}
 static mach_port_t mach_task_self(void) { return 1; }
 

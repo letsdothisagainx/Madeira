@@ -18,6 +18,8 @@ def block(marker):
         i+=1
 key=function('static struct ios_retry_episode *ios_fault_retry_key(')
 query=function('static int ios_fault_native_access(')
+logger='\n'.join(function(n) for n in ('static char *ios_retry_text(', 'static char *ios_retry_number(', 'static void ios_fault_retry_note('))
+assert all(word not in logger for word in ('dprintf(', 'snprintf(', 'malloc(', 'pthread_mutex'))
 start=s.index('    /* Two unresolved declines')
 retry=s[start:s.index('\ndispatch:',start)]
 repair=block('                    if (stripped)')
@@ -49,6 +51,7 @@ h=r'''
 #include <string.h>
 #include <errno.h>
 #include <pthread.h>
+#include <unistd.h>
 #include "fault_retry_episode.h"
 #define IOS_MAX_WINE_THREADS 512
 #define KERN_SUCCESS 0
@@ -77,7 +80,8 @@ static void *pc=(void*)0x7c31330dbcULL,*bus_ctx;
 static int want=3;
 static uintptr_t target=0x786b4ed020ULL;
 static unsigned mach_task_self(void){return 1;}
-static unsigned pthread_mach_thread_np(pthread_t p){(void)p;return current_port;}
+static unsigned fixture_thread_port(pthread_t p){(void)p;return current_port;}
+#define pthread_mach_thread_np fixture_thread_port
 static int mach_vm_region(unsigned task,uint64_t *base,uint64_t *size,int flavor,void *info,unsigned *count,unsigned *object){
  (void)task;(void)flavor;query_count++;*base=query_covers ? (*base&~0x3fffULL) : *base+0x4000;
  *size=0x4000;((vm_region_basic_info_data_64_t*)info)->protection=region_prot;*object=42;if(query_short)*count=0;return query_ok?0:1;
@@ -86,8 +90,9 @@ static void mach_port_deallocate(unsigned t,unsigned o){assert(t==1&&o==42);deal
 static int fake_mprotect(void *p,size_t size,int prot){assert((uintptr_t)p==(target&~0x3fffULL));assert(size==0x4000&&prot==want);repairs++;return repair_ok?0:-1;}
 #define mprotect fake_mprotect
 static void ios_fixup_x18_for_return(void *p){(void)p;fixups++;}
-static void ios_fault_retry_note(const char *event,const struct ios_retry_key *key,unsigned count,int verified){(void)event;(void)key;(void)count;(void)verified;notes++;}
-'''+key+'\n'+query+'\nstatic struct ios_retry_ticket scheduled_ticket;\n'+racing_observe+r'''
+static ssize_t capture_retry_write(int fd,const void *data,size_t size){assert(fd==STDERR_FILENO&&size<768&&((const char*)data)[size-1]=='\n');notes++;return (ssize_t)size;}
+#define write capture_retry_write
+'''+logger+'\n'+key+'\n'+query+'\nstatic struct ios_retry_ticket scheduled_ticket;\n'+racing_observe+r'''
 static unsigned observed_count;
 static int observe(unsigned thread,uintptr_t thread_teb,uintptr_t pc,uintptr_t fault_addr,int is_align,int is_code_guard){
  struct {uintptr_t ExceptionInformation[2];}rec={{1,0}};unsigned exception=EXC_BAD_ACCESS;
