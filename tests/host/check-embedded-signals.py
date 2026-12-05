@@ -2,10 +2,14 @@
 """Exercise upstream signal initialization with the production iOS wrapper,
 and the production server_pipe with a macOS HAVE_PIPE2 deliberately defined."""
 from pathlib import Path
+import argparse
 import os
 import subprocess
 import tempfile
 
+parser=argparse.ArgumentParser(description=__doc__)
+parser.add_argument('--normal-only',action='store_true',help='Compile historical fixture but execute only non-faulting disposition/pipe checks')
+options=parser.parse_args()
 root = Path(__file__).resolve().parents[2]
 def function(text, name):
     start = text.index(name)
@@ -100,14 +104,27 @@ int main(void) {
 '''
 with tempfile.TemporaryDirectory() as temp:
     t = Path(temp)
+    normal_main=main
+    if options.normal_only:
+        normal_main=normal_main.replace('raise(SIGSEGV); assert(received == SIGSEGV);','assert(received == 0);')
+        begin=normal_main.index('    pid_t child = fork();')
+        end=normal_main.index('\n#else',begin)
+        normal_main=normal_main[:begin]+normal_main[end:]
+        assert 'raise(' not in normal_main and 'fork(' not in normal_main
     for name, text, flags in [('embedded', stubs+init+main, ['-DWINE_IOS=1']),
                               ('standalone', stubs+init+main, []), ('pipes', pipe_test, [])]:
         src = t / (name+'.c'); src.write_text(text)
         exe = t / name
-        subprocess.run([os.environ.get('CC','cc'), '-std=gnu11', '-Werror=implicit-function-declaration',
-                        '-I'+str(root/'build/wineserver'), *flags, str(src), '-o', str(exe)], check=True)
+        command=[os.environ.get('CC','cc'), '-std=gnu11', '-Werror=implicit-function-declaration',
+                 '-I'+str(root/'build/wineserver'), *flags, str(src), '-o', str(exe)]
+        subprocess.run(command,check=True)
+        if options.normal_only and name!='pipes':
+            # The unmodified historical program is compiled, never executed.
+            print('PASS historical '+name+' fixture compiles; no fault cases executed')
+            src.write_text(stubs+init+normal_main)
+            subprocess.run(command,check=True)
         subprocess.run([str(exe)], check=True)
-        print('PASS', name)
+        print('PASS', name, 'non-faulting signal dispositions/pipes' if options.normal_only else '')
 build = (root/'build/wineserver/build.sh').read_text()
 assert '"signal_ios:signal_ios.c:signal.o"' in build and '"signal_ios.o:signal.o"' in build
 assert '#include "signal.c"' in (root/'build/wineserver/signal_ios.c').read_text()

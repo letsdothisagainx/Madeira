@@ -44,7 +44,7 @@ jobs:
           python3 tests/host/check-fault-stuck-per-thread.py
           python3 tests/host/check-fex-fault-replay.py
           python3 tests/host/check-guest32-fault.py
-          python3 tests/host/check-embedded-signals.py
+          python3 tests/host/check-embedded-signals.py --normal-only
           python3 tests/host/check-swap-external-retire.py
           python3 tests/host/check-cs2-churn-backing.py
           python3 tests/host/check-cs2-fresh-subcommit.py

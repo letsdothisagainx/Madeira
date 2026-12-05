@@ -47,8 +47,12 @@ image reuse; unresolved third observation; repair/query/protection/coverage
 failure; lifetime and full-key collisions; saturation/missing storage; stale
 reset and a reset after an observer's snapshot; publication concurrency; and
 ordinary near-null fault delivery. Existing FEX replay, per-thread fault-stuck,
-WoW32 observer and embedded-signal checks run normally. Historical protection,
-guard/alias and cross-page scenarios are compiled only, never executed. iOS
+WoW32 observer checks run normally. Embedded-signal ownership/pipe checks use
+--normal-only: historical SIGSEGV programs compile without execution, and only
+signal dispositions and ordinary pipe I/O run. The initial new validation route
+mistakenly executed that legacy host child-crash case; this was corrected before
+the final delivery gates. Historical protection, guard/alias and cross-page
+scenarios are compiled only, never executed. iOS
 native compilation/package gates separately check the real platform code.
 
 This is a retry-lifetime repair candidate. DXSETUP completion, startup cost,
