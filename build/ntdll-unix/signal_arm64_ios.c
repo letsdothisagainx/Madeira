@@ -1367,21 +1367,44 @@ static struct ios_retry_episode *ios_fault_retry_key(thread_t port,uintptr_t teb
     key->pc=pc; key->address=address; key->exception=exception; key->access=access;
     return NULL;
 }
+static char *ios_retry_text(char *out,const char *text)
+{
+    while(*text) *out++=*text++;
+    return out;
+}
+static char *ios_retry_number(char *out,const char *label,uint64_t value)
+{
+    char digits[20]; unsigned n=0;
+    out=ios_retry_text(out,label);
+    do { digits[n++]=(char)('0'+value%10); value/=10; } while(value);
+    while(n) *out++=digits[--n];
+    return out;
+}
 static void ios_fault_retry_note(const char *event,const struct ios_retry_key *key,unsigned count,int verified)
 {
     static unsigned records[5];
     unsigned kind=event[0]=='n' ? 0 : event[0]=='d' ? 1 : event[0]=='v' ? 2 : event[0]=='e' ? 3 : 4;
     unsigned n=__atomic_add_fetch(&records[kind],1,__ATOMIC_RELAXED);
-    /* Rate limits apply only to evidence, never observation or resolution. */
+    /* Fixed public symbols/numbers only; no stdio, locale, heap or guest reads.
+     * Maximum 640 bytes from these fixed labels, event constants and 13 u64s.
+     * Rate limits affect evidence only, never observation or resolution. */
     if(n<=16 || !(n%1024)) {
-        int saved=errno;
-        dprintf(2,"[mach-retry-episode-v1] event=%s seq=%u generation=%llu native=%llu port=%llu teb=0x%llx owner=0x%llx lease=%llu pc=0x%llx address=0x%llx exception=0x%llx access=%llu count=%u verified=%d\n",
-            event,n,(unsigned long long)key->identity.generation,(unsigned long long)key->identity.native_id,
-            (unsigned long long)key->identity.port,(unsigned long long)key->identity.teb,
-            (unsigned long long)key->identity.owner,(unsigned long long)key->identity.lease,
-            (unsigned long long)key->pc,(unsigned long long)key->address,
-            (unsigned long long)key->exception,(unsigned long long)key->access,count,verified);
-        errno=saved;
+        int saved=errno; char line[768],*out=line;
+        out=ios_retry_text(out,"[mach-retry-episode-v1] event=");out=ios_retry_text(out,event);
+        out=ios_retry_number(out," seq=",n);
+        out=ios_retry_number(out," generation=",key->identity.generation);
+        out=ios_retry_number(out," native=",key->identity.native_id);
+        out=ios_retry_number(out," port=",key->identity.port);
+        out=ios_retry_number(out," teb=",key->identity.teb);
+        out=ios_retry_number(out," owner=",key->identity.owner);
+        out=ios_retry_number(out," lease=",key->identity.lease);
+        out=ios_retry_number(out," pc=",key->pc);
+        out=ios_retry_number(out," address=",key->address);
+        out=ios_retry_number(out," exception=",key->exception);
+        out=ios_retry_number(out," access=",key->access);
+        out=ios_retry_number(out," count=",count);
+        out=ios_retry_number(out," verified=",verified);
+        *out++='\n';write(STDERR_FILENO,line,out-line);errno=saved;
     }
 }
 /* A region query can return the NEXT region. Success alone is not coverage. */

@@ -7,6 +7,8 @@
 #define MADEIRA_FAULT_RETRY_EPISODE_H
 #include <stdint.h>
 #include <string.h>
+_Static_assert(__atomic_always_lock_free(sizeof(uint64_t),0), "fault tickets require lock-free atomics");
+_Static_assert(__atomic_always_lock_free(sizeof(unsigned),0), "fault ownership requires lock-free atomics");
 struct ios_retry_identity {
     uint64_t generation, native_id, port, teb, owner, lease;
 };
