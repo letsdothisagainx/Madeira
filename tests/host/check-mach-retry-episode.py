@@ -18,7 +18,7 @@ def block(marker):
         i+=1
 key=function('static struct ios_retry_episode *ios_fault_retry_key(')
 query=function('static int ios_fault_native_access(')
-logger='\n'.join(function(n) for n in ('static char *ios_retry_text(', 'static char *ios_retry_number(', 'static void ios_fault_retry_note('))
+logger='\n'.join(function(n) for n in ('static char *ios_retry_text(', 'static char *ios_retry_number(', 'static void __attribute__((noinline)) ios_fault_retry_note('))
 assert all(word not in logger for word in ('dprintf(', 'snprintf(', 'malloc(', 'pthread_mutex'))
 start=s.index('    /* Two unresolved declines')
 retry=s[start:s.index('\ndispatch:',start)]
@@ -44,6 +44,7 @@ b=header.index('static struct ios_retry_ticket ios_retry_capture(',a)
 racing_observe=header[a:b].replace('ios_retry_observe(', 'raced_observe(',1).replace(
     'old=__atomic_load_n(&episode->token,__ATOMIC_ACQUIRE);',
     'old=__atomic_load_n(&episode->token,__ATOMIC_ACQUIRE); assert(ios_retry_resolve(scheduled_ticket,1,1));')
+log_storage='\n'.join(line for line in s.splitlines() if line.startswith('static const char ios_retry_'))
 h=r''' 
 #include <assert.h>
 #include <stdint.h>
@@ -92,7 +93,7 @@ static int fake_mprotect(void *p,size_t size,int prot){assert((uintptr_t)p==(tar
 static void ios_fixup_x18_for_return(void *p){(void)p;fixups++;}
 static ssize_t capture_retry_write(int fd,const void *data,size_t size){assert(fd==STDERR_FILENO&&size<768&&((const char*)data)[size-1]=='\n');notes++;return (ssize_t)size;}
 #define write capture_retry_write
-'''+logger+'\n'+key+'\n'+query+'\nstatic struct ios_retry_ticket scheduled_ticket;\n'+racing_observe+r'''
+'''+log_storage+'\n'+logger+'\n'+key+'\n'+query+'\nstatic struct ios_retry_ticket scheduled_ticket;\n'+racing_observe+r'''
 static unsigned observed_count;
 static int observe(unsigned thread,uintptr_t thread_teb,uintptr_t pc,uintptr_t fault_addr,int is_align,int is_code_guard){
  struct {uintptr_t ExceptionInformation[2];}rec={{1,0}};unsigned exception=EXC_BAD_ACCESS;

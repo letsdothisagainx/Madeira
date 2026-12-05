@@ -1051,6 +1051,11 @@ static struct ios_retry_identity_slot ios_retry_identities[IOS_MAX_WINE_THREADS]
 static struct ios_retry_episode ios_retry_episodes[IOS_MAX_WINE_THREADS];
 static uint64_t ios_retry_generation;
 static const char ios_retry_policy[] __attribute__((used)) = "policy=mach-retry-episode-v1 slots=512 verified-native-access";
+/* Keep the actual emitted prefix/event storage identifiable after optimization;
+ * the package gate also requires both compiled callers of the real producer. */
+static const char ios_retry_log_prefix[] __attribute__((used)) = "[mach-retry-episode-v1] event=";
+static const char ios_retry_verified[] __attribute__((used)) = "verified-reset";
+static const char ios_retry_unresolved[] __attribute__((used)) = "repair-unresolved";
 
 struct ios_thread_entry {
     thread_t mach_thread;
@@ -1380,7 +1385,7 @@ static char *ios_retry_number(char *out,const char *label,uint64_t value)
     while(n) *out++=digits[--n];
     return out;
 }
-static void ios_fault_retry_note(const char *event,const struct ios_retry_key *key,unsigned count,int verified)
+static void __attribute__((noinline)) ios_fault_retry_note(const char *event,const struct ios_retry_key *key,unsigned count,int verified)
 {
     static unsigned records[5];
     unsigned kind=event[0]=='n' ? 0 : event[0]=='d' ? 1 : event[0]=='v' ? 2 : event[0]=='e' ? 3 : 4;
@@ -1390,7 +1395,7 @@ static void ios_fault_retry_note(const char *event,const struct ios_retry_key *k
      * Rate limits affect evidence only, never observation or resolution. */
     if(n<=16 || !(n%1024)) {
         int saved=errno; char line[768],*out=line;
-        out=ios_retry_text(out,"[mach-retry-episode-v1] event=");out=ios_retry_text(out,event);
+        out=ios_retry_text(out,ios_retry_log_prefix);out=ios_retry_text(out,event);
         out=ios_retry_number(out," seq=",n);
         out=ios_retry_number(out," generation=",key->identity.generation);
         out=ios_retry_number(out," native=",key->identity.native_id);
@@ -15420,7 +15425,7 @@ static void bus_handler( int signal, siginfo_t *siginfo, void *sigcontext )
                                     EXC_BAD_ACCESS,EXCEPTION_WRITE_FAULT,&after)==episode && ios_retry_key_equal(&key,&after);
                         int verified=native_verified && same;
                         int reset=ios_retry_resolve(ticket,verified,same);
-                        if(episode) ios_fault_retry_note(reset ? "verified-reset" : "repair-unresolved",&key,
+                        if(episode) ios_fault_retry_note(reset ? ios_retry_verified : ios_retry_unresolved,&key,
                                                         (unsigned)(ticket.token&3),verified);
                         if (verified)
                         {

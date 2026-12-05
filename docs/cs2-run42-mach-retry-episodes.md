@@ -59,3 +59,11 @@ This is a retry-lifetime repair candidate. DXSETUP completion, startup cost,
 physical headroom, CS2 playability, visuals and physical controls require a normal
 phone run. It promises neither recovery of the 342-MiB starting-footprint change
 nor resolution of the separate renderer or kernel-heavy gameplay failures.
+
+The first final-image gate exposed a package-inspector assumption: the compiler
+inlined the stack prefix formatter into instruction immediates, so the emitted
+prefix was not a contiguous binary string. Actual emitted prefix/event arrays
+now have retained storage, and the bounded evidence producer is out of line.
+The final gate requires that defined producer plus direct compiled calls from
+both Mach delivery and POSIX bus recovery, not policy text alone. This does not
+change retry or repair eligibility; it makes the actual producer verifiable.

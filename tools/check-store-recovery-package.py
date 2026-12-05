@@ -32,8 +32,25 @@ def wow_cleanup_contract(data, symbols, functions):
     return {'wowCommonCleanupRequired': True, 'wowCleanupPolicy': 'common-child-retire-v1'}
 
 
+def mach_retry_contract(data, symbols, functions):
+    for marker in (b'policy=mach-retry-episode-v1 slots=512 verified-native-access',
+                   b'[mach-retry-episode-v1]', b'verified-reset', b'repair-unresolved'):
+        if marker not in data:
+            raise ValueError('linked Mach retry episode implementation missing: '+marker.decode())
+    producer='_ios_fault_retry_note'
+    if not any(name==producer and kind & 0xe == 0xe and not kind & 0xe0 and section and address
+               for name,kind,section,address in symbols):
+        raise ValueError('Mach retry evidence producer is not defined')
+    mach=any(name.startswith('_ios_mach_deliver_guest_exception') and any(callee==producer for _,callee in calls)
+             for name,calls in functions.items())
+    posix=any(name=='_bus_handler' and any(callee==producer for _,callee in calls)
+              for name,calls in functions.items())
+    if not mach or not posix:
+        raise ValueError('Mach retry producer lacks compiled Mach/POSIX callers')
+
+
 def inspect(data, require_pressure_boundary=False, require_recovery_scope=False, require_churn_backing=False,
-            require_wow_common_cleanup=False, require_mixed_fresh=False):
+            require_wow_common_cleanup=False, require_mixed_fresh=False, require_mach_retry=False):
     if struct.unpack_from('<II', data) != (0xfeedfacf, 0x100000c):
         raise ValueError('expected thin ARM64 Mach-O native image')
     sections, symtab, indirect = [], None, None
@@ -129,7 +146,8 @@ def inspect(data, require_pressure_boundary=False, require_recovery_scope=False,
     functions = {}
     for name, kind, index, address in symbols:
         selected = name.startswith('_ios_stuck_store_') or (require_wow_common_cleanup and
-                   name in ('_wine_ios_child_main', '_ios_wow_reclaim_dead_windows'))
+                   name in ('_wine_ios_child_main', '_ios_wow_reclaim_dead_windows')) or (require_mach_retry and
+                   (name.startswith('_ios_mach_deliver_guest_exception') or name in ('_bus_handler','_ios_fault_retry_note')))
         if not selected or kind & 0xe != 0xe or kind & 0xe0 or not index:
             continue
         section = sections[index - 1]
@@ -153,6 +171,8 @@ def inspect(data, require_pressure_boundary=False, require_recovery_scope=False,
         functions[name] = calls
     if require_wow_common_cleanup:
         wow_cleanup_contract(data, symbols, functions)
+    if require_mach_retry:
+        mach_retry_contract(data,symbols,functions)
     check = functions.get('_ios_stuck_store_check')
     hot = '_ios_stuck_store_hot_check'
     checkpoint = '_ios_stuck_store_discovery_checkpoint'
@@ -223,13 +243,10 @@ def main():
         native = ipa.read('Payload/Madeira.app/Madeira.debug.dylib')
         result = inspect(native, args.require_pressure_boundary,
                          args.require_recovery_scope, args.require_cs2_churn_backing, args.require_wow_common_cleanup,
-                         args.require_cs2_mixed_fresh)
+                         args.require_cs2_mixed_fresh,args.require_mach_retry_episode)
         if args.require_mach_retry_episode:
-            for marker in (b'policy=mach-retry-episode-v1 slots=512 verified-native-access',
-                           b'[mach-retry-episode-v1]', b'verified-reset', b'repair-unresolved'):
-                if marker not in native:
-                    raise ValueError('linked Mach retry episode implementation missing: '+marker.decode())
             result['machRetryEpisodePolicy']='mach-retry-episode-v1'
+            result['machRetryCompiledCallers']=['Mach-delivery','POSIX-bus-repair']
         result['wowCommonCleanupRequired'] = args.require_wow_common_cleanup
         if args.require_wow_common_cleanup: result['wowCleanupPolicy'] = 'common-child-retire-v1'
         result['mixedFreshCoverageRequired'] = args.require_cs2_mixed_fresh

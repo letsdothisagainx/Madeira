@@ -166,3 +166,15 @@ try: module.inspect(image(),require_wow_common_cleanup=True)
 except ValueError: pass
 else: raise AssertionError('old Mach-O image passed common child cleanup requirement')
 print('PASS common-child package contract: defined native producers, compiled child-to-cleanup and cleanup-to-gate calls; stale/undefined/uncalled producers rejected')
+
+# Compiled metadata contract: markers alone or an undefined receipt cannot pass.
+retry_contract = module.mach_retry_contract
+retry_data=b'policy=mach-retry-episode-v1 slots=512 verified-native-access [mach-retry-episode-v1] verified-reset repair-unresolved'
+retry_symbols=[('_ios_fault_retry_note',0xe,1,0x1000)]
+retry_calls={'_ios_mach_deliver_guest_exception_inner':[(0x2000,'_ios_fault_retry_note')], '_bus_handler':[(0x3000,'_ios_fault_retry_note')]}
+retry_contract(retry_data,retry_symbols,retry_calls)
+for data,symbols,functions in [(b'',retry_symbols,retry_calls),(retry_data,[],retry_calls),(retry_data,retry_symbols,{'_bus_handler':retry_calls['_bus_handler']}),(retry_data,retry_symbols,{'_ios_mach_deliver_guest_exception_inner':retry_calls['_ios_mach_deliver_guest_exception_inner']})]:
+    try: retry_contract(data,symbols,functions)
+    except ValueError: pass
+    else: raise AssertionError('incomplete compiled retry contract passed')
+print('PASS actual Mach retry package contract: stable policy storage, defined producer and both compiled callers; receipt-only/undefined/missing caller rejected')
