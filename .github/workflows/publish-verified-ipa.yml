@@ -13,7 +13,7 @@ permissions:
   contents: write
 
 concurrency:
-  group: publish-ipa-cffab271
+  group: publish-ipa-a6a59827
   cancel-in-progress: false
 
 jobs:
@@ -22,15 +22,15 @@ jobs:
     timeout-minutes: 10
     env:
       GH_TOKEN: ${{ github.token }}
-      SOURCE_REVISION: cffab27136f479c6a2a7cc6a356b65df6df1ab64
-      SOURCE_RUN: '47514201560'
-      CHECKS_RUN: '47514198333'
-      SOURCE_UUID: A5E3F4C2-1C38-37BA-AC93-D8550AEA254A
-      SOURCE_ARCHIVE_SHA256: 400534ba2fc10d0e4be0169dd25b6672c0facfb0df78bd1b51b35583df25f7d4
-      SOURCE_ARTIFACT_ID: '15931295678'
-      SYMBOL_ARTIFACT_ID: '15930766654'
-      SYMBOL_ARCHIVE_SHA256: c09bdf4c9a7d58406150b3f1d6540ed75748452ec1ce8e63752f9a4881ea2ea2
-      RELEASE_TAG: ipa-cffab271
+      SOURCE_REVISION: a6a598270c6fcdc58c28d6afe73143a586e36506
+      SOURCE_RUN: '47710941163'
+      CHECKS_RUN: '47710937999'
+      SOURCE_UUID: 33CBC616-F93A-34AA-8C92-33D848A70922
+      SOURCE_ARCHIVE_SHA256: a9b0920a593e81d5e713906db171a760556f9221a99f762f787095710676fdf1
+      SOURCE_ARTIFACT_ID: '16014452906'
+      SYMBOL_ARTIFACT_ID: '16014148613'
+      SYMBOL_ARCHIVE_SHA256: c44b5bc7aba011c9c22a2b384824eadf4fa74628c2208132aca652679e8eafad
+      RELEASE_TAG: ipa-a6a59827
     steps:
       - name: Require the exact successful build and artifact
         run: |
@@ -92,7 +92,7 @@ jobs:
           PY
       - uses: actions/checkout@v4
         with:
-          ref: cffab27136f479c6a2a7cc6a356b65df6df1ab64
+          ref: a6a598270c6fcdc58c28d6afe73143a586e36506
           persist-credentials: false
       - uses: actions/checkout@v4
         with:
@@ -113,16 +113,41 @@ jobs:
           printf '::notice title=Built IPA SHA256::%s\n' "$SOURCE_IPA_SHA256"
           python3 tools/build/native-provenance.py check --root "$GITHUB_WORKSPACE" --revision "$SOURCE_REVISION" --ipa release-output/Madeira.ipa
           python3 - <<'PY_FEX_SCRATCH'
-          import runpy, zipfile
+          import hashlib, json, os, runpy, zipfile
+          from pathlib import Path
           gate=runpy.run_path('tools/check-io-abi-package.py')
+          pe=runpy.run_path('tools/check-system-programs.py')
+          dxmt=runpy.run_path('tools/check-dxmt-memory-package.py')
+          old_hashes={'aarch64-windows': 'd0f1afa04f0118f80aab5933b05763add06c18ce44dee7d063bef1be64b22941', 'arm64ec-windows': '2ae04fec4191763713e6077de42733f48a7d8f55f7542c909171891776dec285', 'i386-windows': '7e331e3c3aa5e342b14bafc10853834ccce00c0568d3d6899c691ad05dcda88e'}
+          components={}
           with zipfile.ZipFile('release-output/Madeira.ipa') as archive:
+              prefix='Payload/Madeira.app/'
               for backend,path in [('wow64','aarch64-windows/xtajit.dll'),('arm64ec','arm64ec-windows/xtajit64.dll')]:
-                  gate['fex_cpu'](archive.read('Payload/Madeira.app/'+path),backend)
-              assert b'[compiler-scratch-budget-v1]' in archive.read('Payload/Madeira.app/Madeira.debug.dylib')
-              assert b'feedback=post-release-batch-v1' in archive.read('Payload/Madeira.app/Madeira.debug.dylib')
+                  gate['fex_cpu'](archive.read(prefix+path),backend)
+              native=archive.read(prefix+'Madeira.debug.dylib')
+              assert b'[compiler-scratch-budget-v1]' in native
+              assert b'feedback=post-release-batch-v1' in native
+              assert b'credit=constrained-fifo-v1' in native
+              manifest=json.loads(archive.read(prefix+dxmt['MANIFEST']))
+              assert manifest['inputs']==dxmt['recipe_inputs'](Path.cwd())
+              assert manifest['inputs']['tools/build/stage-dxmt-dynamic-memory.py']=='74ecb0553e6bf0bd1bc478db9510bb18e15200621efaaba5897270cfb7446491'
+              assert manifest['sources']['src/dxmt/dxmt_dynamic.cpp']=={'original': 'b2e7de050467a28412c14fdcc3e3d2d19c4603ae18f8b442e45e8d9c16986683', 'staged': 'b4337d35cc4fd0df8476288c55c850d759b3ee10b6d01544f1d4616ce8916b2f'}
               for farm in ('aarch64-windows','arm64ec-windows','i386-windows'):
-                  assert b'feedback=post-release-batch-v1' in archive.read('Payload/Madeira.app/'+farm+'/d3d11.dll')
-          print('PASS actual published native/all-D3D11 feedback policy and preserved scratch reuse in both FEX CPUs')
+                  path=farm+'/d3d11.dll'; data=archive.read(prefix+path)
+                  assert b'feedback=post-release-batch-v1' in data
+                  for marker in (*dxmt['PE_MARKERS'], *dxmt['FACTORY_MARKERS']):
+                      assert marker in data, (path, marker)
+                  actual=pe['inspect'](data,farm,required_export='D3D11CreateDevice')
+                  assert actual==manifest['binaries'][path]
+                  assert actual['sha256']!=old_hashes[farm], 'old cffab271 DXMT payload'
+                  components[path]=actual
+              receipt=dict(schema='madeira-dxmt-cache-credit-v1',source=os.environ['SOURCE_REVISION'],
+                  build=os.environ['SOURCE_RUN'],policy='constrained-fifo-v1',
+                  stageRecipeSHA256=manifest['inputs']['tools/build/stage-dxmt-dynamic-memory.py'],
+                  dynamicSource=manifest['sources']['src/dxmt/dxmt_dynamic.cpp'],
+                  nativeDXMT=manifest['native'],nativeImageSHA256=hashlib.sha256(native).hexdigest(),components=components)
+              Path('release-output/dxmt-cache-credit-package.json').write_text(json.dumps(receipt,sort_keys=True)+'\n')
+          print('PASS constrained credit in rebuilt native and all three real D3D11 images; staged source/recipe hashes, changed payloads and preserved FEX CPUs')
           PY_FEX_SCRATCH
           python3 delivery-tools/tests/host/check-store-recovery-package-inspector.py
           python3 delivery-tools/tools/check-store-recovery-package.py --ipa release-output/Madeira.ipa --revision "$SOURCE_REVISION" --require-pressure-boundary --require-recovery-scope --require-cs2-tso-profile --require-cs2-churn-backing --require-loader-cleanup --require-wow-common-cleanup --require-cs2-mixed-fresh --require-mach-retry-episode > release-output/recovery-package.json
@@ -192,29 +217,32 @@ jobs:
       - name: Publish the same IPA as a stable prerelease asset
         run: |
           cat > "$RUNNER_TEMP/ipa-release-notes.txt" <<'NOTES'
-          Madeira cffab27136f479c6a2a7cc6a356b65df6df1ab64 — verified fault retry episodes candidate
+          Madeira a6a598270c6fcdc58c28d6afe73143a586e36506 — constrained DynamicBuffer cache-credit correction
 
-          Production correction: ios_mach_deliver_guest_exception_inner now counts the current unresolved ordinary-fault episode, rather than cumulative XOR matches. Full keys include registered native thread ID and generation, port/TEB, available owner/lease, native PC, address, exception and access. Duplicate native registration preserves identity; purged/reused lifetimes cannot inherit debt. Three unresolved observations still dispatch a real guest exception.
+          Production change: with an effective warm-cache budget of at most 4 MiB, DynamicBuffer::updateLeaseLocked limits desired credit to FIFO-owned backing using the existing allocation-cost calculation and zero-cost guard. Rounded historical demand can no longer reserve credit for an absent fourth 1-MiB name and starve a second hot buffer. Larger-budget credit behavior is unchanged. No cap or safety reserve is increased or reduced.
 
-          The existing POSIX readable-page write repair captures an exact ticket before mprotect, verifies native query success, actual region coverage and required write access afterward, and rechecks lifetime. Only verified recovery can resolve an unchanged ticket. Failed/denied/noncovering queries, failed repairs, unrelated threads and unrelated VM changes cannot reset it. CAS ordering prevents stale recovery from clearing a later episode, and respects a verified reset racing a new observation. Guard/alignment, alias/SMC ordering, guest AV, FEX replay and fault-stuck handling remain intact. No guest instruction is skipped or emulated by this change.
-
-          Source: cffab27136f479c6a2a7cc6a356b65df6df1ab64
-          Native UUID: A5E3F4C2-1C38-37BA-AC93-D8550AEA254A
+          Source: a6a598270c6fcdc58c28d6afe73143a586e36506
+          Branch: codex/cs2-live-memory-upload-reuse-20261116
+          Native UUID: 33CBC616-F93A-34AA-8C92-33D848A70922
           Publication revision (delivery workflow only): __PUBLICATION_REVISION__
           IPA SHA256: __BUILT_IPA_SHA256__
-          Build: https://github.com/letsdothisagainx/Madeira/actions/runs/47514201560
-          Normal regressions and iPhone SDK checks: https://github.com/letsdothisagainx/Madeira/actions/runs/47514198333
-          Symbols: Madeira-native-symbols in build 47514201560
+          Build: https://github.com/letsdothisagainx/Madeira/actions/runs/47710941163
+          Normal regressions and iPhone SDK checks: https://github.com/letsdothisagainx/Madeira/actions/runs/47710937999
+          Symbols: Madeira-native-symbols in build 47710941163
 
-          The frozen ecf3f650 counter reproduces two declines followed by stale escalation after repair. The regression executes the production retry and POSIX repair blocks with owned metadata/kernel-result adapters. It covers image-address reuse, unresolved third observation, failure/coverage/protection boundaries, full-key/lifetime separation, fixed capacity, publication concurrency, stale-reset races, reset after an observer snapshot, and genuine near-null delivery. Existing native registry churn, fault-stuck, FEX replay, WoW32 fault observer, embedded signals, memory/backing and export checks run normally. The final embedded-signal route compiles historical SIGSEGV programs without execution and runs only signal-disposition and ordinary pipe checks. An initial invocation mistakenly executed the legacy host child-crash case; that validation mistake was corrected before these final delivery gates. Historical guard/alias/cross-page fixtures are compile-only. A Darwin fixture declaration collision was also corrected before the final checks.
+          The regression executes the actual staged DynamicBuffer methods, actual MemoryPressureSnapshot and actual pressure controller under ASan/UBSan on Linux and macOS. At 300 MiB available and a 768 MiB reserve, the controller selects a noncritical constrained 4-MiB budget. A trains with three completed 1-MiB renames in one coherent epoch, then one rename per frame; B uses two 4-KiB renames per frame. There is no initial forced drain or fabricated OOM. In both registry orders, the frozen prior method gives A 4 MiB credit and B zero: 0 hits/28 misses after warmup, 32 allocations and 15 regret events. The corrected method gives A 3 MiB and B 8 KiB: 28 hits/0 misses, 2 allocations, 0 regret events, and 3,153,920 FIFO bytes below the unchanged 4-MiB limit. Single-demand and unconstrained controls are unchanged; zero-cost handling remains guarded.
 
-          Bookkeeping uses fixed 80-KiB storage plus counters, lock-free atomics and no heap/blocking lock in the exception path. Native registration copies owned lifetime metadata and performs one normal thread-ID query. Write repair adds one post-mprotect region query and deallocates query object rights. Bounded ASCII evidence uses stack formatting/write, independent first-16/per-1024 limits per event class; evidence limits never govern recovery. The production caller/repair fixture also completes 4,096 verified-recovery cycles beyond evidence rate limits, proving logging does not govern resets. Actual iPhone overhead is unmeasured.
+          The normal-only harness also covers completion gaps, hot bursts, critical/zero-headroom behavior, explicit drains, external growth and references, queue isolation, stale/unknown pressure, bounded retention, post-release resampling, concurrent retirement and ownership balance. Historical fault/protected-image and negative-use-after-free experiments are excluded. Host tests do not establish Metal timing, iPhone overhead or physical memory savings.
 
-          Package gates require matching compile inputs including the episode header, the linked mach-retry-episode-v1 policy and defined evidence producer with compiled Mach/POSIX callers, matching native/dSYM UUIDs, the preserved mixed-fresh coverage/common-child cleanup, both FEX reuse/idle-scratch policies, and all three DXMT post-release feedback producers. The published asset is downloaded without authentication and compared byte-for-byte with the built artifact.
+          The implementation adds constant-time arithmetic in the existing locked decision, without new allocation, scan, wait or native query. Completion fences, current/in-flight/external ownership, reuse-before-allocation, explicit drains, and post-release pressure refresh remain authoritative. Returning phantom credit is not physical RAM freed; B actually retains a useful 8-KiB working set.
 
-          Installation, prefix, accounts/game/configuration, bundle identity/entitlements, input/launch, TSO/STLR/recovery/QoS, memory floors, alias/lifetime, loader/WOW64 and existing backing/cleanup safeguards remain intact. JIT stays 1152 MiB: 768 MiB image and 384 MiB code. No GPU/cache policy or graphics-setting change, executable-pool discard, fake installer success or dummy resource.
+          Package verification requires credit=constrained-fifo-v1 in the native frontend and every real D3D11 PE architecture, exact staging recipe/source receipts, fresh binary hashes, native/dSYM UUID agreement and preserved runtime contracts. The release is pinned to this successful build and its immutable artifacts, not the previous cffab271 build. The published IPA is downloaded without authentication and compared byte-for-byte with the built artifact.
 
-          This repairs a definite source defect matching Run42's DXSETUP sequence; XAudio2_7 initialization and DXSETUP completion are not proven on the phone. The separate CS2 null+8 renderer crash, admission shortage, kernel-heavy gameplay stall, visual correctness and physical-controller delivery remain open. No promise of recovering 342 MiB or playable gameplay. Normal phone test: install over Madeira, follow the normal Steam/CS2 launch, attempt the same map/server and Export Run. Check DXSETUP outcome, startup progress, actual headroom/failures and sustained responsive rendering separately. No desktop tools or manual phone-file edits.
+          Steam launch, installation/prefix/accounts/game/configuration, bundle identity/entitlements, input, TSO/STLR/recovery/QoS, alias/lifetime/loader/WOW64, memory admission floors and completed cleanup/backing fixes are preserved. JIT remains 1152 MiB: 768 MiB image and 384 MiB code. No graphics-quality change, live-content discard, fabricated resource success or executable-pool reclamation.
+
+          This corrects demonstrated constrained-credit starvation and avoidable allocation churn. It does not establish an OOM or renderer-crash repair, recover the approximately 309-MiB startup difference, or fix post-crash spinning workers. The December 6 archive still tested cffab271: its 254 current-run admission refusals remain separate from the preceding run's later 726. Sustained remote gameplay, memory headroom/admission failures, visuals, controller delivery and post-crash cleanup remain device-dependent.
+
+          Phone test: install over Madeira, follow the normal Steam/CS2 launch and attempt the same map/server, then tap Export Run. Check the new credit policy, allocation reuse/miss/regret counts, actual headroom/failures and sustained responsive frame progress separately. No desktop tools or manual edits.
           NOTES
           python3 - <<'PY_NOTES'
           import os
@@ -223,11 +251,11 @@ jobs:
           p.write_text(p.read_text().replace('__BUILT_IPA_SHA256__', os.environ['SOURCE_IPA_SHA256']).replace('__PUBLICATION_REVISION__', os.environ['GITHUB_SHA']))
           PY_NOTES
           if gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            gh release edit "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --title 'Madeira cffab271 - verified fault retry episodes candidate' --notes-file "$RUNNER_TEMP/ipa-release-notes.txt"
+            gh release edit "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --title 'Madeira a6a59827 - constrained cache-credit correction' --notes-file "$RUNNER_TEMP/ipa-release-notes.txt"
           else
-            gh release create "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --title 'Madeira cffab271 - verified fault retry episodes candidate' --notes-file "$RUNNER_TEMP/ipa-release-notes.txt" --draft --prerelease
+            gh release create "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --title 'Madeira a6a59827 - constrained cache-credit correction' --notes-file "$RUNNER_TEMP/ipa-release-notes.txt" --draft --prerelease
           fi
-          gh release upload "$RELEASE_TAG" release-output/Madeira.ipa release-output/SHA256SUMS release-output/recovery-package.json release-output/run-evidence-package.json release-output/native-symbols.json --repo "$GITHUB_REPOSITORY" --clobber
+          gh release upload "$RELEASE_TAG" release-output/Madeira.ipa release-output/SHA256SUMS release-output/recovery-package.json release-output/run-evidence-package.json release-output/native-symbols.json release-output/dxmt-cache-credit-package.json --repo "$GITHUB_REPOSITORY" --clobber
           gh release edit "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --draft=false --prerelease --latest=false
       - name: Verify the public download without authentication
         run: |
