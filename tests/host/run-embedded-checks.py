@@ -324,6 +324,7 @@ if args.profile == 'recovery-normal':
         ['python3', 'tests/host/check-fex-startup-failure.py'],
         ['python3', 'tests/host/check-dxmt-memory-pressure.py'],
         ['python3', 'tests/host/check-dxmt-trim-feedback.py'],
+        ['python3', 'tests/host/check-dxmt-dynamic-memory.py', '--constrained-credit-only'],
         ['python3', 'tests/host/check-fex-alias-registration.py'],
         ['python3', 'tests/host/check-child-ntdll-alias.py'],
         ['python3', 'tests/host/check-fex-subfloor-package.py'],

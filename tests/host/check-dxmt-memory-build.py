@@ -107,7 +107,7 @@ with tempfile.TemporaryDirectory(prefix='madeira-dxmt-transaction-') as director
     native = Path(directory) / 'native.a'
     native.write_bytes(b'archive fixture' + b'\0'.join(package.NATIVE_MARKERS))
     package.markers(native, package.NATIVE_MARKERS)
-    for lane in (b'[texture-live-budget-v2]', b'[transient-reuse-v2]', b'[cpu-command-cache-v1]', b'[cpu-command-vm-v1]', b'feedback=post-release-batch-v1'):
+    for lane in (b'[texture-live-budget-v2]', b'[transient-reuse-v2]', b'[cpu-command-cache-v1]', b'[cpu-command-vm-v1]', b'feedback=post-release-batch-v1', b'credit=constrained-fifo-v1'):
         assert lane in package.NATIVE_MARKERS
         native.write_bytes(b'archive fixture' + b'\0'.join(marker for marker in package.NATIVE_MARKERS if marker != lane))
         try:
@@ -132,6 +132,14 @@ with tempfile.TemporaryDirectory(prefix='madeira-dxmt-transaction-') as director
         else:
             raise AssertionError('old D3D11 producer passed policy gate')
     print('PASS actual component scope: shader bytecode policy mandatory in all D3D11 PE images, native D3D9 keeps its unchanged contracts')
+    credit=b'credit=constrained-fifo-v1'
+    assert credit in package.PE_MARKERS and credit in package.NATIVE_MARKERS
+    old_pe.write_bytes(b'old cffab271-style payload'+b'\0'.join(m for m in package.PE_MARKERS if m!=credit))
+    try: package.markers(old_pe,package.PE_MARKERS)
+    except AssertionError as error: assert credit.decode() in str(error)
+    else: raise AssertionError('old DXMT constrained-credit implementation passed')
+    print('PASS stale constrained-credit PE/native implementations rejected independently of unchanged component hashes')
+
     native.write_bytes(b'old native archive without the process-budget producer')
     try:
         package.markers(native, package.NATIVE_MARKERS)

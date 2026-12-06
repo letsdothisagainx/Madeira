@@ -6,6 +6,7 @@ replace DynamicBuffer's production FIFO, retirement, registry or locking code.
 Queue completion is supplied explicitly; Metal execution/footprint still need
 the iPhone. A popped Rc is never reported as physical memory recovered here.
 """
+import argparse
 import importlib.util
 import hashlib
 import ctypes
@@ -71,11 +72,17 @@ MemoryPressureSnapshot memoryPressureSnapshot(bool=false) {return g_pressure; }
 '''
 
 
-def prelude():
+def prelude(real_snapshot=False):
     source=(ROOT/"build/dxmt-ios/memory_pressure.hpp").read_text()
     start=source.index("struct MemoryPressureDecision")
     end=source.index("namespace memory_pressure_detail",start)
-    return PRELUDE.replace("/* ACTUAL_MEMORY_PRESSURE_CONTROLLER */",source[start:end])
+    text=PRELUDE.replace("/* ACTUAL_MEMORY_PRESSURE_CONTROLLER */",source[start:end])
+    if real_snapshot:
+        begin=PRELUDE.index("struct MemoryPressureSnapshot {")
+        finish=PRELUDE.index("MemoryPressureSnapshot g_pressure",begin)
+        actual=source[source.index("struct MemoryPressureSnapshot {"):start]
+        text=text.replace(PRELUDE[begin:finish],actual)
+    return text
 
 
 COUNTERS = r'''
@@ -879,6 +886,142 @@ int main() {
 '''
 
 
+
+CONSTRAINED_CREDIT_MAIN = r'''
+int main() {
+  using namespace dxmt;
+  constexpr uint64_t MiB=uint64_t{1}<<20;
+  auto exercise=[&](bool reverse,unsigned training,bool constrained) {
+    constexpr uint64_t cap=4*MiB;
+    static uint64_t next_domain=0x98d0;
+    const uint64_t domain=next_domain++;
+    g_pressure.valid=true;
+    g_pressure.reserve=768*MiB;
+    g_pressure.available=(constrained?300:1536)*MiB;
+    g_pressure.footprint=(uint64_t{6}<<30)-g_pressure.available;
+    g_pressure.limit=g_pressure.footprint+g_pressure.available;
+    ++g_pressure.sampled_ns;
+    uint64_t hits=0,misses=0,allocations=0,regrets=0;
+    {
+      Buffer first(MiB),second(4096);
+      first.current()->data[0]=0xa5;second.current()->data[0]=0xb6;
+      Rc<DynamicBuffer> a,b;
+      if(reverse) {b=new DynamicBuffer(&second,{},domain);a=new DynamicBuffer(&first,{},domain);}
+      else {a=new DynamicBuffer(&first,{},domain);b=new DynamicBuffer(&second,{},domain);}
+      auto rename=[&](DynamicBuffer *dynamic,Buffer &buffer,uint64_t coherent,uint8_t sentinel) {
+        bool minted=true;
+        auto name=dynamic->allocate(coherent,&minted);
+        if(!minted) require(name->data[0]==sentinel,"reuse changed initialized contents");
+        name->data[0]=sentinel;
+        dynamic->updateImmediateName(coherent+1,std::move(name),0,false);
+        auto old=buffer.rename(dynamic->immediateName());old=nullptr;
+        return minted;
+      };
+      // One coherent training epoch, ordinary completion, no OOM/forced drain.
+      for(unsigned i=0;i<training;i++)rename(a.ptr(),first,0,0xa5);
+      DynamicBuffer::TrimCompletedForQueue(domain,3,false);
+      auto &registry=dynamicRegistryState();
+      require(registry.pressure_decision.valid&&!registry.pressure_decision.critical,
+              "training did not use actual noncritical pressure controller");
+      require(registry.pressure_decision.warm_cache_budget==(constrained?cap:96*MiB),
+              "real controller selected wrong constrained/unconstrained budget");
+      if(constrained&&training==3) {
+        require(a->fifo.size()==3,"training failed to retain three actual names");
+#ifdef EXPECT_EXCESS_CREDIT
+        require(a->cache_credit_bytes_==cap,"frozen baseline no longer over-reserves a fourth name");
+#else
+        require(a->cache_credit_bytes_==3*MiB,"three owned names reserved an absent fourth name");
+#endif
+      }
+      const uint64_t before_alloc=backing.allocated,before_regret=g_trim_regret;
+      for(unsigned frame=0;frame<16;frame++) {
+        ++g_pressure.sampled_ns;
+        const uint64_t coherent=8*(frame+1);
+        rename(a.ptr(),first,coherent,0xa5);
+        for(unsigned draw=0;draw<2;draw++) {
+          bool minted=rename(b.ptr(),second,coherent,0xb6);
+          if(frame>=2) {hits+=!minted;misses+=minted;}
+        }
+        DynamicBuffer::TrimCompletedForQueue(domain,coherent+3,false);
+      }
+      allocations=backing.allocated-before_alloc;regrets=g_trim_regret-before_regret;
+      uint64_t cached=0;
+      for(auto *dynamic:{a.ptr(),b.ptr()})
+        for(auto &entry:dynamic->fifo) {
+          require(entry.will_free_at<=16*8+3,"test counted unfinished work as complete");
+          cached+=entry.allocation->census_bytes_;
+        }
+      const uint64_t credit=registry.warm_cache_credit;
+      std::cout<<(constrained?"constrained":"unconstrained")<<" registry-order="<<(reverse?"BA":"AB")
+               <<" training="<<training<<" A-credit="<<a->cache_credit_bytes_<<" B-credit="<<b->cache_credit_bytes_
+               <<" hits="<<hits<<" misses="<<misses<<" allocations="<<allocations<<" regret="<<regrets
+               <<" cached="<<cached<<" total-credit="<<credit<<'\n';
+      require(cached<=(constrained?cap:96*MiB),"actual retained cache exceeded unchanged global cap");
+      require(credit==a->cache_credit_bytes_+b->cache_credit_bytes_,"registry credit ownership is imbalanced");
+      if(constrained&&training==3) {
+#ifdef EXPECT_EXCESS_CREDIT
+        require(a->cache_credit_bytes_==cap&&b->cache_credit_bytes_==0&&hits==0&&misses==28&&allocations==32&&regrets==15,
+                "frozen baseline failed to reproduce exact constrained starvation");
+#else
+        require(a->cache_credit_bytes_==3*MiB&&b->cache_credit_bytes_==8192&&hits==28&&misses==0&&allocations==2&&regrets==0&&cached==3153920,
+                "constrained FIFO-owned credit failed exact reuse/budget regression");
+#endif
+      } else {
+        require(hits==28&&misses==0,"single-demand/unconstrained reuse control regressed");
+        if(constrained)require(a->cache_credit_bytes_==MiB&&b->cache_credit_bytes_==8192&&allocations==3&&regrets==1,
+                               "single-demand allocation/credit control changed");
+        else require(a->cache_credit_bytes_==cap&&b->cache_credit_bytes_==8192&&allocations==2&&regrets==0,
+                     "unconstrained rounded warm-credit behavior changed");
+      }
+      require(first.current()->data[0]==0xa5&&second.current()->data[0]==0xb6,"current contents changed");
+    }
+    require(dynamicRegistryState().warm_cache_credit==0&&backing.bytes==0&&backing.allocated==backing.destroyed,
+            "resource destruction leaked backing or credit");
+  };
+  for(bool reverse:{false,true}) {
+    exercise(reverse,3,true);
+    exercise(reverse,1,true);
+    exercise(reverse,3,false);
+  }
+  {
+    // Defensive cost-zero path: no division, credit, or stale ownership.
+    g_pressure.available=300*MiB;g_pressure.reserve=768*MiB;++g_pressure.sampled_ns;
+    Buffer zero(0);Rc<DynamicBuffer> dynamic=new DynamicBuffer(&zero,{},0x98df);
+    for(unsigned i=0;i<2;i++) {
+      auto allocation=dynamic->allocate(0);
+      dynamic->updateImmediateName(1,std::move(allocation),0,false);
+      auto old=zero.rename(dynamic->immediateName());old=nullptr;
+    }
+    DynamicBuffer::TrimCompletedForQueue(0x98df,3,false);
+    require(dynamic->allocationCostLocked()==0&&dynamic->cache_credit_bytes_==0,
+            "zero-cost guard granted credit or divided by zero");
+  }
+  require(backing.bytes==0&&backing.allocated==backing.destroyed&&dynamicRegistryState().warm_cache_credit==0,
+          "zero-cost guard left ownership or credit");
+  std::cout<<"PASS actual DynamicBuffer + actual snapshot/controller: constrained fairness, both registry orders, single-demand and unchanged unconstrained controls; no physical-memory claim\n";
+}
+'''
+
+
+def frozen_constrained_credit(source):
+    fixture=ROOT/'tests/host/fixtures/dxmt-constrained-credit-92d958.cpp'
+    text=fixture.read_text()
+    signature='void\nDynamicBuffer::updateLeaseLocked('
+    old=function_body(text,signature)+'\n'
+    assert hashlib.sha256(old.encode()).hexdigest()=='2c1de2754f08f9a90cde08004fa227e2d3bcbad1dbcb1a4e461d8bb701ead760', 'frozen credit method changed'
+    return source.replace(function_body(source,signature),old.rstrip(),1)
+
+
+def constrained_credit_checks(directory,header,source):
+    before=compile_and_run(directory,'constrained-credit-before',header,frozen_constrained_credit(source),
+                           '#define EXPECT_EXCESS_CREDIT\n'+CONSTRAINED_CREDIT_MAIN,real_snapshot=True)
+    assert before.returncode==0,before.stdout+before.stderr
+    print('FROZEN 92d958 BASELINE:\n'+before.stdout.strip())
+    after=compile_and_run(directory,'constrained-credit-after',header,source,CONSTRAINED_CREDIT_MAIN,real_snapshot=True)
+    assert after.returncode==0,after.stdout+after.stderr
+    print('CANDIDATE:\n'+after.stdout.strip())
+
+
 def function_body(source, signature):
     start=source.index(signature)
     opening=source.index("{",start)
@@ -1063,10 +1206,10 @@ def compile_placed(directory, name, source):
     return subprocess.run([str(exe)], text=True, capture_output=True, timeout=30)
 
 
-def compile_and_run(directory, name, header, implementation, main):
+def compile_and_run(directory, name, header, implementation, main, real_snapshot=False):
     cpp = directory / (name + ".cpp")
     exe = directory / name
-    cpp.write_text(prelude() + census_types() + COUNTERS + dynamic_header(header)
+    cpp.write_text(prelude(real_snapshot) + census_types() + COUNTERS + dynamic_header(header)
                    + dynamic_methods(implementation) + queue_domain_fixture() + main)
     subprocess.run(["g++", "-std=c++20", "-O1", "-g", "-pthread",
                     "-fsanitize=address,undefined", "-fno-omit-frame-pointer",
@@ -1331,6 +1474,10 @@ def queue_domain_fixture():
 
 
 def main():
+    parser=argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--normal-only',action='store_true',help='Exclude deliberate protection-fault and old use-after-free fixtures')
+    parser.add_argument('--constrained-credit-only',action='store_true',help='Run production constrained-credit regression and controls only')
+    options=parser.parse_args()
     spec = importlib.util.spec_from_file_location("dynamic_stage", ROOT / "tools/build/stage-dxmt-dynamic-memory.py")
     stage = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(stage)
@@ -1342,7 +1489,9 @@ def main():
     new_buffer = stage.STAGES["src/dxmt/dxmt_buffer.cpp"](old_buffer)
     with tempfile.TemporaryDirectory(prefix="dxmt-dynamic-memory-") as directory:
         directory = Path(directory)
-        if sys.platform=="linux":
+        constrained_credit_checks(directory,new_h,new_c)
+        if options.constrained_credit_only: return
+        if sys.platform=="linux" and not options.normal_only:
             # Dedicated ELF sections isolate the real owner/credit storage from
             # unrelated globals. Mach-O hosts still run every ownership/cache
             # test below; this page-protection fixture needs ELF start/stop symbols.
@@ -1358,7 +1507,8 @@ def main():
             assert policy(image_writable)==policy(image_after),image_writable.stdout+image_after.stdout
             print("PASS writable old globals and RX owner/heap state preserve identical credit, live backing, trim totals and report counts")
         else:
-            print("SKIP protected registry image pages: ELF-only fixture; ownership/cache tests remain enabled")
+            print("SKIP historical protection-fault fixtures: normal-only" if options.normal_only else
+                  "SKIP protected registry image pages: ELF-only fixture; ownership/cache tests remain enabled")
         lifecycle=compile_and_run(directory,"registry-owner-lifetime",new_h,
                                   tracked_registry_source(new_c),REGISTRY_LIFETIME_MAIN)
         assert lifecycle.returncode==0,lifecycle.stdout+lifecycle.stderr
@@ -1418,10 +1568,11 @@ def main():
         batch=compile_and_run(directory,"after-mid-batch",new_h,new_c,MID_BATCH_PRESSURE_MAIN)
         assert batch.returncode==0,batch.stdout+batch.stderr
         print(batch.stdout.strip())
-        placed_before=compile_placed(directory,"placed-before",old_buffer)
-        assert placed_before.returncode != 0, "old placed-buffer release order unexpectedly passed"
-        assert "heap-use-after-free" in placed_before.stderr or "CPU-placed backing" in placed_before.stderr, placed_before.stderr
-        print("BEFORE reproduced: native release reads already freed CPU-placed backing")
+        if not options.normal_only:
+            placed_before=compile_placed(directory,"placed-before",old_buffer)
+            assert placed_before.returncode != 0, "old placed-buffer release order unexpectedly passed"
+            assert "heap-use-after-free" in placed_before.stderr or "CPU-placed backing" in placed_before.stderr, placed_before.stderr
+            print("BEFORE reproduced: native release reads already freed CPU-placed backing")
         placed_after=compile_placed(directory,"placed-after",new_buffer)
         assert placed_after.returncode == 0, placed_after.stdout + placed_after.stderr
         print(placed_after.stdout.strip())

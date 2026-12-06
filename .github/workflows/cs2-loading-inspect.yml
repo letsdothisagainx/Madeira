@@ -116,6 +116,18 @@ jobs:
           python3 tests/host/check-jit-alias-write-fault.py --compile-only
       - name: Replay successful copy progress during ordinary discovery work
         run: python3 tests/host/check-stuck-store-scheduling.py --discovery-normal-only
+  dynamic-cache-credit:
+    strategy:
+      matrix:
+        runner: [ubuntu-24.04, "${{ inputs.macos_runner || 'xcode-27' }}"]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Fetch only source headers for owned cache fixtures
+        run: git submodule update --init --depth 1 dxmt
+      - name: Production cache-credit, pressure, completion and ownership checks
+        run: python3 tests/host/check-dxmt-dynamic-memory.py --normal-only
   official-images:
     if: github.event_name != 'workflow_dispatch' || inputs.inspect_official_images
     runs-on: ubuntu-latest
