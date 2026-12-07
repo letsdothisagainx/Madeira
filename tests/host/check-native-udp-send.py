@@ -47,6 +47,7 @@ typedef int32_t NTSTATUS;typedef int BOOL;typedef unsigned char BYTE;typedef uin
 typedef struct { void *Peb; struct { void *UniqueProcess, *UniqueThread; } ClientId; } TEB;
 static TEB teb={(void*)0x12340000,{(void*)100,(void*)104}};
 static TEB *NtCurrentTeb(void){return &teb;}
+unsigned long long ios_thread_process_try_observation_lease(void *owner,unsigned pid){(void)owner;(void)pid;return 0;}
 static int checked_getsockopt(int fd,int level,int option,void *value,socklen_t *size){assert(option!=SO_ERROR);return getsockopt(fd,level,option,value,size);}
 #define getsockopt checked_getsockopt
 #include "socket_error_context.h"

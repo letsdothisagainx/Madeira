@@ -17,11 +17,7 @@
 #define IOS_SOCKET_ERROR_FD_LIMIT 2
 
 #ifdef WINE_IOS
-#ifdef __APPLE__
-extern unsigned long long ios_thread_process_try_observation_lease(void *, unsigned) __attribute__((weak_import));
-#else
-extern unsigned long long ios_thread_process_try_observation_lease(void *, unsigned) __attribute__((weak));
-#endif
+extern unsigned long long ios_thread_process_try_observation_lease(void *, unsigned);
 static const char *ios_socket_ipv4_class( uint32_t address )
 {
     uint32_t a = ntohl(address);
@@ -250,8 +246,7 @@ static void ios_socket_io_context( int fd, const struct msghdr *message, int fla
 #endif
     if (validation) strcpy(error_text,"not-called");
     else snprintf(error_text,sizeof(error_text),"%d",native_error);
-    if (ios_thread_process_try_observation_lease)
-        lease = ios_thread_process_try_observation_lease((void *)owner,pid);
+    lease = ios_thread_process_try_observation_lease((void *)owner,pid);
     dprintf(2,"%s pid=%04x tid=%04x owner=%p lease=%llu lease-known=%u op=%s api=%s fd=%d "
               "family=%u socket-type=%d flags=%#x destination-class=%s bind-class=%s "
               "address-length=%u scope=%u ip-bound-if=%d ipv6-bound-if=%d dont-route=%d "

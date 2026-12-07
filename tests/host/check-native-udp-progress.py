@@ -36,6 +36,7 @@ typedef uintptr_t ULONG_PTR;
 typedef struct {void *Peb;struct {void *UniqueProcess,*UniqueThread;} ClientId;} TEB;
 static _Thread_local TEB teb;
 static TEB* NtCurrentTeb(void){return &teb;}
+unsigned long long ios_thread_process_try_observation_lease(void *owner,unsigned pid){(void)owner;(void)pid;return 0;}
 static _Atomic unsigned option_calls,clock_calls,lock_calls,logs;
 static _Thread_local unsigned held;
 static char records[128][512];
