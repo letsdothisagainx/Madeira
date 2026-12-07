@@ -113,7 +113,12 @@ def stage_source(text, header):
         '                sizeof(struct iovec)) return STATUS_INVALID_PARAMETER;\n'
         '    async_size = offsetof( struct async_send_ioctl, iov[count] ) + address_size;')
     producer = producer.replace(borrowed,
-        '    ios_socket_capture_send_destination( async, addr, addr_len, address_size );')
+        '    capture_status = ios_socket_capture_send_destination( async, addr, addr_len, address_size );\n'
+        '    if (capture_status)\n'
+        '    {\n'
+        '        release_fileio( &async->io );\n'
+        '        return capture_status;\n'
+        '    }')
     text = text[:begin] + producer + text[finish:]
     begin = text.index('static BOOL async_send_proc(')
     finish = text.index('\n}', begin) + 2

@@ -56,13 +56,20 @@ static NTSTATUS ios_socket_send_address_size( int fd, const struct WS_sockaddr *
 
 /* A separate compiled body makes package inspection verify the actual copy,
  * rather than treating the policy string as proof of changed behavior. */
-static void __attribute__((noinline)) ios_socket_capture_send_destination(
+static NTSTATUS __attribute__((noinline)) ios_socket_capture_send_destination(
     struct async_send_ioctl *operation, const struct WS_sockaddr *address,
     unsigned int length, size_t size )
 {
     void *owned = (char *)operation + offsetof(struct async_send_ioctl, iov[operation->count]);
+    if (size)
+    {
+        memcpy( owned, address, size );
+        /* A caller racing its own input can change the family after sizing.
+         * Never publish metadata whose converter needs uncaptured bytes. */
+        if (ios_socket_send_address_bytes(owned) > size) return STATUS_ACCESS_VIOLATION;
+    }
     operation->addr = size ? owned : NULL;
     operation->addr_len = size ? length : 0;
-    if (size) memcpy( owned, address, size );
+    return STATUS_SUCCESS;
 }
 #endif

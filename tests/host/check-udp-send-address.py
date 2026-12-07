@@ -42,9 +42,12 @@ struct async_fileio {HANDLE handle;};
 static int afd_is_wow64_caller(void){return 0;}
 static void *afd_guest_ptr(uint64_t p){return (void *)(uintptr_t)p;}
 static unsigned allocations,releases;
+static struct WS_sockaddr *change_family_at_allocation;
 static struct async_fileio *alloc_fileio(unsigned int bytes,void *callback,HANDLE handle){
  (void)callback;struct async_fileio *p=malloc(bytes);assert(p);memset(p,0xcc,bytes);
- p->handle=handle;allocations++;return p;
+ p->handle=handle;allocations++;
+ if(change_family_at_allocation){change_family_at_allocation->sa_family=WS_AF_INET6;change_family_at_allocation=NULL;}
+ return p;
 }
 static void release_fileio(struct async_fileio *p){releases++;free(p);}
 struct endpoint {int fd;unsigned generation,active;};
@@ -150,6 +153,11 @@ static void metadata(void){
  unsigned before=allocations;
  assert(sock_ioctl_send(&life,NULL,NULL,NULL,&io,life.fd,&buffers,1,(void *)&copy,sizeof(copy),0,0)==STATUS_INVALID_HANDLE);
  assert(allocations==before&&!queued);
+ life.fd=socket(AF_INET,SOCK_DGRAM,0);assert(life.fd>=0);
+ copy.sin6_family=WS_AF_INET;
+ change_family_at_allocation=(void *)&copy;before=allocations;
+ assert(sock_ioctl_send(&life,NULL,NULL,NULL,&io,life.fd,&buffers,1,(void *)&copy,sizeof(struct WS_sockaddr_in),0,0)==STATUS_ACCESS_VIOLATION);
+ assert(allocations==before+1&&allocations==releases&&!queued&&!change_family_at_allocation);close(life.fd);
  /* Streams ignore the destination. The short owned fixture is valid memory;
   * no protected-pointer or fault experiment is involved. */
  int pair[2];assert(!socketpair(AF_UNIX,SOCK_STREAM,0,pair));life=(struct endpoint){pair[0],9,1};
