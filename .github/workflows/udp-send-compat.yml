@@ -56,6 +56,9 @@ jobs:
           CC: clang
         run: |
           python3 tests/host/check-native-udp-send.py
+          python3 tests/host/check-udp-send-address.py
+          python3 tests/host/check-socket-destination-code.py
+          python3 tests/host/check-ios-network-package.py
           python3 tests/host/check-native-udp-recv.py
           python3 tests/host/check-native-udp-progress.py
           python3 tests/host/check-ios-socket-control.py

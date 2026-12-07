@@ -57,6 +57,8 @@ jobs:
           python3 tests/host/check-wow-common-child-cleanup.py
           python3 tests/host/check-process-machine-selection.py
           python3 tests/host/check-process-socket-registry.py
+          python3 tests/host/check-udp-send-address.py
+          python3 tests/host/check-socket-destination-code.py
           python3 tests/host/check-first-process-exiting.py
           python3 tests/host/check-launch-exit-containment.py
           python3 tests/host/check-registration-program-behavior.py

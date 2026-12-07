@@ -63,7 +63,11 @@ EXTRA_SOURCES = {
                 'tools/build/stage-registration-evidence.py',
                 'build/ntdll-unix/env_ios.c',
                 'build/ntdll-unix/loader_ios.c',
-                'tools/build/stage-loader-thread-cleanup.py'),
+                'tools/build/stage-loader-thread-cleanup.py',
+                'build/ntdll-unix/socket_send_address.h',
+                'build/ntdll-unix/socket_error_context.h',
+                'tools/build/stage-ios-socket-errors.py',
+                'wine/dlls/ntdll/unix/socket.c'),
 }
 
 

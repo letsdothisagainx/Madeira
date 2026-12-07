@@ -89,6 +89,42 @@ def stage_source(text, header):
         '            ios_socket_send_invalid_destination( fd, &hdr, async->unix_flags );\n'
         '            return STATUS_INVALID_ADDRESS;\n'
         '        }\n' + DESTINATION)
+    # The request must capture its destination before send_socket can queue
+    # it. Keep the pinned producer intact and fail closed on layout changes.
+    structure_end = '    struct iovec iov[1];\n};\n\nstruct async_transmit_ioctl'
+    if text.count(structure_end) != 1:
+        raise ValueError('native send request layout changed')
+    text = text.replace(structure_end,
+        '    struct iovec iov[1];\n};\n\n#include "' +
+        str(header.with_name('socket_send_address.h')) + '"\n\nstruct async_transmit_ioctl')
+    begin = text.index('static NTSTATUS sock_ioctl_send(')
+    finish = text.index('\n}', begin) + 2
+    producer = text[begin:finish]
+    allocation = '    async_size = offsetof( struct async_send_ioctl, iov[count] );'
+    borrowed = '    async->addr = addr;\n    async->addr_len = addr_len;'
+    if producer.count(allocation) != 1 or producer.count(borrowed) != 1:
+        raise ValueError('native send destination submission changed')
+    producer = producer.replace('    DWORD async_size;',
+        '    DWORD async_size;\n    size_t address_size;\n    NTSTATUS capture_status;')
+    producer = producer.replace(allocation,
+        '    capture_status = ios_socket_send_address_size( fd, addr, addr_len, &address_size );\n'
+        '    if (capture_status) return capture_status;\n'
+        '    if (count > (UINT32_MAX - offsetof(struct async_send_ioctl, iov[0]) - address_size) /\n'
+        '                sizeof(struct iovec)) return STATUS_INVALID_PARAMETER;\n'
+        '    async_size = offsetof( struct async_send_ioctl, iov[count] ) + address_size;')
+    producer = producer.replace(borrowed,
+        '    ios_socket_capture_send_destination( async, addr, addr_len, address_size );')
+    text = text[:begin] + producer + text[finish:]
+    begin = text.index('static BOOL async_send_proc(')
+    finish = text.index('\n}', begin) + 2
+    callback = text[begin:finish]
+    failure = '            return TRUE;'
+    complete = '    *info = async->sent_len;'
+    if callback.count(failure) != 1 or callback.count(complete) != 1:
+        raise ValueError('native deferred send cleanup boundary changed')
+    callback = callback.replace(failure, '            goto complete;')
+    callback = callback.replace(complete, 'complete:\n' + complete)
+    text = text[:begin] + callback + text[finish:]
     return text.replace(INCLUDE, INCLUDE + '\n#include "' + str(header) + '"')
 
 

@@ -17,6 +17,11 @@
 #define IOS_SOCKET_ERROR_FD_LIMIT 2
 
 #ifdef WINE_IOS
+#ifdef __APPLE__
+extern unsigned long long ios_thread_process_try_observation_lease(void *, unsigned) __attribute__((weak_import));
+#else
+extern unsigned long long ios_thread_process_try_observation_lease(void *, unsigned) __attribute__((weak));
+#endif
 static const char *ios_socket_ipv4_class( uint32_t address )
 {
     uint32_t a = ntohl(address);
@@ -188,6 +193,7 @@ static void ios_socket_io_context( int fd, const struct msghdr *message, int fla
     socklen_t destination_size = message->msg_namelen;
     unsigned pid = 0, tid = 0, i, j, owner_slot = IOS_SOCKET_ERROR_OWNERS, fd_slot = IOS_SOCKET_ERROR_FDS, scope = 0;
     int saved_errno = errno, type, ipv4_bound = -1, ipv6_bound = -1, dont_route = -1;
+    unsigned long long lease = 0;
     char error_text[24];
     const void *owner = NULL;
     TEB *teb = NtCurrentTeb();
@@ -244,18 +250,21 @@ static void ios_socket_io_context( int fd, const struct msghdr *message, int fla
 #endif
     if (validation) strcpy(error_text,"not-called");
     else snprintf(error_text,sizeof(error_text),"%d",native_error);
-    dprintf(2,"%s pid=%04x tid=%04x op=%s api=%s fd=%d "
+    if (ios_thread_process_try_observation_lease)
+        lease = ios_thread_process_try_observation_lease((void *)owner,pid);
+    dprintf(2,"%s pid=%04x tid=%04x owner=%p lease=%llu lease-known=%u op=%s api=%s fd=%d "
               "family=%u socket-type=%d flags=%#x destination-class=%s bind-class=%s "
               "address-length=%u scope=%u ip-bound-if=%d ipv6-bound-if=%d dont-route=%d "
-              "errno=%s ntstatus=%08x anticipated-wsa=%s so-error=unread-destructive\n",
+              "errno=%s ntstatus=%08x anticipated-wsa=%s destination-origin=%s so-error=unread-destructive\n",
             receive ? "[udp-recv-failure-v1]" : "[udp-send-failure-v1]",
-            pid,tid,validation ? "validation" : receive ? "recvmsg" : "sendmsg",
+            pid,tid,owner,lease,lease != 0,validation ? "validation" : receive ? "recvmsg" : "sendmsg",
             receive ? "AFD_RECVMSG" : "AFD_SENDMSG",fd,
             destination ? (unsigned)destination->sa_family : 0,type,flags,
             ios_socket_address_class(destination,destination_size),
             ios_socket_address_class((struct sockaddr *)&local,local_size),
             (unsigned)destination_size,scope,ipv4_bound,ipv6_bound,dont_route,error_text,status,
-            validation ? "10049" : native_error == EHOSTUNREACH ? "10065" : "not-derived");
+            validation ? "10049" : native_error == EHOSTUNREACH ? "10065" : "not-derived",
+            message->msg_name ? "afd-submission-owned-v1" : "native-peer-query");
     goto out;
 unlock:
     pthread_mutex_unlock(&lock);

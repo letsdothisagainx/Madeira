@@ -125,6 +125,8 @@ cases = {
     'ios-route-provider': ('tools/build/stage-ios-route-table.py', {'ipa'}),
     'ios-route-wrapper': ('build/ntdll-unix/nsi_ip_ios.c', {'ipa'}),
     'ios-socket-context': ('build/ntdll-unix/socket_error_context.h', {'ipa'}),
+    'ios-socket-send-destination': ('build/ntdll-unix/socket_send_address.h', {'ipa'}),
+    'ios-socket-send-code': ('tools/check-socket-destination-code.py', {'ipa'}),
     'ios-swap-decommit': ('build/ntdll-unix/virtual_ios.c', {'ipa'}),
     'ios-read-observer-owner': ('build/ntdll-unix/js_read_trace.h', {'ipa'}),
     'ios-pread-observer': ('build/ntdll-unix/pread_observation.h', {'ipa'}),

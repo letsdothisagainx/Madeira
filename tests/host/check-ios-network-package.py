@@ -19,10 +19,10 @@ with tempfile.TemporaryDirectory(prefix='madeira-network-package-') as temporary
     native.write_bytes(original)
     with zipfile.ZipFile(ipa, 'w', compression=zipfile.ZIP_DEFLATED) as archive:
         archive.writestr(package.ENTRY, original)
-    package.check(native, ipa)
+    package.check(native, ipa, code_required=False)
     def rejected():
         try:
-            package.check(native, ipa)
+            package.check(native, ipa, code_required=False)
         except AssertionError:
             return
         raise AssertionError('stale native fixture passed actual network gate')
