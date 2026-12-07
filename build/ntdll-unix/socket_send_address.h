@@ -9,6 +9,8 @@
 static const char madeira_socket_send_address_policy[] __attribute__((used)) =
     "MadeiraSocketDestination:submission-owned-v1";
 
+static NTSTATUS sock_errno_to_status( int error );
+
 static NTSTATUS ios_socket_send_address_size( int fd, const struct WS_sockaddr *address,
                                              unsigned int length, size_t *size )
 {
@@ -21,7 +23,8 @@ static NTSTATUS ios_socket_send_address_size( int fd, const struct WS_sockaddr *
     if (!address) return STATUS_SUCCESS;
     /* SendTo ignores the destination on streams, including an unusable name.
      * Do not introduce an input dereference that the original path avoided. */
-    getsockopt( fd, SOL_SOCKET, SO_TYPE, &type, &type_size );
+    if (getsockopt( fd, SOL_SOCKET, SO_TYPE, &type, &type_size ))
+        return sock_errno_to_status( errno );
     if (type == SOCK_STREAM) return STATUS_SUCCESS;
     if (length < sizeof(family) || length > INT_MAX) return STATUS_ACCESS_VIOLATION;
     memcpy( &family, address, sizeof(family) );

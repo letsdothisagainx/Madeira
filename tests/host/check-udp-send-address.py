@@ -135,6 +135,9 @@ static void metadata(void){
   assert(allocations==before&&!queued);}
  assert(sock_ioctl_send(&life,NULL,NULL,NULL,&io,life.fd,&buffers,UINT32_MAX,(void *)&copy,sizeof(copy),0,0)==STATUS_INVALID_PARAMETER);
  assert(!queued);close(life.fd);
+ unsigned before=allocations;
+ assert(sock_ioctl_send(&life,NULL,NULL,NULL,&io,life.fd,&buffers,1,(void *)&copy,sizeof(copy),0,0)==STATUS_INVALID_HANDLE);
+ assert(allocations==before&&!queued);
  /* Streams ignore the destination. The short owned fixture is valid memory;
   * no protected-pointer or fault experiment is involved. */
  int pair[2];assert(!socketpair(AF_UNIX,SOCK_STREAM,0,pair));life=(struct endpoint){pair[0],9,1};
