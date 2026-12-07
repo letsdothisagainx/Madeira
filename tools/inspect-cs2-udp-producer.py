@@ -36,7 +36,7 @@ def main():
      for x in ins[max(0,pos-30):pos+5]:print(f' {x.address:#x} {x.bytes.hex()} {x.mnemonic} {x.op_str}',flush=True)
  print('matching-boundaries',matches,flush=True)
  # Read only the identity-matched caller and its direct address helper(s).
- ranges=[(0xcbb20,0xcc03f)]
+ ranges=[(0xcbb20,0xcc03f),(0x7a060,0x7a1e0),(0x7a1e0,0x7a430)]
  for begin,end in list(ranges):
   for i in md.disasm(pe.get_data(begin,end-begin),begin):
    if i.mnemonic=='call' and i.operands[0].type==capstone.x86.X86_OP_IMM:
@@ -46,4 +46,8 @@ def main():
  for i in md.disasm(pe.get_data(0xcbb20,0xcc03f-0xcbb20),0xcbb20):
   print(hex(i.address),i.mnemonic,i.op_str,flush=True)
  print('send-function-end',flush=True)
+ for begin,end in ranges[1:]:
+  print('address-helper-begin',hex(begin),flush=True)
+  for i in md.disasm(pe.get_data(begin,end-begin),begin):print(hex(i.address),i.mnemonic,i.op_str,flush=True)
+  print('address-helper-end',flush=True)
 if __name__=='__main__':main()
