@@ -130,6 +130,18 @@ static void metadata(void){
  /* Retirement cancels the actual callback. No send can acquire a successor's
   * endpoint through this retired handle in the ordinary server adapter. */
  life.active=0;complete(STATUS_CANCELLED,0);life.active=1;
+ /* Oversized valid input names retain the converter's original length
+  * interpretation, while continuation ownership copies only captured bytes. */
+ unsigned char extended[128];memset(extended,0xa5,sizeof(extended));memcpy(extended,&original,sizeof(original));
+ assert(sock_ioctl_send(&life,NULL,NULL,NULL,&io,life.fd,&buffers,1,(void *)extended,sizeof(extended),0,1)==STATUS_PENDING);
+ assert(queued->addr_len==sizeof(extended)&&ios_socket_send_address_bytes(queued->addr)==sizeof(original));
+ unsigned char next[sizeof(original)];memcpy(next,queued->addr,ios_socket_send_address_bytes(queued->addr));
+ assert(!memcmp(next,&original,sizeof(original)));life.active=0;complete(STATUS_CANCELLED,0);life.active=1;
+ ((struct WS_sockaddr *)extended)->sa_family=WS_AF_UNSPEC;
+ assert(sock_ioctl_send(&life,NULL,NULL,NULL,&io,life.fd,&buffers,1,(void *)extended,sizeof(struct WS_sockaddr_in6),0,1)==STATUS_PENDING);
+ assert(ios_socket_send_address_bytes(queued->addr)==2);
+ assert(sockaddr_to_unix(queued->addr,queued->addr_len,&converted)==sizeof(converted.in6));
+ life.active=0;complete(STATUS_CANCELLED,0);life.active=1;
  for(unsigned i=0;i<4;i++){unsigned lengths[]={0,1,27,UINT32_MAX};
   unsigned before=allocations;assert(sock_ioctl_send(&life,NULL,NULL,NULL,&io,life.fd,&buffers,1,(void *)&copy,lengths[i],0,0)==STATUS_ACCESS_VIOLATION);
   assert(allocations==before&&!queued);}

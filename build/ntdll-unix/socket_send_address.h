@@ -11,12 +11,30 @@ static const char madeira_socket_send_address_policy[] __attribute__((used)) =
 
 static NTSTATUS sock_errno_to_status( int error );
 
+static size_t ios_socket_send_address_bytes( const struct WS_sockaddr *address )
+{
+    unsigned short family;
+    if (!address) return 0;
+    memcpy( &family, address, sizeof(family) );
+    switch (family)
+    {
+    case WS_AF_INET: return sizeof(struct WS_sockaddr_in);
+    case WS_AF_INET6: return sizeof(struct WS_sockaddr_in6);
+#ifdef HAS_IPX
+    case WS_AF_IPX: return sizeof(struct WS_sockaddr_ipx);
+#endif
+#ifdef HAS_IRDA
+    case WS_AF_IRDA: return sizeof(SOCKADDR_IRDA);
+#endif
+    default: return sizeof(family);
+    }
+}
+
 static NTSTATUS ios_socket_send_address_size( int fd, const struct WS_sockaddr *address,
                                              unsigned int length, size_t *size )
 {
     int type = 0;
     socklen_t type_size = sizeof(type);
-    unsigned short family;
     size_t required;
 
     *size = 0;
@@ -26,23 +44,11 @@ static NTSTATUS ios_socket_send_address_size( int fd, const struct WS_sockaddr *
     if (getsockopt( fd, SOL_SOCKET, SO_TYPE, &type, &type_size ))
         return sock_errno_to_status( errno );
     if (type == SOCK_STREAM) return STATUS_SUCCESS;
-    if (length < sizeof(family) || length > INT_MAX) return STATUS_ACCESS_VIOLATION;
-    memcpy( &family, address, sizeof(family) );
-    switch (family)
-    {
-    case WS_AF_INET: required = sizeof(struct WS_sockaddr_in); break;
-    case WS_AF_INET6: required = sizeof(struct WS_sockaddr_in6); break;
-#ifdef HAS_IPX
-    case WS_AF_IPX: required = sizeof(struct WS_sockaddr_ipx); break;
-#endif
-#ifdef HAS_IRDA
-    case WS_AF_IRDA: required = sizeof(SOCKADDR_IRDA); break;
-#endif
+    if (length < sizeof(unsigned short) || length > INT_MAX) return STATUS_ACCESS_VIOLATION;
     /* AF_UNSPEC's length is interpreted by sockaddr_to_unix, but its address
      * bytes are not read. Unknown families likewise need only the family to
      * preserve the existing conversion failure. */
-    default: required = sizeof(family); break;
-    }
+    required = ios_socket_send_address_bytes(address);
     if (length < required) return STATUS_ACCESS_VIOLATION;
     *size = required;
     return STATUS_SUCCESS;

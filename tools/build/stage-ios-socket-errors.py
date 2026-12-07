@@ -125,6 +125,17 @@ def stage_source(text, header):
     callback = callback.replace(failure, '            goto complete;')
     callback = callback.replace(complete, 'complete:\n' + complete)
     text = text[:begin] + callback + text[finish:]
+    # A short-write continuation copies owned address bytes, not the caller's
+    # possibly oversized input length. Preserve that length's interpretation
+    # while avoiding an overread of the bounded snapshot (including AF_UNSPEC).
+    address_size = '            addr_size = max( 0, async->addr_len );'
+    address_copy = '                memcpy( p, async->addr, addr_size );\n                rem_async->addr = (const struct WS_sockaddr *)p;'
+    if text.count(address_size) != 1 or text.count(address_copy) != 1:
+        raise ValueError('native short-send destination ownership changed')
+    text = text.replace(address_size, '            addr_size = ios_socket_send_address_bytes( async->addr );')
+    text = text.replace(address_copy,
+        '                if (addr_size) memcpy( p, async->addr, addr_size );\n'
+        '                rem_async->addr = addr_size ? (const struct WS_sockaddr *)p : NULL;')
     return text.replace(INCLUDE, INCLUDE + '\n#include "' + str(header) + '"')
 
 
