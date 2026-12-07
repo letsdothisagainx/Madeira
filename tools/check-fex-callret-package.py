@@ -34,23 +34,43 @@ def inspect(data, require_policy=True):
  value,section=target.pop();rva,raw,rawsize,flags=sec[section-1];assert flags&0x60000000==0x60000000 and not flags&0x80000000
  end=min(v for _,v,s in entries if s==section and v>value);assert 32<=end-value<=16384 and end<=rawsize
  code=data[raw+value:raw+end];assert len(code)%4==0
- # A full scrub requires an internal backwards control-flow edge. Only a
- # short load/store-exclusive atomic retry is allowed in this noinline body.
- atomic_edges=0
- for off in range(0,len(code),4):
-  w=struct.unpack_from('<I',code,off)[0];bits=None
+ analysis=validate_code(code)
+ return {'imageSHA256':digest(data),'bytes':len(data),'initializerRVA':rva+value,'initializerBytes':len(code),'initializerSHA256':digest(code),**analysis}
+def validate_code(code):
+ words=[struct.unpack_from('<I',code,p)[0] for p in range(0,len(code),4)]
+ edges={};back=[]
+ for off,w in enumerate(words):
+  bits=None;unconditional=False
   if w&0xff000010==0x54000000:bits=(w>>5)&0x7ffff;shift=19
   elif w&0x7e000000==0x34000000:bits=(w>>5)&0x7ffff;shift=19
   elif w&0x7e000000==0x36000000:bits=(w>>5)&0x3fff;shift=14
-  elif w&0xfc000000==0x14000000:bits=w&0x3ffffff;shift=26
-  if bits is None:continue
-  delta=((bits^(1<<(shift-1)))-(1<<(shift-1)))*4;dest=off+delta
-  if delta<0 and 0<=dest<off:
-   window=[struct.unpack_from('<I',code,p)[0] for p in range(dest,off,4)]
-   exclusive=[x for x in window if x&0x3f000000==0x08000000]
-   assert len(window)<=8 and len(exclusive)>=2 and w&0x7e000000 in (0x34000000,0x36000000),'payload scan/backwards non-atomic branch in compiled initializer'
-   atomic_edges+=1
- return {'imageSHA256':digest(data),'bytes':len(data),'initializerRVA':rva+value,'initializerBytes':len(code),'initializerSHA256':digest(code),'backwardsEdges':'exclusive-atomic-only','atomicRetryEdges':atomic_edges}
+  elif w&0xfc000000==0x14000000:bits=w&0x3ffffff;shift=26;unconditional=True
+  terminal=(w&0xfffffc1f in (0xd65f0000,0xd61f0000)) # RET/BR, not a call
+  targets=[] if terminal or unconditional else [off+1]
+  if bits is not None:
+   delta=(bits^(1<<(shift-1)))-(1<<(shift-1));dest=off+delta
+   targets.append(dest)
+   if delta<0 and 0<=dest<off:back.append((off,dest))
+  edges[off]=[p for p in targets if 0<=p<len(words)]
+ def reaches(start,target):
+  pending=[start];seen=set()
+  while pending:
+   at=pending.pop()
+   if at==target:return True
+   if at in seen:continue
+   seen.add(at);pending.extend(edges[at])
+  return False
+ # A backward edge is not necessarily a loop: the compiler can place a cold
+ # block after its continuation. Reject actual reachable cycles, not layout.
+ atomic_edges=0;acyclic=0
+ for off,dest in back:
+  if not reaches(0,off) or not reaches(dest,off):acyclic+=1;continue
+  window=words[dest:off]
+  exclusive=[w for w in window if w&0x3f000000==0x08000000]
+  assert len(window)<=8 and len(exclusive)>=2 and words[off]&0x7e000000 in (0x34000000,0x36000000), 'payload scan/backwards non-atomic control-flow cycle in compiled initializer'
+  atomic_edges+=1
+ return {'backwardsEdges':'acyclic-or-exclusive-atomic-only','atomicRetryEdges':atomic_edges,'acyclicBackwardEdges':acyclic}
+
 def source_inputs(root):
  spec=importlib.util.spec_from_file_location('callret_stage',root/'tools/build/stage-fex-compat.py');m=importlib.util.module_from_spec(spec);spec.loader.exec_module(m)
  with tempfile.TemporaryDirectory() as tmp:

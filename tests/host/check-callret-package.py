@@ -16,3 +16,12 @@ for path in g['PATHS'].values():
  except AssertionError as e:assert 'symbols unavailable' in str(e)
  else:raise AssertionError('unbounded COFF symbol scan')
  print('PASS actual old '+path+': compiled full scan rejected independently of policy text; corrupt symbol bounds rejected')
+
+# Metadata-only instructions: an ordinary acyclic cold-block jump must pass.
+# entry B->8, RET at4, cold B->4 at8. No instruction is executed.
+acyclic=struct.pack('<III',0x14000002,0xd65f03c0,0x17ffffff)
+assert g['validate_code'](acyclic)['acyclicBackwardEdges']==1
+try:g['validate_code'](struct.pack('<II',0x91000400,0x54ffffe1))
+except AssertionError as e:assert 'control-flow cycle' in str(e)
+else:raise AssertionError('accepted an ordinary payload loop')
+print('PASS actual compiled-code gate: acyclic backward layout accepted, real non-atomic loop rejected; no machine code executed')
