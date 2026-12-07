@@ -311,7 +311,7 @@ def fex_cpu(data, backend):
         code_exports = (b'BTCpu64FlushInstructionCache', b'BTCpu64NotifyMemoryDirty', b'BTCpu64IosAddAliasMapping')
     # These live producer strings must reach both rebuilt CPUs and the final
     # IPA. They establish patch presence, not successful device guard arming.
-    for marker in (b'[fex-core-init-v1]', b'[fex-ir-pool-v1]', b'[fex-owner-allocator-v1]',
+    for marker in (b'policy=fresh-anon-no-scan-v1', b'[fex-core-init-v1]', b'[fex-ir-pool-v1]', b'[fex-owner-allocator-v1]',
                    b'[code-buffer-grow-v1]', b'WINE_IOS_FEX_CODE_GUARD_V1',
                    b'[code-buffer-reuse-v1]', b'policy=monotonic-v1', b'candidate_rip=0x',
                    b'lock=bounded-spin-park-v1', b'[compiler-scratch-pressure-v1]', b'policy=idle-scratch-v1', b'decoder-bound-v1', b'decoder-preclaim-bound-v1', b'policy=reuse-before-grow-v1', b'scope=cpu-image-lifetime', b'scope=compiler-pool-lifetime'):

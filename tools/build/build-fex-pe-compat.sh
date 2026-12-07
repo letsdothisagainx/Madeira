@@ -48,3 +48,6 @@ for backend, relative in (('wow64', 'aarch64-windows/xtajit.dll'), ('arm64ec', '
         path.write_bytes(data + bytes(size - len(data)))
     print(f'PASS rebuilt {backend} FEX CPU allocator/startup/arena contract')
 PY
+if [[ "$backend" == both ]]; then
+  python3 "$ROOT/tools/check-fex-callret-package.py" --root "$ROOT/app/Madeira" --write --transaction "$state"
+fi

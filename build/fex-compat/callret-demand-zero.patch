@@ -1,0 +1,69 @@
+--- a/Source/Windows/Common/CallRetStack.h
++++ b/Source/Windows/Common/CallRetStack.h
+@@ -77,6 +77,9 @@
+ }
+ #endif
+ 
++#ifdef FEX_IOS_HOST
++__attribute__((noinline))
++#endif
+ bool InitializeThread(FEXCore::Core::InternalThreadState* Thread) {
+ #ifdef FEX_IOS_HOST
+   unsigned InjectTarget = 0;
+@@ -172,19 +175,19 @@
+     return false;
+   }
+ 
+-  /* iOS-Madeira: VirtualAlloc(MEM_COMMIT) on a previously-MEM_RESERVE'd
+-   * PAGE_NOACCESS region might not zero-initialize the pages on iOS. The
+-   * dispatcher uses callret_sp to BLR via stored values; uninit content
+-   * (e.g. 0x55 poison from prior wine activity) would BLR to garbage.
+-   * ml362: the unconditional memset committed the full 16MB as private-dirty
+-   * per thread (~670MB at 40 threads, ml361 [phys-map] showed these regions
+-   * fully dirty). ZeroScrub keeps the zero guarantee but only dirties pages
+-   * that actually hold stale bytes; the stale count is the probe for whether
+-   * wine's commit really hands back nonzero pages. */
+-#ifdef FEX_IOS_HOST
+-  {
+-    size_t Stale = FEXCore::Allocator::ZeroScrub(Thread->CallRetStackBase, FEXCore::Core::InternalThreadState::CALLRET_STACK_SIZE);
+-    LogMan::Msg::EFmt("[callret] zero-scrub rev=ml362 stale=0x{:x}", Stale);
++  /* Fresh iOS VirtualAlloc2(MEM_RESERVE, PAGE_NOACCESS) installs a new
++   * MAP_PRIVATE|MAP_ANON|MAP_FIXED mapping in the owned FEX arena. The later
++   * MEM_COMMIT only changes protection; this range is excluded from external
++   * backing/aliases. Darwin guarantees demand-zero even at a reused address.
++   * Reading 8 MiB to check that guarantee needlessly faults in zero pages.
++   * This initializer NEVER adopts an existing/live view. Keep ZeroScrub for
++   * its other callers; reset still decommits/recommits the FULL body. */
++#ifdef FEX_IOS_HOST
++  if (ThisCall <= 4 || (ThisCall & 255) == 0) {
++    LogMan::Msg::EFmt("[callret-init-v1] policy=fresh-anon-no-scan-v1 body={:#x} guard={:#x} default={:#x} "
++                      "initializer-payload-read=0 initializer-payload-write=0",
++                      FEXCore::Core::InternalThreadState::CALLRET_STACK_SIZE,
++                      FEXCore::Utils::FEX_PAGE_SIZE, FEXCore::Core::InternalThreadState::CALLRET_DEFAULT_OFFSET);
+   }
+ #endif
+ 
+--- a/FEXCore/include/FEXCore/Utils/AllocatorHooks.h
++++ b/FEXCore/include/FEXCore/Utils/AllocatorHooks.h
+@@ -297,16 +297,11 @@
+ #endif
+ }
+ 
+-/* iOS-Madeira ml362: zero a region without dirtying pages that are already
+- * zero. The defensive full memsets added for stale-content bugs (LookupCache
+- * L2/L1, CallRetStack) each commit their whole range as private-dirty pages;
+- * at ~40 guest threads that is ~1.9GB of phys_footprint against the 4096MB
+- * jetsam limit (measured, ml361 [phys-map]). Reading an untouched anonymous
+- * page maps the shared zero page instead — no footprint — so verify by read
+- * and memset only pages that hold stale bytes. Returns the number of bytes
+- * actually scrubbed: a nonzero return is the proof the stale-content hazard
+- * is real for that allocation (and it was scrubbed); zero means the memset
+- * was pure footprint waste. */
++/* Verify by reading and clear only host pages that contain nonzero words.
++ * This still touches EVERY page. Demand-zero reads can make private pages
++ * resident on Darwin: stale==0 does not imply zero physical cost or a shared
++ * zero page. Fresh allocations with a proven zero-fill contract can avoid
++ * calling this helper. Its other/reused-memory callers still require it. */
+ inline size_t ZeroScrub(void* Base, size_t Size) {
+   const size_t Page = 16384;
+   char* P = static_cast<char*>(Base);

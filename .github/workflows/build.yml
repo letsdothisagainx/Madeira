@@ -401,7 +401,7 @@ jobs:
       # Cache objects, never skip the shared staging/configure/build/package gates.
       - uses: actions/cache@v4
         with:
-          key: plan19-${{ steps.sdk.outputs.key }}-fex-pe-${{ steps.pins.outputs.fex }}-${{ hashFiles('build/fex-compat/**', 'build/ntdll-unix/fex_code_buffer_abi.h', 'build/fex-wow64/build.sh', 'build/fex-arm64ec/build.sh', 'tools/build/stage-fex-compat.py', 'tools/build/build-fex-pe-compat.sh', 'tools/build/build-fex-wow64-compat.sh', 'tools/build/build-fex-arm64ec-compat.sh', 'tools/build/setup-llvm-mingw.sh', 'tools/check-io-abi-package.py', 'tools/check-fex-subfloor-atomics.py') }}
+          key: plan19-${{ steps.sdk.outputs.key }}-fex-pe-${{ steps.pins.outputs.fex }}-${{ hashFiles('build/fex-compat/**', 'build/ntdll-unix/fex_code_buffer_abi.h', 'build/fex-wow64/build.sh', 'build/fex-arm64ec/build.sh', 'tools/build/stage-fex-compat.py', 'tools/build/build-fex-pe-compat.sh', 'tools/build/build-fex-wow64-compat.sh', 'tools/build/build-fex-arm64ec-compat.sh', 'tools/build/setup-llvm-mingw.sh', 'tools/check-io-abi-package.py', 'tools/check-fex-subfloor-atomics.py', 'tools/check-fex-callret-package.py') }}
           path: |
             FEX/build-wow64
             FEX/build-arm64ec
@@ -494,9 +494,11 @@ jobs:
           test -s "$farm/dock-notices.txt"
           python3 tools/check-scm-rpc-image.py "$farm/sechost.dll" "$farm/ntdll.dll"
           "$RUNNER_TEMP/scm-abi-tools/bin/python" tests/host/check-scm-rpc-abi.py --producer "$farm/sechost.dll" --runtime "$farm/rpcrt4.dll"
-          git submodule update --init --depth 1 wine dxmt
+          git submodule update --init --depth 1 wine dxmt FEX
           unzip -oq scm-ipa/Madeira.ipa 'Payload/Madeira.app/*-windows/d3d11.dll' 'Payload/Madeira.app/*-windows/dxgi.dll' 'Payload/Madeira.app/*-windows/d3d10core.dll' 'Payload/Madeira.app/*-windows/winemetal.dll' 'Payload/Madeira.app/arm64ec-windows/madeira-dxmt-memory.json' 'Payload/Madeira.app/Madeira.debug.dylib' -d scm-ipa
           python3 tools/check-dxmt-memory-package.py --root scm-ipa/Payload/Madeira.app --repo-root "$GITHUB_WORKSPACE" --ipa scm-ipa/Madeira.ipa
+          unzip -oq scm-ipa/Madeira.ipa 'Payload/Madeira.app/aarch64-windows/xtajit.dll' -d scm-ipa
+          python3 tools/check-fex-callret-package.py --root scm-ipa/Payload/Madeira.app --ipa scm-ipa/Madeira.ipa
           unzip -oq scm-ipa/Madeira.ipa 'Payload/Madeira.app/*-windows/ntdll.dll' 'Payload/Madeira.app/arm64ec-windows/madeira-wait-address.json' 'Payload/Madeira.app/arm64ec-windows/madeira-loader-cleanup.json' 'Payload/Madeira.app/aarch64-windows/wow64.dll' -d scm-ipa
           python3 tools/check-wait-address-package.py --root scm-ipa/Payload/Madeira.app --repo-root "$GITHUB_WORKSPACE" --ipa scm-ipa/Madeira.ipa
           python3 tools/check-loader-cleanup-package.py --root scm-ipa/Payload/Madeira.app --repo-root "$GITHUB_WORKSPACE" --ipa scm-ipa/Madeira.ipa

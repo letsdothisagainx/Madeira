@@ -320,6 +320,7 @@ if args.profile == 'recovery-normal':
         ['python3', 'tests/host/check-wait-address-lifetime.py', '--normal-only'],
         ['python3', 'tests/host/check-loader-wow-module.py'],
         ['python3', 'tests/host/check-fex-pressure-reuse.py'],
+        ['python3', 'tests/host/check-callret-demand-zero.py'],
         ['python3', 'tests/host/check-fex-scratch-pressure.py'],
         ['python3', 'tests/host/check-fex-startup-failure.py'],
         ['python3', 'tests/host/check-dxmt-memory-pressure.py'],

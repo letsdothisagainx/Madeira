@@ -89,7 +89,7 @@ def fex_fixture(backend='arm64ec'):
         put('<I',raw(0x1040)+index*4,target);put('<I',raw(0x1080)+index*4,cursor);put('<H',raw(0x10c0)+index*2,index)
         encoded=name+b'\0';data[raw(cursor):raw(cursor)+len(encoded)]=encoded
         slots[name]=raw(0x1040)+index*4;strings[name]=raw(cursor);cursor+=len(encoded)
-    markers=(b'[fex-core-init-v1][fex-ir-pool-v1][fex-owner-allocator-v1]'
+    markers=(b'policy=fresh-anon-no-scan-v1 [fex-core-init-v1][fex-ir-pool-v1][fex-owner-allocator-v1]'
              b'[code-buffer-grow-v1]WINE_IOS_FEX_CODE_GUARD_V1 lock=bounded-spin-park-v1'
              b'[code-buffer-reuse-v1] policy=monotonic-v1 candidate_rip=0x'
              b'[compiler-scratch-pressure-v1] policy=idle-scratch-v1 decoder-bound-v1 decoder-preclaim-bound-v1 policy=reuse-before-grow-v1 scope=cpu-image-lifetime scope=compiler-pool-lifetime')
@@ -132,7 +132,7 @@ def run():
     ec_machine=bytearray(base);struct.pack_into('<H',ec_machine,0x84,0xa641);package.fex_cpu(bytes(ec_machine),'arm64ec')
     native,unused=fex_fixture('wow64');package.fex_cpu(bytes(native),'wow64')
     for backend in ('arm64ec','wow64'):
-        for marker in (b'[code-buffer-grow-v1]', b'WINE_IOS_FEX_CODE_GUARD_V1',
+        for marker in (b'policy=fresh-anon-no-scan-v1', b'[code-buffer-grow-v1]', b'WINE_IOS_FEX_CODE_GUARD_V1',
                        b'[code-buffer-reuse-v1]', b'policy=monotonic-v1', b'candidate_rip=0x',
                        b'[compiler-scratch-pressure-v1]', b'policy=idle-scratch-v1', b'decoder-bound-v1', b'decoder-preclaim-bound-v1', b'policy=reuse-before-grow-v1', b'scope=cpu-image-lifetime', b'scope=compiler-pool-lifetime'):
             stale,_=fex_fixture(backend)

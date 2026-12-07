@@ -116,6 +116,19 @@ jobs:
           python3 tests/host/check-jit-alias-write-fault.py --compile-only
       - name: Replay successful copy progress during ordinary discovery work
         run: python3 tests/host/check-stuck-store-scheduling.py --discovery-normal-only
+  callret-demand-zero:
+    strategy:
+      matrix:
+        runner: [ubuntu-24.04, "${{ inputs.macos_runner || 'xcode-27' }}"]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - run: git submodule update --init --depth 1 FEX
+      - name: Production callret, owned mapping, and pre-verification memory measurements
+        run: |
+          python3 tests/host/check-callret-package.py
+          python3 tests/host/check-callret-demand-zero.py ${{ runner.os == 'macOS' && '--require-darwin' || '' }}
   dynamic-cache-credit:
     strategy:
       matrix:

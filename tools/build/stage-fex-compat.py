@@ -8,7 +8,7 @@ import shutil
 import subprocess
 
 ROOT = Path(__file__).resolve().parents[2]
-FILES = ('Source/Windows/WOW64/Module.cpp', 'FEXCore/include/FEXCore/Utils/AllocatorHooks.h',
+FILES = ('Source/Windows/Common/CallRetStack.h', 'Source/Windows/WOW64/Module.cpp', 'FEXCore/include/FEXCore/Utils/AllocatorHooks.h',
          'Source/Windows/Common/InvalidationTracker.cpp',
          'FEXCore/include/FEXCore/Utils/ThreadPoolAllocator.h',
          'FEXCore/include/FEXCore/fextl/memory.h',
@@ -36,7 +36,7 @@ PATCHES = ('thread-init.patch', 'guest-write.patch', 'compiler-startup.patch', '
            'arena-exports.patch', 'lookup-blocklist.patch', 'hold-release.patch', 'thread-retire.patch',
            'subfloor-domain.patch', 'native-diagnostics.patch', 'native-tracker-storage.patch',
            'code-buffer-guard.patch', 'transition-writer.patch', 'wow-syscall-writer.patch',
-           'shufps-broadcast.patch', 'code-sweep-retry.patch', 'cs2-tso-profile.patch', 'alias-registration.patch', 'scratch-pressure.patch', 'pressure-reuse.patch')
+           'shufps-broadcast.patch', 'code-sweep-retry.patch', 'cs2-tso-profile.patch', 'alias-registration.patch', 'scratch-pressure.patch', 'pressure-reuse.patch', 'callret-demand-zero.patch')
 ARM64EC_FILES = ('Source/Windows/ARM64EC/Module.cpp', 'Source/Windows/ARM64EC/libarm64ecfex_ios.def',
                  'Source/Windows/ARM64EC/IosJitAlias.cpp', 'Source/Windows/ARM64EC/CMakeLists.txt',
                  'Source/Windows/ARM64EC/Module.S')
