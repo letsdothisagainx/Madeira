@@ -15,6 +15,7 @@
 #include <unistd.h>
 #ifdef __APPLE__
 #include <mach/mach.h>
+#include <mach/mach_vm.h>
 #include <mach/task_info.h>
 #endif
 #define FEX_IOS_HOST 1
