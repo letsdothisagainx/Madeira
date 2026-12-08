@@ -1,0 +1,20 @@
+name: Verify small shared Metal buffer heaps
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  real-metal:
+    runs-on: xcode-27-xlarge
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - run: git submodule update --init --depth 1 dxmt
+      - name: Real populated Metal baseline and candidate, native lifetime and concurrent retirement
+        run: python3 tests/host/check-metal-small-buffers.py --output metal-small-buffers
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Metal-small-buffer-measurements
+          path: metal-small-buffers/
+          retention-days: 30
