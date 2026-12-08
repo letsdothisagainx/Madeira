@@ -50,4 +50,5 @@ for backend, relative in (('wow64', 'aarch64-windows/xtajit.dll'), ('arm64ec', '
 PY
 if [[ "$backend" == both ]]; then
   python3 "$ROOT/tools/check-fex-callret-package.py" --root "$ROOT/app/Madeira" --write --transaction "$state"
+  python3 "$ROOT/tools/check-fex-lookup-package.py" --root "$ROOT/app/Madeira" --write --transaction "$state"
 fi

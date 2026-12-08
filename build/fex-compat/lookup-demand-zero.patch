@@ -1,0 +1,49 @@
+--- a/FEXCore/Source/Interface/Core/LookupCache.cpp
++++ b/FEXCore/Source/Interface/Core/LookupCache.cpp
+@@ -37,6 +37,27 @@
+ static std::atomic<uint64_t> LookupCacheLive {0};
+ static std::atomic<uint64_t> LookupCacheCumulative {0};
+ static std::atomic<uint64_t> LookupCacheBytesLive {0};
++
++#ifdef FEX_IOS_HOST
++// Keep this initialization boundary visible in both shipping PE binaries.
++// The L1-only allocator uses a new constrained MEM_RESERVE | MEM_COMMIT
++// mapping in the owned FEX arena. anon_mmap_fixed replaces even a reused VA
++// with demand-zero MAP_PRIVATE | MAP_ANON backing; no live bytes are adopted.
++// Reading every entry here would unnecessarily fault those fresh pages in.
++__attribute__((noinline)) void MadeiraInitializeLookup(uintptr_t L1, uintptr_t L2, size_t L2Size, size_t L1Size, bool HasL2) {
++  if (!HasL2) {
++    static std::atomic<uint64_t> Reports {0};
++    const auto N = Reports.fetch_add(1, std::memory_order_relaxed);
++    if (N < 4 || !(N & 255))
++      LogMan::Msg::EFmt("[lookup-init-v1] policy=fresh-anon-no-scan-v1 mode=l1-only initializer-payload-read=0");
++    return;
++  }
++  // Full-L2 construction retains its existing defensive initialization.
++  const size_t StaleL2 = FEXCore::Allocator::ZeroScrub(reinterpret_cast<void*>(L2), L2Size);
++  const size_t StaleL1 = FEXCore::Allocator::ZeroScrub(reinterpret_cast<void*>(L1), L1Size);
++  LogMan::Msg::EFmt("[TI-IC] zero-scrub rev=ml606 l2-stale=0x{:x} l1-stale=0x{:x}", StaleL2, StaleL1);
++}
++#endif
+ 
+ LookupCache::LookupCache(FEXCore::Context::ContextImpl* CTX)
+   : ctx {CTX} {
+@@ -142,17 +163,7 @@
+   }
+ 
+ #ifdef FEX_IOS_HOST
+-  /* iOS-Madeira: L2/L1 must start all-zero — nonzero stale bytes (the 0x69
+-   * pattern observed during JIT-pool dumps, or recycled-arena content) make
+-   * the dispatcher's cbz miss and BR to garbage. The original fix was two
+-   * unconditional memsets, but those commit 32MB of private-dirty pages per
+-   * guest thread — ~1.3GB at 40 threads (ml361 [phys-map]), against a 4096MB
+-   * jetsam limit. ZeroScrub verifies by read (untouched anon pages map the
+-   * shared zero page, no footprint) and memsets only stale pages. The stale
+-   * counts double as the probe for whether the hazard still exists at all. */
+-  size_t StaleL2 = L2Enabled ? FEXCore::Allocator::ZeroScrub(reinterpret_cast<void*>(PageMemory), L2TableSize) : 0;
+-  size_t StaleL1 = FEXCore::Allocator::ZeroScrub(reinterpret_cast<void*>(L1Pointer), MAX_L1_SIZE);
+-  LogMan::Msg::EFmt("[TI-IC] zero-scrub rev=ml606 l2-stale=0x{:x} l1-stale=0x{:x}", StaleL2, StaleL1);
++  MadeiraInitializeLookup(L1Pointer, PageMemory, L2TableSize, MAX_L1_SIZE, L2Enabled);
+ #endif
+ }
+ 

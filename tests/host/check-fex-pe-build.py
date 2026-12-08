@@ -98,6 +98,10 @@ from pathlib import Path
 def fex_cpu(data, backend):
     with Path(os.environ['PE_TRACE']).open('a') as trace:trace.write('"checked-'+backend+'"\\n')
 ''')
+    # CMake emits synthetic metadata here; real instruction/source gates run in
+    # check-lookup-package, check-callret-package and the actual IPA build.
+    for package in ('callret','lookup'):
+        (root / ('tools/check-fex-'+package+'-package.py')).write_text('import os\nfrom pathlib import Path\nwith Path(os.environ[\'PE_TRACE\']).open(\'a\') as out:out.write(\'"checked-PACKAGE-package"\\n\')\n'.replace('PACKAGE',package))
     env = dict(os.environ, ROOT=str(root), PE_TRACE=str(trace), PATH=str(commands) + os.pathsep + os.environ['PATH'])
     wrapper = root / 'tools/build/build-fex-pe-compat.sh'
 
@@ -120,7 +124,7 @@ def fex_cpu(data, backend):
         assert '-DCMAKE_PROJECT_INCLUDE=' + str(root / 'build/fex-compat/owner_allocator.cmake') in call
         assert '-DENABLE_FEX_ALLOCATOR=ON' in call
         assert any(arg.startswith('-DCMAKE_ASM_FLAGS=-DFEX_IOS_HOST') for arg in call)
-    assert events[-2:] == ['checked-wow64', 'checked-arm64ec']
+    assert events[-4:] == ['checked-wow64', 'checked-arm64ec', 'checked-callret-package', 'checked-lookup-package']
     result = run(FAIL_EC='1')
     assert result.returncode == 37, result.stdout + result.stderr
     restored()

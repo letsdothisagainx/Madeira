@@ -138,6 +138,8 @@ cases = {
     'cs2-exact-stall-scope': ('build/ntdll-unix/cs2_stall_watch.h', {'ipa'}),
     'cs2-churn-backing': ('build/ntdll-unix/cs2_churn_backing.h', {'ipa'}),
     'wow-common-child-header': ('build/ntdll-unix/ios_wow.h', {'ipa'}),
+    'fex-lookup-package': ('tools/check-fex-lookup-package.py', {'fex-pe', 'ipa'}),
+    'fex-lookup-policy': ('build/fex-compat/lookup-demand-zero.patch', {'fex-pe', 'ipa'}),
     'fex-callret-package': ('tools/check-fex-callret-package.py', {'fex-pe', 'ipa'}),
     'fex-callret-zero': ('build/fex-compat/callret-demand-zero.patch', {'fex-pe', 'ipa'}),
     'fex-pressure-reuse': ('build/fex-compat/pressure-reuse.patch', {'fex-pe', 'ipa'}),

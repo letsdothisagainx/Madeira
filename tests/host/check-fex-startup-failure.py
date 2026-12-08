@@ -399,7 +399,7 @@ struct LookupCache{
  bool DisableL2Cache(){return disable_l2;}bool DynamicL1Cache(){return false;}
  LookupCache(Context::ContextImpl*);~LookupCache();
 };
-''' + ctor + '\n' + dtor + r'''
+''' + fn(lookup_source,'__attribute__((noinline)) void MadeiraInitializeLookup(') + '\n' + ctor + '\n' + dtor + r'''
 }
 int main(){FEXCore::Context::ContextImpl c;
  for(int mode=0;mode<2;mode++){disable_l2=mode;

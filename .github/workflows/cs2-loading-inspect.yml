@@ -131,6 +131,19 @@ jobs:
         run: |
           python3 tests/host/check-callret-package.py
           python3 tests/host/check-callret-demand-zero.py ${{ runner.os == 'macOS' && '--require-darwin' || '' }}
+  lookup-demand-zero:
+    strategy:
+      matrix:
+        runner: [ubuntu-24.04, "${{ inputs.macos_runner || 'xcode-27' }}"]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - run: git submodule update --init --depth 1 FEX
+      - name: Actual staged lookup, combined commit, sanitizers and pre-verification Darwin measurements
+        run: |
+          python3 tests/host/check-lookup-package.py
+          python3 tests/host/check-lookup-demand-zero.py ${{ runner.os == 'macOS' && '--require-darwin' || '' }}
   dynamic-cache-credit:
     strategy:
       matrix:
