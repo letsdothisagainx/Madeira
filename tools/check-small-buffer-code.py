@@ -89,10 +89,13 @@ def inspect(data):
     assert '_md_small_buffer_begin' in allocate['branches'], 'complete slab growth bypasses physical admission'
     inherit, _ = body('_mdsb_inherit')
     assert '_objc_getAssociatedObject' in inherit['branches'] and '_objc_setAssociatedObject' in inherit['branches']
-    producer, _ = body('_MTLDevice_newBuffer')
+    # C Unix implementations already start with an underscore; Mach-O adds
+    # another. The single-underscore name is the public C thunk, which routes
+    # indirectly through the Unix table and is not the allocation producer.
+    producer, _ = body('__MTLDevice_newBuffer')
     assert '_mdsb_new_buffer' in producer['branches'], 'actual native buffer creator does not reach pool'
     views={}
-    for name in ('_MTLBuffer_newTexture','_MTLTexture_newTextureView'):
+    for name in ('__MTLBuffer_newTexture','__MTLTexture_newTextureView'):
         proof,_=body(name);assert '_mdsb_inherit' in proof['branches'],'view drops placement lifetime';views[name]=proof
     retire,_=body('_mdsb_retire')
     assert '_pthread_mutex_lock' in retire['branches'] and '_pthread_mutex_unlock' in retire['branches']
