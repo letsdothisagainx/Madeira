@@ -1,6 +1,9 @@
 name: Verify small shared Metal buffer heaps
 on:
   workflow_dispatch:
+  push:
+    branches: [codex/cs2-live-memory-upload-reuse-20261116]
+    paths: [.github/workflows/metal-small-buffers.yml, build/dxmt-ios/small_buffer_heap.h, tests/host/check-metal-small-buffers.py, tests/host/fixtures/metal-small-buffers.mm]
 permissions:
   contents: read
 jobs:
