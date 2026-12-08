@@ -80,6 +80,7 @@ struct MemoryPressureSnapshot {
 static MemoryPressureSnapshot pressure;
 static MemoryPressureSnapshot memoryPressureSnapshot(bool) { return pressure; }
 struct DynamicBuffer {
+  static uint64_t CompletedRetirementEpoch() { return 0; }
   static inline std::atomic<unsigned> forced{0}, ordinary{0};
   static void TrimCompletedForQueue(uint64_t, uint64_t, bool critical, const void *, uint64_t) {
     if (critical) ++forced; else ++ordinary;

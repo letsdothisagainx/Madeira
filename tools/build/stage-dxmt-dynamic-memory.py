@@ -127,6 +127,11 @@ dynamicWarmBudgetLocked(const MemoryPressureSnapshot &pressure, const MemoryPres
 }
 
 uint64_t
+DynamicBuffer::CompletedRetirementEpoch() {
+  return dynamicRegistryState().retirement_epoch.load(std::memory_order_acquire);
+}
+
+uint64_t
 DynamicBuffer::allocationCostLocked() const {
   return name_.ptr() ? name_->census_bytes_ : (buffer ? buffer->length() : 0);
 }
@@ -427,8 +432,9 @@ DynamicBuffer::TrimCompletedForQueue(uint64_t queue_domain, uint64_t coherent_se
     const uint64_t report = dynamicRegistryState().reports.fetch_add(1, std::memory_order_relaxed);
     if (report < 4 || (report & 63) == 0) {
       const auto after = pressure; // Already sampled after the actual releases.
-      ERR("[dynamic-memory-pressure-v1] policy=bounded-hot-v3 credit=constrained-fifo-v1 retention=early-headroom-v1 feedback=post-release-batch-v1 scan=registered-cursor-v2 storage=owner-heap-v1 cache-detached=", detached_bytes,
+      ERR("[dynamic-memory-pressure-v1] policy=bounded-hot-v3 credit=constrained-fifo-v1 retention=early-headroom-v1 feedback=post-release-batch-v1 scan=registered-cursor-v2 storage=owner-heap-v1 texture-reclaim=retirement-epoch-v1 cache-detached=", detached_bytes,
           " entries=", detached_count, " coherent=", coherent_seq_id,
+          " completed-retirement-epoch=", CompletedRetirementEpoch(),
           " warm-budget=", warm_budget, " available-before=", pressure_before.available,
           " available-after=", after.available, " available-after-valid=", after.valid, " physical-freed=unmeasured");
     }
@@ -449,6 +455,10 @@ def stage_file(path, source):
 
   // Drops only this queue's GPU-complete cached names. Returned bytes are
   // detached cache capacity; other allocation owners can still retain backing.
+  // Invalidates a texture caller's duplicate-sweep stamp when already-complete
+  // backing is returned at an unchanged GPU frontier. Identity/eligibility and
+  // all actual release decisions remain in the queue-owned registry.
+  static uint64_t CompletedRetirementEpoch();
   static uint64_t TrimCompletedForQueue(uint64_t queue_domain, uint64_t coherent_seq_id, bool critical = false, const DynamicBuffer *pending_request = nullptr, uint64_t upcoming_bytes = 0);''')
         source = replace_once(source,
             '  bool trimmed_last_ = false;      /* ml685: trim-regret latch */',

@@ -18,7 +18,7 @@ FARMS = ('aarch64-windows', 'arm64ec-windows', 'i386-windows')
 MODULES = {'d3d11.dll': 'D3D11CreateDevice', 'dxgi.dll': 'CreateDXGIFactory1',
            'd3d10core.dll': 'D3D10CoreCreateDevice', 'winemetal.dll': None}
 MANIFEST = 'arm64ec-windows/madeira-dxmt-memory.json'
-COMMON_MEMORY_MARKERS = (b'[dynamic-memory-pressure-v1]', b'policy=bounded-hot-v3', b'credit=constrained-fifo-v1', b'retention=early-headroom-v1', b'feedback=post-release-batch-v1', b'storage=owner-heap-v1',
+COMMON_MEMORY_MARKERS = (b'[dynamic-memory-pressure-v1]', b'policy=bounded-hot-v3', b'credit=constrained-fifo-v1', b'texture-reclaim=retirement-epoch-v1', b'retention=early-headroom-v1', b'feedback=post-release-batch-v1', b'storage=owner-heap-v1',
               b'counter-storage=census-perf-heap-v1', b'scan=registered-cursor-v2',
               b'pe-command-state=dedup-hud-v1', b'scheduler=ready-work-v1', b'shader-create=singleflight-v1', b'[upload-memory-v1]',
               b'texture-admission=physical-v1', b'texture-accounting=bc-blocks-v1', b'[initializer-failure-v1]',
@@ -33,7 +33,7 @@ NATIVE_MARKERS = (*COMMON_MEMORY_MARKERS, b'[small-buffer-heap-v1] policy=placem
                   b'[texture-growth-budget-v1]', b'[metal-vertex-descriptor-owner-v1]',
                   b'[texture-live-budget-v2]', b'[texture-gpu-events-v1]')
 APP_NATIVE_MARKERS = (b'[texture-growth-retire-v1]',)
-FACTORY_MARKERS = (b'[texture-admission-v1]', b'[texture-gpu-credit-v1]', b'[texture-compact-upload-v1]',
+FACTORY_MARKERS = (b'[texture-reclaim-epoch-v1]', b'[texture-admission-v1]', b'[texture-gpu-credit-v1]', b'[texture-compact-upload-v1]',
                    b'[texture-bounded-upload-v1]', b'[texture-row-window-v1]', b'[texture-fence-observe-v1]')
 RECIPES = (
     'tools/build/stage-dxmt-small-buffers.py', 'build/dxmt-ios/small_buffer_heap.h', 'tools/check-small-buffer-code.py',

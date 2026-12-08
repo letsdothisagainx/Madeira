@@ -309,6 +309,7 @@ public:
 };
 class DynamicBuffer {
 public:
+  static uint64_t CompletedRetirementEpoch() { return 0; }
  static uint64_t TrimCompletedForQueue(uint64_t domain,uint64_t coherent,bool critical,
                                       const DynamicBuffer *pending,uint64_t upcoming){
   assert(domain&&coherent&&!pending&&upcoming);++sweep_calls;if(critical)++emergency_sweep_calls;return 0;

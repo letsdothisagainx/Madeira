@@ -93,6 +93,7 @@ jobs:
           python3 tests/host/check-dxmt-memory-build.py
           python3 tests/host/check-dxmt-trim-feedback.py
           python3 tests/host/check-dxmt-texture-admission.py
+          python3 tests/host/check-dxmt-texture-reclaim-epoch.py
           python3 tests/host/check-cs2-texture-memory-profile.py ${{ runner.os == 'macOS' && '--require-swift' || '' }}
           python3 tests/host/check-cs2-video-profile.py ${{ runner.os == 'macOS' && '--require-swift' || '' }}
           python3 tests/host/check-cs2-texture-child-environment.py

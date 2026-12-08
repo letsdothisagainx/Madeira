@@ -80,15 +80,20 @@ ReclaimTextureGrowth(CommandQueue &queue, uint64_t bytes, bool release_warm = fa
   const uint64_t coherent = queue.CoherentSeqId();
   const bool emergency = release_warm || (pressure.valid &&
       (pressure.available <= pressure.reserve / 4 || bytes >= pressure.available));
+  // Deferred lists can return completed backing without advancing coherence.
+  // Do not let this outer optimization mask the registry's retirement epoch.
+  static const volatile char contract[] = "[texture-reclaim-epoch-v1]";
+  (void)contract[0];
+  const uint64_t retirement = DynamicBuffer::CompletedRetirementEpoch();
   struct SweepStamp {
-    uint64_t domain = 0, coherent = 0, largest = 0;
+    uint64_t domain = 0, coherent = 0, largest = 0, retirement = 0;
     bool valid = false, emergency = false;
   };
   thread_local SweepStamp previous;
   if (release_warm || !previous.valid || previous.domain != queue.memoryDomain() ||
-      previous.coherent != coherent || bytes > previous.largest ||
+      previous.coherent != coherent || previous.retirement != retirement || bytes > previous.largest ||
       (emergency && !previous.emergency)) {
-    previous = {queue.memoryDomain(), coherent, bytes, pressure.valid, emergency};
+    previous = {queue.memoryDomain(), coherent, bytes, retirement, pressure.valid, emergency};
     // Only this queue's proven GPU-complete cache entries are eligible.
     // Existing hot leases and high/low-water hysteresis retain control.
     DynamicBuffer::TrimCompletedForQueue(queue.memoryDomain(), coherent, release_warm, nullptr, bytes);

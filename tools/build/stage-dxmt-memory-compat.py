@@ -102,9 +102,9 @@ def prepare(root, state):
     # contract. Packaging rejects stale PE/native implementations by this marker.
     path = outputs['src/dxmt/dxmt_dynamic.cpp']
     text = read(path).decode()
-    marker = 'storage=owner-heap-v1 cache-detached='
+    marker = 'texture-reclaim=retirement-epoch-v1 cache-detached='
     assert text.count(marker) == 1, 'DXMT counter storage capability anchor changed'
-    path.write_text(text.replace(marker, 'storage=owner-heap-v1 counter-storage=census-perf-heap-v1 pe-command-state=dedup-hud-v1 scheduler=ready-work-v1 shader-create=singleflight-v1 texture-admission=physical-v1 texture-accounting=bc-blocks-v1 cache-detached=', 1))
+    path.write_text(text.replace(marker, 'texture-reclaim=retirement-epoch-v1 counter-storage=census-perf-heap-v1 pe-command-state=dedup-hud-v1 scheduler=ready-work-v1 shader-create=singleflight-v1 texture-admission=physical-v1 texture-accounting=bc-blocks-v1 cache-detached=', 1))
     outputs[HEADER] = root / 'build/dxmt-ios/memory_pressure.hpp'
     outputs[SHADER_BYTECODE_HEADER] = root / 'build/dxmt-ios/shader_bytecode.hpp'
     records = {}
