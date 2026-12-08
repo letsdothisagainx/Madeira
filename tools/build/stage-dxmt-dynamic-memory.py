@@ -32,15 +32,19 @@ struct DynamicRegistryState {
     SweepCursor *active_next = nullptr;
   };
   struct SweepStamp {
-    uint64_t domain = 0, coherent = 0, retirement_epoch = 0, warm_budget = 0;
-    bool critical = false, valid = false;
+    uint64_t domain = 0, coherent = 0, retirement_epoch = 0, warm_budget = 0, ticket = 0;
+    bool critical = false, valid = false, complete = false, running = false;
   };
   dxmt::mutex mutex;
   DynamicBuffer *head = nullptr;
   SweepCursor *sweeps = nullptr;
   uint64_t warm_cache_credit = 0;
   std::array<SweepStamp, 4> completed_sweeps{};
-  uint64_t sweep_victim = 0;
+  uint64_t sweep_victim = 0, sweep_ticket = 0;
+  // Non-owning retry links are protected by this same registry mutex and
+  // removed before delete. No raw owner pointer escapes a retry's locked phase.
+  DynamicBuffer *incomplete_head = nullptr, *incomplete_tail = nullptr, *incomplete_cursor = nullptr;
+  std::atomic<uint64_t> incomplete_count{0}, incomplete_reports{0};
   // An already-completed name can be recycled after a sweep at the same GPU
   // frontier. Such a push invalidates duplicate-sweep suppression. Normal
   // future retirements only read the frontier and never write a shared counter.
@@ -287,6 +291,128 @@ DynamicBuffer::recordQueuePushLocked() {
   st.wfa_max.store(std::max(hi, entry.will_free_at), std::memory_order_relaxed);
 }
 
+void
+DynamicBuffer::MarkIncompleteLocked(DynamicBuffer *dynamic) {
+  auto &registry = dynamicRegistryState();
+  for (auto &stamp : registry.completed_sweeps)
+    if (stamp.valid && stamp.domain == dynamic->queue_domain_) stamp.complete = false;
+  if (dynamic->incomplete_pending_) return;
+  dynamic->incomplete_pending_ = true;
+  dynamic->incomplete_prev_ = registry.incomplete_tail;
+  dynamic->incomplete_next_ = nullptr;
+  if (registry.incomplete_tail) registry.incomplete_tail->incomplete_next_ = dynamic;
+  else registry.incomplete_head = dynamic;
+  registry.incomplete_tail = dynamic;
+  if (!registry.incomplete_cursor) registry.incomplete_cursor = dynamic;
+  registry.incomplete_count.fetch_add(1, std::memory_order_release);
+}
+
+void
+DynamicBuffer::ClearIncompleteLocked(DynamicBuffer *dynamic) {
+  if (!dynamic->incomplete_pending_) return;
+  auto &registry = dynamicRegistryState();
+  if (dynamic->incomplete_prev_) dynamic->incomplete_prev_->incomplete_next_ = dynamic->incomplete_next_;
+  else registry.incomplete_head = dynamic->incomplete_next_;
+  if (dynamic->incomplete_next_) dynamic->incomplete_next_->incomplete_prev_ = dynamic->incomplete_prev_;
+  else registry.incomplete_tail = dynamic->incomplete_prev_;
+  if (registry.incomplete_cursor == dynamic)
+    registry.incomplete_cursor = dynamic->incomplete_next_ ? dynamic->incomplete_next_ : registry.incomplete_head;
+  dynamic->incomplete_pending_ = false;
+  dynamic->incomplete_prev_ = dynamic->incomplete_next_ = nullptr;
+  if (registry.incomplete_count.fetch_sub(1, std::memory_order_acq_rel) == 1) {
+    registry.incomplete_cursor = nullptr;
+    for (auto &stamp : registry.completed_sweeps)
+      if (stamp.valid && !stamp.running) stamp.complete = true;
+  }
+}
+
+bool
+DynamicBuffer::retireCompletedLocked(uint64_t coherent_seq_id, uint64_t warm_budget, bool critical,
+    bool allow_new, const DynamicBuffer *pending_request, Rc<BufferAllocation> *retired,
+    size_t &count, size_t capacity, uint64_t &detached_bytes, uint64_t &detached_count) {
+  updateLeaseLocked(coherent_seq_id, warm_budget, critical, allow_new);
+  // The requester is about to consume its own genuine reusable backing.
+  // Never purge it immediately before allocate checks its FIFO.
+  if (this == pending_request) return false;
+  const uint64_t cost = allocationCostLocked();
+  const uint64_t keep_names = cost ? cache_credit_bytes_ / cost : 0;
+  uint64_t bytes = 0, n = 0;
+  while (fifo.size() > keep_names && count < capacity &&
+         fifo.front().will_free_at <= coherent_seq_id) {
+    auto &entry = fifo.front();
+    bytes += entry.allocation.ptr() ? entry.allocation->census_bytes_ : 0;
+    retired[count++] = std::move(entry.allocation);
+    fifo.pop_front();
+    ++n;
+  }
+  if (n) {
+    if (fifo.empty()) has_cached_names_.store(false, std::memory_order_release);
+    trimmed_last_ = true;
+    if (census_id_ < DYN_CENSUS_SLOTS) {
+      g_dyn_stats[census_id_].trimmed_n.fetch_add(n, std::memory_order_relaxed);
+      g_dyn_stats[census_id_].trimmed_bytes.fetch_add(bytes, std::memory_order_relaxed);
+    }
+    detached_bytes += bytes;
+    detached_count += n;
+  }
+  if (n || (!fifo.empty() && census_coherent_ != coherent_seq_id))
+    updateCensusLocked(coherent_seq_id);
+
+  return count == capacity && fifo.size() > keep_names && fifo.front().will_free_at <= coherent_seq_id;
+}
+
+uint64_t
+DynamicBuffer::RetryIncompleteForQueue(uint64_t queue_domain, uint64_t coherent_seq_id, bool critical,
+    const DynamicBuffer *pending_request, uint64_t upcoming_bytes) {
+  auto &registry = dynamicRegistryState();
+  if (!queue_domain || !registry.incomplete_count.load(std::memory_order_acquire)) return 0;
+  auto pressure = memoryPressureSnapshot();
+  uint64_t detached_bytes = 0, detached_count = 0, remaining = 0;
+  size_t probes = 0;
+  std::array<Rc<BufferAllocation>, 64> retired;
+  size_t count = 0;
+  {
+    std::lock_guard<dxmt::mutex> registry_lock(registry.mutex);
+    const uint64_t request_bytes = pending_request && pending_request->buffer ? pending_request->buffer->length() : 0;
+    const auto decision = pressureDecisionLocked(pressure, std::max(upcoming_bytes, request_bytes));
+    const bool force_critical = critical;
+    critical = critical || decision.critical;
+    if (!critical && !decision.reclaim) return 0;
+    const uint64_t warm_budget = dynamicWarmBudgetLocked(pressure, decision, force_critical);
+    const size_t limit = std::min<uint64_t>(16, registry.incomplete_count.load(std::memory_order_relaxed));
+    // Round robin across only incomplete owners. Even foreign owners and busy
+    // probes consume the fixed limit. A persistent busy node cannot cause an
+    // unrestricted registry walk, a sleep, or a same-call retry loop.
+    while (probes < limit && count < retired.size() && registry.incomplete_cursor) {
+      auto *dynamic = registry.incomplete_cursor;
+      registry.incomplete_cursor = dynamic->incomplete_next_ ? dynamic->incomplete_next_ : registry.incomplete_head;
+      ++probes;
+      if (dynamic->queue_domain_ != queue_domain) continue;
+      std::unique_lock<dxmt::mutex> instance_lock(dynamic->mutex_, std::try_to_lock);
+      if (!instance_lock.owns_lock()) continue;
+      const bool more = dynamic->retireCompletedLocked(coherent_seq_id, warm_budget, critical,
+          pressure.valid && pressure.reserve, pending_request, retired.data(), count, retired.size(),
+          detached_bytes, detached_count);
+      if (!more) ClearIncompleteLocked(dynamic);
+    }
+    remaining = registry.incomplete_count.load(std::memory_order_relaxed);
+  }
+  // No owner/cursor pointer is used after the registry lock. Rc destruction,
+  // Metal/native finalizers and resampling occur outside BOTH cache locks.
+  for (size_t i = 0; i < count; ++i) retired[i] = nullptr;
+  if (count) pressure = memoryPressureSnapshot(true);
+  if (detached_count) {
+    g_trim_total_n.fetch_add(detached_count, std::memory_order_relaxed);
+    g_trim_total_bytes.fetch_add(detached_bytes, std::memory_order_relaxed);
+  }
+  if (probes && registry.incomplete_reports.fetch_add(1, std::memory_order_relaxed) < 8)
+    ERR("[incomplete-reclaim-v1] policy=bounded-owner-retry-v1 domain=", queue_domain,
+        " coherent=", coherent_seq_id, " probes=", probes, " incomplete-owners=", remaining,
+        " detached-capacity=", detached_bytes, " available-after=", pressure.available,
+        " available-valid=", pressure.valid, " physical-freed=unmeasured");
+  return detached_bytes;
+}
+
 uint64_t
 DynamicBuffer::TrimCompletedForQueue(uint64_t queue_domain, uint64_t coherent_seq_id, bool critical,
                                      const DynamicBuffer *pending_request, uint64_t upcoming_bytes) {
@@ -298,7 +424,8 @@ DynamicBuffer::TrimCompletedForQueue(uint64_t queue_domain, uint64_t coherent_se
   // External texture admission can request a normal cold-cache sweep before
   // growing destination backing. Zero preserves every existing caller.
   const uint64_t upcoming = std::max(upcoming_bytes, request_bytes);
-  uint64_t warm_budget = 0;
+  uint64_t warm_budget = 0, sweep_ticket = 0;
+  bool retry_incomplete = false;
   {
     std::lock_guard<dxmt::mutex> registry_lock(dynamicRegistryState().mutex);
     // A pending requester reaches this path only after an actual reuse miss.
@@ -322,10 +449,17 @@ DynamicBuffer::TrimCompletedForQueue(uint64_t queue_domain, uint64_t coherent_se
     // New completed backing or stronger pressure invalidates the remembered pass.
     if (pending_request && stamp->valid && stamp->domain == queue_domain &&
         stamp->coherent >= coherent_seq_id && stamp->retirement_epoch == epoch &&
-        (stamp->critical || !critical) && stamp->warm_budget <= warm_budget)
-      return 0;
-    *stamp = {queue_domain, coherent_seq_id, epoch, warm_budget, critical, true};
+        (stamp->critical || !critical) && stamp->warm_budget <= warm_budget) {
+      if (stamp->complete || stamp->running) return 0;
+      retry_incomplete = true;
+    }
+    if (!retry_incomplete) {
+      sweep_ticket = ++registry.sweep_ticket;
+      *stamp = {queue_domain, coherent_seq_id, epoch, warm_budget, sweep_ticket, critical, true, false, true};
+    }
   }
+  if (retry_incomplete)
+    return RetryIncompleteForQueue(queue_domain, coherent_seq_id, force_critical, pending_request, upcoming_bytes);
   uint64_t detached_bytes = 0, detached_count = 0;
   bool recovered = false;
   // Return cold/oversized leases before distributing the bounded hot credits.
@@ -367,41 +501,16 @@ DynamicBuffer::TrimCompletedForQueue(uint64_t queue_domain, uint64_t coherent_se
           if (!dynamic->has_cached_names_.load(std::memory_order_acquire) &&
               !dynamic->cache_credit_bytes_) continue;
           std::unique_lock<dxmt::mutex> instance_lock(dynamic->mutex_, std::try_to_lock);
-          if (!instance_lock.owns_lock()) { saw_busy = true; continue; }
+          if (!instance_lock.owns_lock()) { saw_busy = true; MarkIncompleteLocked(dynamic); continue; }
           const bool hot = dynamic->hotAtLocked(coherent_seq_id) && dynamic->desiredCacheBytesLocked();
           if (warm_budget && hot != (phase == 1)) continue;
-          dynamic->updateLeaseLocked(coherent_seq_id, warm_budget, critical, pressure.valid && pressure.reserve);
-          // The requester is about to consume its own genuine reusable backing.
-          // Never purge it immediately before allocate checks its FIFO.
-          if (dynamic == pending_request) continue;
-          const uint64_t cost = dynamic->allocationCostLocked();
-          const uint64_t keep_names = cost ? dynamic->cache_credit_bytes_ / cost : 0;
-          uint64_t bytes = 0, n = 0;
-          while (dynamic->fifo.size() > keep_names && count < retired.size() &&
-                 dynamic->fifo.front().will_free_at <= coherent_seq_id) {
-            auto &entry = dynamic->fifo.front();
-            bytes += entry.allocation.ptr() ? entry.allocation->census_bytes_ : 0;
-            retired[count++] = std::move(entry.allocation);
-            dynamic->fifo.pop_front();
-            ++n;
-          }
-          if (n) {
-            if (dynamic->fifo.empty()) dynamic->has_cached_names_.store(false, std::memory_order_release);
-            dynamic->trimmed_last_ = true;
-            if (dynamic->census_id_ < DYN_CENSUS_SLOTS) {
-              g_dyn_stats[dynamic->census_id_].trimmed_n.fetch_add(n, std::memory_order_relaxed);
-              g_dyn_stats[dynamic->census_id_].trimmed_bytes.fetch_add(bytes, std::memory_order_relaxed);
-            }
-            detached_bytes += bytes;
-            detached_count += n;
-          }
-          if (n || (!dynamic->fifo.empty() && dynamic->census_coherent_ != coherent_seq_id))
-            dynamic->updateCensusLocked(coherent_seq_id);
-          // A single FIFO can exceed one stack batch. Resume that owner only
-          // when it still has completed names beyond its unchanged allowance.
-          if (count == retired.size() && dynamic->fifo.size() > keep_names &&
-              dynamic->fifo.front().will_free_at <= coherent_seq_id)
+          const bool more = dynamic->retireCompletedLocked(coherent_seq_id, warm_budget, critical,
+              pressure.valid && pressure.reserve, pending_request, retired.data(), count, retired.size(),
+              detached_bytes, detached_count);
+          if (more) {
+            MarkIncompleteLocked(dynamic);
             sweep.cursor.next = dynamic;
+          } else ClearIncompleteLocked(dynamic);
         }
         made_progress = made_progress || count != 0;
         finished = sweep.cursor.next == nullptr;
@@ -426,13 +535,22 @@ DynamicBuffer::TrimCompletedForQueue(uint64_t queue_domain, uint64_t coherent_se
       if (finished && !count) break;
     }
   }
+  {
+    auto &registry = dynamicRegistryState();
+    std::lock_guard<dxmt::mutex> registry_lock(registry.mutex);
+    for (auto &stamp : registry.completed_sweeps) {
+      if (stamp.domain != queue_domain || stamp.ticket != sweep_ticket) continue;
+      stamp.running = false;
+      stamp.complete = !recovered && !registry.incomplete_count.load(std::memory_order_relaxed);
+    }
+  }
   if (detached_count) {
     g_trim_total_n.fetch_add(detached_count, std::memory_order_relaxed);
     g_trim_total_bytes.fetch_add(detached_bytes, std::memory_order_relaxed);
     const uint64_t report = dynamicRegistryState().reports.fetch_add(1, std::memory_order_relaxed);
     if (report < 4 || (report & 63) == 0) {
       const auto after = pressure; // Already sampled after the actual releases.
-      ERR("[dynamic-memory-pressure-v1] policy=bounded-hot-v3 credit=constrained-fifo-v1 retention=early-headroom-v1 feedback=post-release-batch-v1 scan=registered-cursor-v2 storage=owner-heap-v1 texture-reclaim=retirement-epoch-v1 cache-detached=", detached_bytes,
+      ERR("[dynamic-memory-pressure-v1] policy=bounded-hot-v3 credit=constrained-fifo-v1 retention=early-headroom-v1 feedback=post-release-batch-v1 scan=registered-cursor-v2 storage=owner-heap-v1 texture-reclaim=retirement-epoch-v1 incomplete=bounded-owner-retry-v1 cache-detached=", detached_bytes,
           " entries=", detached_count, " coherent=", coherent_seq_id,
           " completed-retirement-epoch=", CompletedRetirementEpoch(),
           " warm-budget=", warm_budget, " available-before=", pressure_before.available,
@@ -459,6 +577,9 @@ def stage_file(path, source):
   // backing is returned at an unchanged GPU frontier. Identity/eligibility and
   // all actual release decisions remain in the queue-owned registry.
   static uint64_t CompletedRetirementEpoch();
+  // At most16 owner probes and64 detached references, including foreign skips.
+  // A retry never walks the full registry or waits for an instance mutex.
+  static uint64_t RetryIncompleteForQueue(uint64_t queue_domain, uint64_t coherent_seq_id, bool critical = false, const DynamicBuffer *pending_request = nullptr, uint64_t upcoming_bytes = 0);
   static uint64_t TrimCompletedForQueue(uint64_t queue_domain, uint64_t coherent_seq_id, bool critical = false, const DynamicBuffer *pending_request = nullptr, uint64_t upcoming_bytes = 0);''')
         source = replace_once(source,
             '  bool trimmed_last_ = false;      /* ml685: trim-regret latch */',
@@ -466,6 +587,8 @@ def stage_file(path, source):
   const uint64_t queue_domain_ = 0;
   DynamicBuffer *registry_prev_ = nullptr;
   DynamicBuffer *registry_next_ = nullptr;
+  DynamicBuffer *incomplete_prev_ = nullptr, *incomplete_next_ = nullptr;
+  bool incomplete_pending_ = false;
   uint64_t census_coherent_ = 0;
   std::atomic<bool> has_cached_names_{false};
   std::atomic<bool> lease_pending_{false};
@@ -473,6 +596,11 @@ def stage_file(path, source):
   uint64_t request_epoch_ = 0, lease_attempt_epoch_ = ~0ull;
   uint64_t request_gap_ = 1, reuse_age_ = 0;
   uint32_t request_count_ = 0, epoch_demand_ = 0, peak_demand_ = 1;
+  static void MarkIncompleteLocked(DynamicBuffer *);
+  static void ClearIncompleteLocked(DynamicBuffer *);
+  bool retireCompletedLocked(uint64_t coherent_seq_id, uint64_t warm_budget, bool critical,
+      bool allow_new, const DynamicBuffer *pending_request, Rc<BufferAllocation> *retired,
+      size_t &count, size_t capacity, uint64_t &detached_bytes, uint64_t &detached_count);
   uint64_t allocationCostLocked() const;
   void noteRequestLocked(uint64_t coherent_seq_id);
   bool hotAtLocked(uint64_t coherent_seq_id) const;
@@ -507,6 +635,7 @@ def stage_file(path, source):
     if (queue_domain_) {
       // Remove before destructor begins: the registry pins the object lifetime.
       std::lock_guard<dxmt::mutex> registry_lock(dynamicRegistryState().mutex);
+      ClearIncompleteLocked(this);
       for (auto *cursor = dynamicRegistryState().sweeps; cursor; cursor = cursor->active_next)
         if (cursor->next == this) cursor->next = registry_next_;
       if (registry_prev_) registry_prev_->registry_next_ = registry_next_;

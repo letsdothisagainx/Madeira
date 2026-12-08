@@ -294,9 +294,17 @@ int main() {
     const auto deadline=std::chrono::steady_clock::now()+std::chrono::seconds(2);
     while (!finished && std::chrono::steady_clock::now()<deadline) std::this_thread::yield();
     require(finished,"pressure trim blocked on busy instance mutex");
+    require(dynamicRegistryState().incomplete_count==1,"busy skip lost explicit incomplete state");
+    {
+      std::lock_guard<mutex> registry_lock(dynamicRegistryState().mutex);
+      bool incomplete=false;
+      for (const auto &stamp:dynamicRegistryState().completed_sweeps)
+        if (stamp.domain==q1 && stamp.valid && !stamp.running && !stamp.complete) incomplete=true;
+      require(incomplete,"busy registry pass incorrectly published completed suppression");
+    }
     lock.unlock(); trim.join();
-    DynamicBuffer::TrimCompletedForQueue(q1,40,true);
-    require(backing.bytes==256,"skipped instance never reclaimed after unlock");
+    DynamicBuffer::RetryIncompleteForQueue(q1,40,true);
+    require(backing.bytes==256&&dynamicRegistryState().incomplete_count==0,"unlocked incomplete owner was not retired/cleared");
   }
   {
     // Emptying a reusable FIFO does not retire its warm-cache credit. The

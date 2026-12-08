@@ -97,6 +97,11 @@ ReclaimTextureGrowth(CommandQueue &queue, uint64_t bytes, bool release_warm = fa
     // Only this queue's proven GPU-complete cache entries are eligible.
     // Existing hot leases and high/low-water hysteresis retain control.
     DynamicBuffer::TrimCompletedForQueue(queue.memoryDomain(), coherent, release_warm, nullptr, bytes);
+  } else {
+    // This stamp suppresses full sweeps, not unfinished recovery. A bounded
+    // registry-owned retry list survives busy skips without forging retirement
+    // epochs or retaining a raw pointer in this thread-local caller state.
+    DynamicBuffer::RetryIncompleteForQueue(queue.memoryDomain(), coherent, release_warm, nullptr, bytes);
   }
   // The warm-name drain is latched for a pressure episode, but newly completed
   // transient submissions can become reclaimable later in the same episode.

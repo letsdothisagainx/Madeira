@@ -40,11 +40,12 @@ namespace dxmt {
 constexpr uint64_t MiB=uint64_t{1}<<20, floor_bytes=201326592;
 uint64_t headroom_plus_backing=0;
 bool unknown_measurement=false;
+std::atomic<uint64_t> native_sample_clock{1};
 MemoryPressureSnapshot memoryPressureSnapshot(bool) {
   auto p=g_pressure;
   p.available=headroom_plus_backing>backing.bytes ? headroom_plus_backing-backing.bytes : 0;
   p.footprint=(uint64_t{6}<<30)-p.available;p.limit=p.footprint+p.available;p.reserve=768*MiB;
-  p.sampled_ns=++g_pressure.sampled_ns;p.valid=!unknown_measurement;
+  p.sampled_ns=native_sample_clock.fetch_add(1,std::memory_order_relaxed);p.valid=!unknown_measurement;
   return p;
 }
 struct Initializer {
@@ -54,12 +55,12 @@ struct Initializer {
   bool waitForMemoryPressure(uint64_t,uint64_t timeout){++waits;require(timeout==50,"wait bound changed");return false;}
 };
 struct CommandQueue {
-  uint64_t domain=0,coherent=10;bool drained=false;
+  uint64_t domain=0,coherent=10;std::atomic<bool> drained{false};
   Initializer initializer;
   uint64_t memoryDomain()const{return domain;}
   uint64_t CoherentSeqId()const{return coherent;}
   uint64_t trimCompletedTransientMemory(){return 0;}
-  bool allocationRecoveryDrain(uint64_t status){bool first=status==3&&!drained;drained=true;return first;}
+  bool allocationRecoveryDrain(uint64_t status){return status==3&&!drained.exchange(true);}
   CommandQueue&queue(){return *this;}
 };
 struct MTLD3D11Device {CommandQueue q;CommandQueue&GetDXMTDevice(){return q;}};
@@ -154,3 +155,180 @@ with tempfile.TemporaryDirectory(prefix='madeira-texture-epoch-') as directory:
         result=subprocess.run([str(binary)],text=True,capture_output=True,timeout=30)
         assert result.returncode==0,result.stdout+result.stderr
         print(result.stdout.strip())
+
+
+BUSY_MAIN = r'''
+}
+struct HeldInstance {
+ dxmt::Rc<dxmt::DynamicBuffer> owner;
+ std::promise<void> locked,release;
+ std::thread thread;
+ bool finished=false;
+ explicit HeldInstance(dxmt::DynamicBuffer*p):owner(p){
+  auto ready=locked.get_future();auto stop=release.get_future();
+  thread=std::thread([this,stop=std::move(stop)]()mutable{
+   std::unique_lock<std::mutex> lock(owner->mutex_);locked.set_value();stop.wait();
+  });ready.wait();
+ }
+ void finish(){if(finished)return;release.set_value();thread.join();owner=nullptr;finished=true;}
+ ~HeldInstance(){finish();}
+};
+int main(int argc,char**argv){
+ using namespace dxmt;
+ require(argc==2,"scenario missing");const unsigned scenario=std::strtoul(argv[1],nullptr,10);
+ constexpr uint64_t request=1463632,available=201460016;
+ constexpr uint64_t domain=0xbc01;
+ MTLD3D11Device device;auto&q=device.q;q.domain=domain;
+ auto attempt=[&]{ResourceGrowthPermit p(request);return PrepareTextureGrowth(&device,p,request,[&]{return request;});};
+ if(scenario==0){
+  Buffer b(2*MiB);b.current()->data[0]=0x4a;Rc<DynamicBuffer>d=new DynamicBuffer(&b,{},domain);
+  auto entry=b.allocate({},nullptr);entry->data[0]=0x71;d->recycle(10,std::move(entry));
+  headroom_plus_backing=available+backing.bytes;
+  const auto epoch=DynamicBuffer::CompletedRetirementEpoch();
+  HeldInstance held(d.ptr());
+  require(!attempt(),"busy backing invented an admission");
+  require(registry_node_visits==2,"first call must include both busy reclamation attempts");
+  held.finish();
+#ifdef BASELINE_BUSY
+  for(unsigned i=0;i<101;++i)require(!attempt(),"frozen baseline unexpectedly revisited busy owner");
+  require(registry_node_visits==2&&d->fifo.size()==1&&backing.bytes==4*MiB,"baseline did not retain completed FIFO after unlock");
+  DynamicBuffer::TrimCompletedForQueue(domain,10,true);
+  require(backing.bytes==2*MiB&&d->fifo.empty()&&attempt(),"safe direct-sweep positive control did not recover");
+  std::cout<<"BASELINE22276: 2 busy visits, unlock + 101 texture attempts cause zero visits; unchanged direct trim releases 2MiB and admits (modeled headroom)\n";
+#else
+  require(!dynamicRegistryState().completed_sweeps[0].complete || dynamicRegistryState().incomplete_count==1,"busy pass marked complete");
+  release_probe=+[]{
+   require(dynamicRegistryState().mutex.try_lock(),"retry destructor held registry lock");dynamicRegistryState().mutex.unlock();
+  };
+  require(attempt(),"unlocked completed backing was skipped by texture suppression");
+  require(release_probe==nullptr&&registry_node_visits==2&&incomplete_probe_visits==1,"retry did not use bounded owner-only path");
+  require(d->fifo.empty()&&backing.bytes==2*MiB&&dynamicRegistryState().incomplete_count==0,"incomplete state or actual backing was retained");
+  const auto scans=registry_node_visits.load(),probes=incomplete_probe_visits.load();
+  for(unsigned i=0;i<100;++i)require(attempt(),"completed duplicate changed admission");
+  require(registry_node_visits==scans&&incomplete_probe_visits==probes,"completed unchanged pass repeated scans/probes");
+  std::cout<<"PASS production texture path: busy then unlock at unchanged keys recovers actual owned 2MiB; 100 completed duplicate calls suppress all owner walks\n";
+#endif
+  require(b.current()->data[0]==0x4a&&DynamicBuffer::CompletedRetirementEpoch()==epoch,"current backing changed or contention manufactured retirement");
+ }
+#ifndef BASELINE_BUSY
+ else if(scenario==1){
+  Buffer b(2*MiB);Rc<DynamicBuffer>d=new DynamicBuffer(&b,{},domain);
+  auto entry=b.allocate({},nullptr);d->recycle(10,std::move(entry));headroom_plus_backing=available+backing.bytes;
+  HeldInstance held(d.ptr());
+  for(unsigned i=0;i<101;++i)require(!attempt(),"persistently busy backing was released");
+  require(registry_node_visits==2&&incomplete_probe_visits==200,"persistent contention performed full scans or exceeded one pending owner per attempt");
+  require(backing.bytes==4*MiB&&dynamicRegistryState().incomplete_count==1,"persistent busy state lost");
+  held.finish();require(attempt(),"persistent busy entry was not recoverable after unlock");
+  std::cout<<"PASS 101 persistently busy texture calls: only initial 2 full visits, 200 one-owner nonblocking probes, no self-loop/deadlock; unlock recovers\n";
+ }else if(scenario==2){
+  Buffer b(2*MiB),small(MiB/2);Rc<DynamicBuffer>d=new DynamicBuffer(&b,{},domain),other=new DynamicBuffer(&small,{},domain);
+  d->recycle(10,b.allocate({},nullptr));other->recycle(10,small.allocate({},nullptr));headroom_plus_backing=available+backing.bytes;
+  HeldInstance held(d.ptr());require(!attempt(),"small initial release must not cover request");
+  require(other->fifo.empty()&&backing.bytes==4*MiB+MiB/2,"mixed sweep lost useful initial release or busy backing");
+  const auto full=registry_node_visits.load();held.finish();require(attempt(),"mixed progress suppressed final busy owner");
+  require(registry_node_visits==full&&d->fifo.empty()&&dynamicRegistryState().incomplete_count==0,"mixed retry repeated registry scan");
+  std::cout<<"PASS mixed useful releases and remaining busy owner retain incomplete outcome through texture path\n";
+ }else if(scenario==3||scenario==4){
+  Buffer b(2*MiB);b.current()->data[0]=0x33;Rc<DynamicBuffer>d=new DynamicBuffer(&b,{},domain);
+  auto entry=b.allocate({},nullptr);entry->data[0]=0x57;Rc<BufferAllocation>external;
+  if(scenario==4)external=entry;
+  d->recycle(scenario==3?11:10,std::move(entry));headroom_plus_backing=available+backing.bytes;
+  HeldInstance held(d.ptr());require(!attempt(),"busy protected backing was released");held.finish();
+  require(!attempt(),"pending/external ownership was mistaken for released physical backing");
+  require(backing.bytes==4*MiB&&b.current()->data[0]==0x33,"protected/current contents changed");
+  if(scenario==3){
+   require(d->fifo.size()==1&&d->fifo.front().allocation->data[0]==0x57,"pending GPU backing lost");
+   q.coherent=11;require(attempt(),"genuine later completion did not reclaim");
+  }else{
+   require(d->fifo.empty()&&external->data[0]==0x57,"external native owner not retained after cache detachment");
+   external=nullptr;require(attempt(),"fresh headroom after real last owner was not admitted");
+  }
+  std::cout<<"PASS pending GPU/external/native/current ownership and truthful failure, then genuine completion/last-owner recovery\n";
+ }else if(scenario==5){
+  Buffer b(2*MiB);Rc<DynamicBuffer>d=new DynamicBuffer(&b,{},domain+1);
+  d->recycle(10,b.allocate({},nullptr));headroom_plus_backing=available+backing.bytes;
+  HeldInstance held(d.ptr());DynamicBuffer::TrimCompletedForQueue(domain+1,10,true);held.finish();
+  require(!attempt()&&d->fifo.size()==1,"foreign queue completion authorized release");
+  require(DynamicBuffer::RetryIncompleteForQueue(domain+1,10,true)==2*MiB,"own queue could not recover its pending owner");
+  require(attempt(),"genuine measured headroom not admitted after foreign lifetime correctly retired");
+  std::cout<<"PASS queue identity protected through bounded incomplete retry\n";
+ }else if(scenario==6){
+  Buffer b(2*MiB);Rc<DynamicBuffer>d=new DynamicBuffer(&b,{},domain);d->recycle(10,b.allocate({},nullptr));headroom_plus_backing=available+backing.bytes;
+  HeldInstance held(d.ptr());require(!attempt(),"busy precondition");held.finish();
+  std::atomic<bool>go{false};std::atomic<unsigned>successes{0};std::vector<std::thread>workers;
+  for(unsigned t=0;t<8;++t)workers.emplace_back([&]{while(!go.load(std::memory_order_acquire))std::this_thread::yield();for(unsigned i=0;i<50;++i)if(attempt())++successes;});
+  go.store(true,std::memory_order_release);for(auto&t:workers)t.join();
+  require(successes>0&&attempt()&&backing.bytes==2*MiB&&backing.destroyed==1&&dynamicRegistryState().incomplete_count==0,"concurrent retry lost state/double-released or invented headroom");
+  std::cout<<"PASS 8 concurrent texture requesters: one actual backing destruction, balanced retry state, valid admission\n";
+ }else if(scenario==7){
+  Buffer b(2*MiB);Rc<DynamicBuffer>d=new DynamicBuffer(&b,{},domain);d->recycle(10,b.allocate({},nullptr));headroom_plus_backing=available+backing.bytes;
+  HeldInstance held(d.ptr());require(!attempt(),"busy precondition");held.finish();
+  std::atomic<bool>go{false};std::thread requester([&]{while(!go.load(std::memory_order_acquire))std::this_thread::yield();for(unsigned i=0;i<1000;++i)(void)attempt();});
+  go.store(true,std::memory_order_release);d=nullptr;requester.join();
+  require(backing.bytes==2*MiB&&dynamicRegistryState().incomplete_count==0&&dynamicRegistryState().incomplete_head==nullptr&&dynamicRegistryState().incomplete_cursor==nullptr,"destroyed owner left stale retry identity");
+  Rc<DynamicBuffer>successor=new DynamicBuffer(&b,{},domain+1);require(!successor->incomplete_pending_,"new owner inherited stale recovery state");
+  std::cout<<"PASS concurrent texture recovery and owner destruction: unregister clears non-owning retry state before delete; successor clean\n";
+ }else if(scenario==8){
+  Buffer b(4096);Rc<DynamicBuffer>d=new DynamicBuffer(&b,{},domain);
+  for(unsigned i=0;i<150;++i)d->recycle(10,b.allocate({},nullptr));headroom_plus_backing=available+backing.bytes;
+  HeldInstance held(d.ptr());require(!attempt(),"busy precondition");held.finish();
+  require(!attempt(),"150 small returns cannot cover destination shortfall");
+  require(d->fifo.size()==22&&dynamicRegistryState().incomplete_count==1,"retry exceeded 64 references per call or lost continuation");
+  require(!attempt()&&d->fifo.empty()&&dynamicRegistryState().incomplete_count==0,"bounded continuation did not finish, or insufficient headroom invented success");
+  require(backing.bytes==4096&&backing.destroyed==150,"bounded continuation exact ownership balance");
+  std::cout<<"PASS 64-reference retry batches, recoverable partial owner, exact destruction and truthful insufficient-headroom failure\n";
+ }else if(scenario==9){
+  constexpr unsigned n=40;std::vector<std::unique_ptr<Buffer>>buffers;std::vector<Rc<DynamicBuffer>>owners;std::vector<std::unique_ptr<HeldInstance>>held;
+  for(unsigned i=0;i<n;++i){
+   buffers.push_back(std::make_unique<Buffer>(2*MiB));owners.emplace_back(new DynamicBuffer(buffers.back().get(),{},domain+i+1));
+   owners.back()->recycle(10,buffers.back()->allocate({},nullptr));held.push_back(std::make_unique<HeldInstance>(owners.back().ptr()));
+   DynamicBuffer::TrimCompletedForQueue(domain+i+1,10,true);
+  }
+  q.domain=domain+n;headroom_plus_backing=available+backing.bytes;require(!attempt(),"all-busy round-robin precondition");
+  held.back()->finish();const auto full=registry_node_visits.load();const auto probes=incomplete_probe_visits.load();
+  bool admitted=false;for(unsigned i=0;i<4&&!admitted;++i)admitted=attempt();
+  require(admitted&&registry_node_visits==full&&incomplete_probe_visits-probes<=128,"bounded cursor failed to reach unlocked owner through foreign/busy nodes");
+  require(backing.destroyed==1,"round-robin released foreign owner");
+  for(auto&h:held)h->finish();owners.clear();buffers.clear();
+  require(dynamicRegistryState().incomplete_count==0,"round-robin pending registry leaked");
+  std::cout<<"PASS 40 incomplete owners: bounded 16-total-probe cursor crosses foreign nodes fairly, never full-rescans, destruction unlinks remaining owners\n";
+ }
+#endif
+ require(backing.bytes==0,"scenario teardown leaked backing");
+}
+'''
+
+# Frozen complete producer/caller sources from the tested22276c4e build.
+# Unlike a direct-trim busy-lock test, these include both suppression layers.
+busy_frozen = {}
+for suffix, expected in {
+    'hpp': '1facd9e50b0b99b18256aa52e9f1e376c780de81c266d49af75bdfa931af5b94',
+    'cpp': '3d8806788a9537ba481d7f7e73df4196e5e9086561c67ba9791ccdcd7850ecbb',
+    'inc': '9c405c29216563d7b2f007ad376853b78ac85e16ad3ad4bdf25dfec2654e892d',
+}.items():
+    data=(ROOT/('tests/host/fixtures/dxmt-incomplete-22276c4e.'+suffix)).read_bytes()
+    assert hashlib.sha256(data).hexdigest()==expected,'frozen22276 production source changed'
+    busy_frozen[suffix]=data.decode()
+with tempfile.TemporaryDirectory(prefix='madeira-texture-busy-') as directory:
+    directory=Path(directory)
+    for name,h,c,helper,scenarios in [
+        ('busy-baseline',busy_frozen['hpp'],busy_frozen['cpp'],
+         H.function_body(busy_frozen['inc'],'static void\nReclaimTextureGrowth('),[0]),
+        ('busy-candidate',header,D.stage_file(D.FILES[1],(ROOT/'dxmt'/D.FILES[1]).read_text()),current,range(10)),
+    ]:
+        c=H.trim_visit_instrumentation(c)
+        if name=='busy-candidate':
+            assert c.count('      ++probes;')==1
+            c=c.replace('      ++probes;','      ++probes; incomplete_probe_visits.fetch_add(1,std::memory_order_relaxed);')
+        counters=H.COUNTERS+'namespace dxmt { std::atomic<uint64_t> incomplete_probe_visits{0}; }\n'
+        text='#include <future>\n'+prelude+H.census_types()+counters+H.dynamic_header(h)+H.dynamic_methods(c)
+        text+=adapters+helper+'\n'+prepare+BUSY_MAIN
+        cpp,binary=directory/(name+'.cpp'),directory/name;cpp.write_text(text)
+        subprocess.run([*shlex.split(os.environ.get('CXX','c++')),'-std=c++20','-O1','-g','-pthread',
+            '-fsanitize=address,undefined','-fno-omit-frame-pointer',
+            *(['-DBASELINE_BUSY'] if name=='busy-baseline' else []),
+            '-I',str(ROOT/'dxmt/src/util'),str(cpp),'-o',str(binary)],check=True)
+        for scenario in scenarios:
+            result=subprocess.run([str(binary),str(scenario)],text=True,capture_output=True,timeout=30)
+            assert result.returncode==0,(name,scenario,result.stdout+result.stderr)
+            print(result.stdout.strip(),flush=True)

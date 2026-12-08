@@ -129,6 +129,7 @@ def stage_file(name,s):
   s=once(s,'bool allocation_denied = false) {','bool allocation_denied = false, ResourceRequestEvidence *request = nullptr) {')
   s=once(s,'  const auto pressure = memoryPressureSnapshot(true);','  const auto pressure = memoryPressureSnapshot(true);\n  uint64_t released=0;')
   s=once(s,'    DynamicBuffer::TrimCompletedForQueue(queue.memoryDomain(), coherent, release_warm, nullptr, bytes);','    released += DynamicBuffer::TrimCompletedForQueue(queue.memoryDomain(), coherent, release_warm, nullptr, bytes);')
+  s=once(s,'    DynamicBuffer::RetryIncompleteForQueue(queue.memoryDomain(), coherent, release_warm, nullptr, bytes);','    released += DynamicBuffer::RetryIncompleteForQueue(queue.memoryDomain(), coherent, release_warm, nullptr, bytes);')
   s=once(s,'    queue.trimCompletedTransientMemory();','    released += queue.trimCompletedTransientMemory();')
   s=once(s,'  queue.initializer.trimMemoryPressure(allocation_denied || release_warm);','  released += queue.initializer.trimMemoryPressure(allocation_denied || release_warm);\n  if(request) request->reclaim(pressure.valid ? pressure.footprint : 0,released,0,pressure.sampled_ns,0);')
   s=once(s,'uint64_t bytes, Forecast &&forecast) {','uint64_t bytes, Forecast &&forecast, ResourceRequestEvidence *request = nullptr) {')

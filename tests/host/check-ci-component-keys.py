@@ -95,6 +95,7 @@ cases = {
     'dxmt-pressure-budget': ('build/dxmt-ios/memory_pressure.hpp', {'dxmt', 'ipa'}),
     'dxmt-small-buffers': ('build/dxmt-ios/small_buffer_heap.h', {'dxmt','ipa'}),
     'dxmt-small-buffer-stage': ('tools/build/stage-dxmt-small-buffers.py', {'dxmt','ipa'}),
+    'dxmt-incomplete-code-proof': ('tools/check-dxmt-incomplete-code.py', {'dxmt','ipa'}),
     'dxmt-small-buffer-proof': ('tools/check-small-buffer-code.py', {'dxmt','ipa'}),
     'dxmt-pressure-native': ('build/dxmt-ios/memory_pressure_native.h', {'dxmt', 'ipa'}),
     'dxmt-heap-relief-native': ('build/dxmt-ios/native_heap_relief.h', {'dxmt', 'ipa'}),
