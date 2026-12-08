@@ -162,7 +162,7 @@ jobs:
                   value,section,typ,storage,aux=struct.unpack_from('<IhHBB',data,at+8)
                   if typ==32 and 0<section<=nsec:funcs.append((name.decode(errors='replace'),value,section))
                   i+=1+aux
-              targets={(v,s) for name,v,s in funcs if 'CompletedRetirementEpoch' in name}
+              targets={(v,s) for name,v,s in funcs if name.endswith('CompletedRetirementEpochEv')}
               print('COFF epoch diagnostic',hex(machine),'functions',len(funcs),'matches',[(name,v,section) for name,v,section in funcs if 'CompletedRetirementEpoch' in name or 'ReclaimTextureGrowth' in name],flush=True)
               assert len(targets)==1,'missing or aliased compiled retirement-epoch accessor: '+repr(targets)
               value,section=targets.pop();rva,raw,size,flags=secs[section-1]
@@ -172,7 +172,7 @@ jobs:
                   end=min([v for _,v,s in funcs if s==section and v>value]+[size])
                   assert flags&0x20000000 and 0<end-value<=262144 and end<=size
                   return rva+value,data[raw+value:raw+end]
-              getter=next(f for f in funcs if 'CompletedRetirementEpoch' in f[0]);start,code=body(getter)
+              getter=next(f for f in funcs if f[0].endswith('CompletedRetirementEpochEv'));start,code=body(getter)
               assert len(code)>=4 and any(code),'empty retirement implementation'
               callers=[]
               for f in funcs:
