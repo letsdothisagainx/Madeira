@@ -68,6 +68,19 @@ static void contracts(id<MTLDevice> d,id<MTLCommandQueue> q){
  // Unsupported, private, oversized, unknown owner and pressure rejection fall back.
  REQUIRE(!mdsb_new_buffer(d,65568,0));REQUIRE(!mdsb_new_buffer(d,4096,MTLResourceStorageModePrivate));REQUIRE(!mdsb_new_buffer(d,4096,(MTLResourceOptions)(1ull<<30)));
  test_owner=nullptr;REQUIRE(!mdsb_new_buffer(d,4096,0));test_owner=(void*)1;deny_growth=true;b=create(d,4096,true);REQUIRE(!b.heap&&mdsb_snapshot().capacity==0);[b release];deny_growth=false;
+ // Compatible option groups remain separate. The production cache policy
+ // normally removes write-combined; direct coverage also preserves its opt-in.
+ a=mdsb_new_buffer(d,4096,MTLResourceHazardTrackingModeTracked);
+ b=mdsb_new_buffer(d,4096,MTLResourceHazardTrackingModeUntracked|MTLResourceCPUCacheModeWriteCombined);
+ REQUIRE(a&&b&&a.heap!=b.heap&&a.cpuCacheMode==MTLCPUCacheModeDefaultCache&&b.cpuCacheMode==MTLCPUCacheModeWriteCombined&&b.hazardTrackingMode==MTLHazardTrackingModeUntracked);pattern(b,0xdead);verify_gpu(q,b,0xdead);[a release];[b release];
+ // The DXMT residency contract declares the real resource for indirect GPU
+ // addressing. Verify an intra-buffer offset through a genuine argument table.
+ ap=[[NSAutoreleasePool alloc]init];a=create(d,4096,true);pattern(a,0x4567);
+ NSError* indirect_error=nil;id<MTLLibrary> indirect_library=[d newLibraryWithSource:@"#include <metal_stdlib>\nusing namespace metal;struct Table{device const uint* p[[id(0)]];};kernel void indirect(constant Table& t[[buffer(0)]],device uint* o[[buffer(1)]]){o[0]=t.p[0];}" options:nil error:&indirect_error];REQUIRE(indirect_library);
+ id<MTLFunction> indirect_fn=[indirect_library newFunctionWithName:@"indirect"];id<MTLArgumentEncoder> arguments=[indirect_fn newArgumentEncoderWithBufferIndex:0];REQUIRE(arguments);
+ id<MTLBuffer> argument_buffer=[d newBufferWithLength:arguments.encodedLength options:0];id<MTLBuffer> indirect_result=[d newBufferWithLength:4 options:0];[arguments setArgumentBuffer:argument_buffer offset:0];[arguments setBuffer:a offset:256 atIndex:0];
+ id<MTLComputePipelineState> indirect_pipeline=[d newComputePipelineStateWithFunction:indirect_fn error:&indirect_error];REQUIRE(indirect_pipeline);
+ id<MTLCommandBuffer> indirect_work=[q commandBuffer];id<MTLComputeCommandEncoder> indirect_encoder=[indirect_work computeCommandEncoder];[indirect_encoder setComputePipelineState:indirect_pipeline];[indirect_encoder setBuffer:argument_buffer offset:0 atIndex:0];[indirect_encoder setBuffer:indirect_result offset:0 atIndex:1];[indirect_encoder useResource:a usage:MTLResourceUsageRead];[indirect_encoder dispatchThreads:MTLSizeMake(1,1,1) threadsPerThreadgroup:MTLSizeMake(1,1,1)];[indirect_encoder endEncoding];[arguments release];[a release];REQUIRE(mdsb_snapshot().live==1);finish(indirect_work);REQUIRE(*(uint32_t*)indirect_result.contents==(0x4567^64));[indirect_result release];[argument_buffer release];[indirect_pipeline release];[indirect_fn release];[indirect_library release];[ap drain];REQUIRE(mdsb_snapshot().live==0);
  // Owner generations cannot share even identical device/options.
  a=create(d,4096,true);test_lease=2;b=create(d,4096,true);REQUIRE(a.heap!=b.heap);[a release];[b release];test_lease=1;
  // Buffer-backed view and descendant outlive the originating object. Propagate
