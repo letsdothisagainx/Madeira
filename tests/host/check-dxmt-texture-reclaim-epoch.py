@@ -273,9 +273,11 @@ int main(int argc,char**argv){
   for(unsigned i=0;i<150;++i)d->recycle(10,b.allocate({},nullptr));headroom_plus_backing=available+backing.bytes;
   HeldInstance held(d.ptr());require(!attempt(),"busy precondition");held.finish();
   require(!attempt(),"150 small returns cannot cover destination shortfall");
-  require(d->fifo.size()==22&&dynamicRegistryState().incomplete_count==1,"retry exceeded 64 references per call or lost continuation");
+  require(d->fifo.size()==22&&dynamicRegistryState().incomplete_count==1&&incomplete_census_visits==0,"retry exceeded 64 references per call or lost continuation");
   require(!attempt()&&d->fifo.empty()&&dynamicRegistryState().incomplete_count==0,"bounded continuation did not finish, or insufficient headroom invented success");
-  require(backing.bytes==4096&&backing.destroyed==150,"bounded continuation exact ownership balance");
+  require(backing.bytes==4096&&backing.destroyed==150&&incomplete_census_visits==0,"bounded continuation exceeded census bound or ownership balance");
+  const auto &census=g_dyn_stats[d->census_id_];
+  require(census.depth==0&&census.eligible_n==0&&census.eligible_bytes==0&&census.inelig_n==0&&census.inelig_bytes==0,"bounded census pop accounting leaked entries/bytes");
   std::cout<<"PASS 64-reference retry batches, recoverable partial owner, exact destruction and truthful insufficient-headroom failure\n";
  }else if(scenario==9){
   constexpr unsigned n=40;std::vector<std::unique_ptr<Buffer>>buffers;std::vector<Rc<DynamicBuffer>>owners;std::vector<std::unique_ptr<HeldInstance>>held;
@@ -320,7 +322,8 @@ with tempfile.TemporaryDirectory(prefix='madeira-texture-busy-') as directory:
         if name=='busy-candidate':
             assert c.count('      ++probes;')==1
             c=c.replace('      ++probes;','      ++probes; incomplete_probe_visits.fetch_add(1,std::memory_order_relaxed);')
-        counters=H.COUNTERS+'namespace dxmt { std::atomic<uint64_t> incomplete_probe_visits{0}; }\n'
+            c=c.replace('  for (const auto &entry : fifo) {','  for (const auto &entry : fifo) { incomplete_census_visits.fetch_add(1,std::memory_order_relaxed);',1)
+        counters=H.COUNTERS+'namespace dxmt { std::atomic<uint64_t> incomplete_probe_visits{0}, incomplete_census_visits{0}; }\n'
         text='#include <future>\n'+prelude+H.census_types()+counters+H.dynamic_header(h)+H.dynamic_methods(c)
         text+=adapters+helper+'\n'+prepare+BUSY_MAIN
         cpp,binary=directory/(name+'.cpp'),directory/name;cpp.write_text(text)

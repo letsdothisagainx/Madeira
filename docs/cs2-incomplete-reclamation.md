@@ -29,7 +29,10 @@ is independent of the four remembered sweep stamps.
 
 A texture's unchanged full-sweep stamp now routes to RetryIncompleteForQueue.
 That method probes at most 16 incomplete owners (foreign/busy owners consume the
-same limit) and detaches at most 64 references per invocation. A protected
+same limit) and detaches at most 64 references per invocation. It updates
+existing census counters per popped entry without walking the remaining FIFO;
+that preserves the per-owner census reference frontier until its normal full
+refresh. A protected
 round-robin cursor provides progress through larger lists without a whole
 registry scan, timer, background worker, blocking instance lock or polling wait.
 The original two recovery opportunities inside PrepareTextureGrowth are

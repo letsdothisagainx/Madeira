@@ -329,7 +329,7 @@ DynamicBuffer::ClearIncompleteLocked(DynamicBuffer *dynamic) {
 bool
 DynamicBuffer::retireCompletedLocked(uint64_t coherent_seq_id, uint64_t warm_budget, bool critical,
     bool allow_new, const DynamicBuffer *pending_request, Rc<BufferAllocation> *retired,
-    size_t &count, size_t capacity, uint64_t &detached_bytes, uint64_t &detached_count) {
+    size_t &count, size_t capacity, uint64_t &detached_bytes, uint64_t &detached_count, bool refresh_census) {
   updateLeaseLocked(coherent_seq_id, warm_budget, critical, allow_new);
   // The requester is about to consume its own genuine reusable backing.
   // Never purge it immediately before allocate checks its FIFO.
@@ -340,9 +340,15 @@ DynamicBuffer::retireCompletedLocked(uint64_t coherent_seq_id, uint64_t warm_bud
   while (fifo.size() > keep_names && count < capacity &&
          fifo.front().will_free_at <= coherent_seq_id) {
     auto &entry = fifo.front();
-    bytes += entry.allocation.ptr() ? entry.allocation->census_bytes_ : 0;
+    const uint64_t entry_bytes = entry.allocation.ptr() ? entry.allocation->census_bytes_ : 0;
+    const uint64_t retired_at = entry.will_free_at;
+    bytes += entry_bytes;
     retired[count++] = std::move(entry.allocation);
     fifo.pop_front();
+    // Keep the existing per-owner census reference frontier on bounded
+    // retries. Per-pop accounting is constant work; advancing that census
+    // would walk the entire remaining FIFO under the instance lock.
+    if (!refresh_census) recordQueuePopLocked(entry_bytes, retired_at);
     ++n;
   }
   if (n) {
@@ -355,7 +361,7 @@ DynamicBuffer::retireCompletedLocked(uint64_t coherent_seq_id, uint64_t warm_bud
     detached_bytes += bytes;
     detached_count += n;
   }
-  if (n || (!fifo.empty() && census_coherent_ != coherent_seq_id))
+  if (refresh_census && (n || (!fifo.empty() && census_coherent_ != coherent_seq_id)))
     updateCensusLocked(coherent_seq_id);
 
   return count == capacity && fifo.size() > keep_names && fifo.front().will_free_at <= coherent_seq_id;
@@ -392,7 +398,7 @@ DynamicBuffer::RetryIncompleteForQueue(uint64_t queue_domain, uint64_t coherent_
       if (!instance_lock.owns_lock()) continue;
       const bool more = dynamic->retireCompletedLocked(coherent_seq_id, warm_budget, critical,
           pressure.valid && pressure.reserve, pending_request, retired.data(), count, retired.size(),
-          detached_bytes, detached_count);
+          detached_bytes, detached_count, false);
       if (!more) ClearIncompleteLocked(dynamic);
     }
     remaining = registry.incomplete_count.load(std::memory_order_relaxed);
@@ -409,7 +415,7 @@ DynamicBuffer::RetryIncompleteForQueue(uint64_t queue_domain, uint64_t coherent_
     ERR("[incomplete-reclaim-v1] policy=bounded-owner-retry-v1 domain=", queue_domain,
         " coherent=", coherent_seq_id, " probes=", probes, " incomplete-owners=", remaining,
         " detached-capacity=", detached_bytes, " available-after=", pressure.available,
-        " available-valid=", pressure.valid, " physical-freed=unmeasured");
+        " available-valid=", pressure.valid, " physical-freed=unmeasured census-frontier=per-owner-preserved");
   return detached_bytes;
 }
 
@@ -588,10 +594,10 @@ def stage_file(path, source):
   DynamicBuffer *registry_prev_ = nullptr;
   DynamicBuffer *registry_next_ = nullptr;
   DynamicBuffer *incomplete_prev_ = nullptr, *incomplete_next_ = nullptr;
-  bool incomplete_pending_ = false;
   uint64_t census_coherent_ = 0;
   std::atomic<bool> has_cached_names_{false};
   std::atomic<bool> lease_pending_{false};
+  bool incomplete_pending_ = false; // share the existing flag padding
   uint64_t cache_credit_bytes_ = 0;
   uint64_t request_epoch_ = 0, lease_attempt_epoch_ = ~0ull;
   uint64_t request_gap_ = 1, reuse_age_ = 0;
@@ -600,7 +606,7 @@ def stage_file(path, source):
   static void ClearIncompleteLocked(DynamicBuffer *);
   bool retireCompletedLocked(uint64_t coherent_seq_id, uint64_t warm_budget, bool critical,
       bool allow_new, const DynamicBuffer *pending_request, Rc<BufferAllocation> *retired,
-      size_t &count, size_t capacity, uint64_t &detached_bytes, uint64_t &detached_count);
+      size_t &count, size_t capacity, uint64_t &detached_bytes, uint64_t &detached_count, bool refresh_census = true);
   uint64_t allocationCostLocked() const;
   void noteRequestLocked(uint64_t coherent_seq_id);
   bool hotAtLocked(uint64_t coherent_seq_id) const;
