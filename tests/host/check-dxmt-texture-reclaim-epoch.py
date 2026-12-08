@@ -43,7 +43,7 @@ bool unknown_measurement=false;
 MemoryPressureSnapshot memoryPressureSnapshot(bool) {
   auto p=g_pressure;
   p.available=headroom_plus_backing>backing.bytes ? headroom_plus_backing-backing.bytes : 0;
-  p.footprint=(uint64_t{6}<<30)-p.available;p.limit=p.footprint+p.available;
+  p.footprint=(uint64_t{6}<<30)-p.available;p.limit=p.footprint+p.available;p.reserve=768*MiB;
   p.sampled_ns=++g_pressure.sampled_ns;p.valid=!unknown_measurement;
   return p;
 }
