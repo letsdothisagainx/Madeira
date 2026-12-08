@@ -20,7 +20,7 @@ def main():
   for variant in ('baseline','candidate'):
    results[variant]=[]
    for trial in range(3):
-    log=subprocess.check_output([str(exe),variant],text=True,stderr=subprocess.STDOUT,timeout=90);(a.output/(variant+'-'+str(trial)+'.log')).write_text(log);print(log,flush=True);results[variant].append([json.loads(x) for x in log.splitlines() if x.startswith('{')])
+    result=subprocess.run([str(exe),variant],text=True,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,timeout=90);log=result.stdout;(a.output/(variant+'-'+str(trial)+'.log')).write_text(log);print(log,flush=True);result.check_returncode();results[variant].append([json.loads(x) for x in log.splitlines() if x.startswith('{')])
   # Require actual correctness and representative populated peak benefit before
   # packaging. Report the complete states, not requested-length estimates.
   import statistics
