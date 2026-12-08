@@ -13,7 +13,7 @@ permissions:
   contents: write
 
 concurrency:
-  group: publish-ipa-24047aee
+  group: publish-ipa-8c9521ab
   cancel-in-progress: false
 
 jobs:
@@ -22,17 +22,20 @@ jobs:
     timeout-minutes: 10
     env:
       GH_TOKEN: ${{ github.token }}
-      SOURCE_REVISION: 24047aeedcf37c61753c6fd69f3b8f730f4f1bf6
-      SOURCE_RUN: '47963643533'
-      CHECKS_RUN: '47963643289'
-      UDP_RUN: '47963643894'
-      UDP_REFERENCE_RUN: '47963643136'
-      SOURCE_UUID: 01E598ED-05AD-32DC-92AC-721052F5971F
-      SOURCE_ARCHIVE_SHA256: 53888114aef6cc208fe7918cb6a5eba8aca4c99a8e7a67a70fb7d0ae2c43b4c3
-      SOURCE_ARTIFACT_ID: '16125356886'
-      SYMBOL_ARTIFACT_ID: '16124073903'
-      SYMBOL_ARCHIVE_SHA256: a718f2c08ca59fda186cb9b03bce01b3e443eb254e383baa2b066ba7041cbe59
-      RELEASE_TAG: ipa-24047aee
+      SOURCE_REVISION: 8c9521abba34847b7ced013eabee84f4738f3332
+      SOURCE_RUN: '47994232031'
+      CHECKS_RUN: '47994232028'
+      UDP_RUN: '47994232007'
+      UDP_REFERENCE_RUN: '47994232089'
+      SOURCE_UUID: 2CB895AC-1807-395E-A40E-F68A139506CD
+      SOURCE_ARCHIVE_SHA256: a55fc8fa4a40e6abc5eff0785291f0652ce1d0fd4d59ad8f1c3e27ed80f3d2a1
+      SOURCE_ARTIFACT_ID: '16139222838'
+      SYMBOL_ARTIFACT_ID: '16138963576'
+      SYMBOL_ARCHIVE_SHA256: 43dec3e135ac4a253584fcf5b1d36abc1b07454e87527be3cd824270e431a252
+      METAL_RUN: '47994232105'
+      METAL_ARTIFACT_ID: '16138715720'
+      METAL_ARCHIVE_SHA256: 876cef34d1c0080f3a03787a4e4ab095477122f7b3d3b8a8d5f78113aa1fbea0
+      RELEASE_TAG: ipa-8c9521ab
     steps:
       - name: Require the exact successful build and artifact
         run: |
@@ -50,7 +53,7 @@ jobs:
           assert checks['status'] == 'completed' and checks['conclusion'] == 'success'
           assert checks['head_sha'] == os.environ['SOURCE_REVISION']
           assert checks['path'] == '.github/workflows/cs2-loading-inspect.yml'
-          for key, workflow in [('UDP_RUN','udp-send-compat.yml'),('UDP_REFERENCE_RUN','udp-destination-contract.yml')]:
+          for key, workflow in [('UDP_RUN','udp-send-compat.yml'),('UDP_REFERENCE_RUN','udp-destination-contract.yml'),('METAL_RUN','metal-small-buffers.yml')]:
               focused=api('/actions/runs/'+os.environ[key])
               assert focused['status']=='completed' and focused['conclusion']=='success'
               assert focused['head_sha']==os.environ['SOURCE_REVISION']
@@ -67,6 +70,11 @@ jobs:
           with open(os.environ['GITHUB_ENV'], 'a') as env:
               env.write('SOURCE_ARTIFACT=' + str(artifact['id']) + '\n')
               env.write('ARCHIVE_SHA256=' + artifact['digest'].split(':', 1)[1] + '\n')
+          metal = api('/actions/artifacts/' + os.environ['METAL_ARTIFACT_ID'])
+          assert metal['name']=='Metal-small-buffer-measurements' and not metal['expired']
+          assert str(metal['workflow_run']['id'])==os.environ['METAL_RUN']
+          assert metal['workflow_run']['head_sha']==os.environ['SOURCE_REVISION']
+          assert metal['digest']=='sha256:'+os.environ['METAL_ARCHIVE_SHA256']
           symbols = api('/actions/artifacts/' + os.environ['SYMBOL_ARTIFACT_ID'])
           assert symbols['name'] == 'Madeira-native-symbols' and not symbols['expired']
           assert str(symbols['workflow_run']['id']) == os.environ['SOURCE_RUN']
@@ -99,7 +107,7 @@ jobs:
           PY
       - uses: actions/checkout@v4
         with:
-          ref: 24047aeedcf37c61753c6fd69f3b8f730f4f1bf6
+          ref: 8c9521abba34847b7ced013eabee84f4738f3332
           persist-credentials: false
       - uses: actions/checkout@v4
         with:
@@ -200,6 +208,29 @@ jobs:
           proof.update(ipaBytes=ipa.stat().st_size, ipaSHA256=digest.hexdigest(), sourceRevision=os.environ['SOURCE_REVISION'], buildRun=os.environ['SOURCE_RUN'], udpRun=os.environ['UDP_RUN'], referenceRun=os.environ['UDP_REFERENCE_RUN'])
           Path('release-output/udp-destination-package.json').write_text(json.dumps(proof,sort_keys=True)+'\n')
           PY_UDP
+          python3 tools/check-small-buffer-code.py release-verify/Payload/Madeira.app/Madeira.debug.dylib > release-output/small-buffer-package.json
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$METAL_ARTIFACT_ID/zip" > "$RUNNER_TEMP/metal-measurements.zip"
+          printf '%s  %s\n' "$METAL_ARCHIVE_SHA256" "$RUNNER_TEMP/metal-measurements.zip" | sha256sum --check --strict
+          python3 - <<'PY_SMALL_METAL'
+          import hashlib,json,os,zipfile
+          from pathlib import Path
+          proof=json.loads(Path('release-output/small-buffer-package.json').read_text())
+          proof.update(source=os.environ['SOURCE_REVISION'],buildRun=os.environ['SOURCE_RUN'],metalRun=os.environ['METAL_RUN'],headerSHA256=hashlib.sha256(Path('build/dxmt-ios/small_buffer_heap.h').read_bytes()).hexdigest())
+          Path('release-output/small-buffer-package.json').write_text(json.dumps(proof,sort_keys=True)+'\n')
+          with zipfile.ZipFile(Path(os.environ['RUNNER_TEMP'])/'metal-measurements.zip') as z:
+              assert z.getinfo('summary.json').file_size<65536
+              summary=json.loads(z.read('summary.json'))
+              assert z.getinfo('candidate-0.log').file_size<1048576
+              log=z.read('candidate-0.log').decode()
+          assert 'PASS actual Metal:' in log
+          device=next(x for x in log.splitlines() if x.startswith('DEVICE '))
+          for phase in ('gpu-completed','churn-peak'):
+              assert summary['candidate'][phase]['metalDelta']<summary['baseline'][phase]['metalDelta']
+              assert summary['candidate'][phase]['footprintDelta']<=summary['baseline'][phase]['footprintDelta']
+          assert summary['candidate']['fully-released']['heapCapacity']==0
+          report=dict(source=os.environ['SOURCE_REVISION'],run=os.environ['METAL_RUN'],artifact=os.environ['METAL_ARTIFACT_ID'],archiveSHA256=os.environ['METAL_ARCHIVE_SHA256'],device=device,measurements=summary,scope='real host Metal; not iPhone gameplay or savings attribution')
+          Path('release-output/small-buffer-metal-results.json').write_text(json.dumps(report,sort_keys=True)+'\n')
+          PY_SMALL_METAL
           python3 delivery-tools/tests/host/check-store-recovery-package-inspector.py
           python3 delivery-tools/tools/check-store-recovery-package.py --ipa release-output/Madeira.ipa --revision "$SOURCE_REVISION" --require-pressure-boundary --require-recovery-scope --require-cs2-tso-profile --require-cs2-churn-backing --require-loader-cleanup --require-wow-common-cleanup --require-cs2-mixed-fresh --require-mach-retry-episode > release-output/recovery-package.json
           cat release-output/recovery-package.json
@@ -268,30 +299,32 @@ jobs:
       - name: Publish the same IPA as a stable prerelease asset
         run: |
           cat > "$RUNNER_TEMP/ipa-release-notes.txt" <<'NOTES'
-          Madeira 24047aeedcf37c61753c6fd69f3b8f730f4f1bf6 — fresh iOS L1-only lookup initialization
+          Madeira 8c9521abba34847b7ced013eabee84f4738f3332 — bounded small shared Metal buffer heaps
 
-          Source: 24047aeedcf37c61753c6fd69f3b8f730f4f1bf6
-          Runtime implementation: 5c89b5f199293f4aa639f45538a55caad046b6c3
+          Source: 8c9521abba34847b7ced013eabee84f4738f3332
+          Runtime implementation: 797e9a76feb347ef4277209bec0f858789c49e2b
           Branch: codex/cs2-live-memory-upload-reuse-20261116
-          Native UUID: 01E598ED-05AD-32DC-92AC-721052F5971F
-          Build/package verification: https://github.com/letsdothisagainx/Madeira/actions/runs/47963643533
-          Required regressions, iPhone SDK and Darwin measurement: https://github.com/letsdothisagainx/Madeira/actions/runs/47963643289
-          Darwin lookup measurement job: https://github.com/letsdothisagainx/Madeira/actions/runs/47963643289/job/147132026522
-          Production UDP ownership/error checks: https://github.com/letsdothisagainx/Madeira/actions/runs/47963643894
-          Native Windows/Darwin references: https://github.com/letsdothisagainx/Madeira/actions/runs/47963643136
-          Symbols: Madeira-native-symbols in build 47963643533
+          Native UUID: 2CB895AC-1807-395E-A40E-F68A139506CD
+          IPA build and independent package verification: https://github.com/letsdothisagainx/Madeira/actions/runs/47994232031
+          Required regressions and iPhone SDK: https://github.com/letsdothisagainx/Madeira/actions/runs/47994232028
+          Real Metal correctness, populated measurements and sanitizer checks: https://github.com/letsdothisagainx/Madeira/actions/runs/47994232105
+          UDP compatibility: https://github.com/letsdothisagainx/Madeira/actions/runs/47994232007
+          Native Windows/Darwin references: https://github.com/letsdothisagainx/Madeira/actions/runs/47994232089
+          Symbols: Madeira-native-symbols in build 47994232031
           Publication revision: __PUBLICATION_REVISION__
           IPA SHA256: __BUILT_IPA_SHA256__
 
-          Functional change: newly allocated iOS L1-only LookupCache construction no longer reads the full 2 MiB allocation. The existing constrained nonexecutable VirtualAlloc2 MEM_RESERVE | MEM_COMMIT route installs new MAP_PRIVATE | MAP_ANON backing in owned free FEX arena space, including address reuse. Full-L2 scrubs, allocation/failure/sentinel guards, full allocation/entry layout, dynamic masks, lookup/insertion/invalidation, clear/reset and destruction remain intact. A bounded [lookup-init-v1] policy=fresh-anon-no-scan-v1 mode=l1-only receipt reports no fabricated stale-byte measurement.
+          Local 64-bit eligible shared buffers of at most 4096 bytes now use 16 KiB placement heaps, capped at 32 MiB with no empty reserve. Every allocation keeps its own native MTLBuffer and actual length, CPU pointer and GPU address. Device size/alignment, effective CPU-cache/hazard options, owner and lease govern disjoint slots. Unsupported, remote, WOW64, private, no-copy, large and unsuccessful requests use the existing standalone path. All exposed bytes of a new object are zeroed, including slot reuse; live DynamicBuffer reuse is unchanged.
 
-          The production-extract fixture compiles the fully staged class/header, allocator hooks, Windows wrapper and native reserve dispatcher. Its constrained reserved-placement map_view extract and OS/container/config/view adapters are documented. It checks dirty/release/same-address zero-fill, neighbors, geometry, failed allocation/metadata and rollback, lookup miss/insert/hit/invalidation, growth/shrink, clear, static masks, full-L2 initialization and teardown. Both frontend wrapper branches pass ASan/UBSan. Frozen baseline reverses only this overlay. Package checks inspect the real constructor and HasL2=false emitted branch in both shipping PE images, reject the old scan even with a new policy marker, and bind original/staged sources/recipe hashes to image/code hashes and exact IPA copies.
+          A native lease follows the MTLBuffer and every bridge-created buffer texture/view descendant. It has no resource retain cycle. Slots return only on final native lease deallocation, and empty heaps release outside allocator locks. Complete slab creation is admitted through the existing physical floor/pending-credit controller, materialized before publication, and measured rather than treating logical detached bytes as freed RAM. Slab/lease/metadata bounds and current capacity/occupancy are separate from cumulative activity and host footprint. Allocator/association overhead is unmeasured as a portable guarantee.
 
-          Apple Silicon Darwin (16 KiB host pages), five warmed intervals per variant, before full zero verification: median baseline footprint/resident/internal increase 2,097,152 bytes, 128 faults and 192,708 ns initialization; candidate zero bytes/faults and 833 ns. Compressed and page-in deltas were zero for both. This is owned-fixture initialization behavior, with explicit bookkeeping/logging adapters, not a persistent iPhone saving or end-to-end performance measurement. Hot caches can later touch every page; neither 2 MiB per live cache nor 278 times 2 MiB is a phone saving claim.
+          Actual Apple Silicon Darwin Metal exposes an Apple Paravirtual device, not this iPhone GPU. Device queries measured 4096-byte standalone buffers as 16384 allocated bytes versus 4096-byte placement size at 256 alignment. Three warmed trials with identical fully populated mixed buffers, real GPU blit/compute readback and persistent/churn lifetimes: median GPU-completed Metal allocation 38,797,312 -> 11,288,576 bytes; host footprint 43,253,824 -> 13,893,696 bytes. Pin/churn and post-autorelease samples are lower too; fully released target Metal allocation and pool capacity return to zero. Remaining host allocator/driver footprint is reported separately. Allocation and retirement latencies, complete states and limitations are in small-buffer-metal-results.json. The per-interval baseline is warmed equally, including fixed allocator metadata; fixed table size and unmeasured allocator/association overhead are reported separately. No heap/child double counting or phone savings forecast.
 
-          Preserved: prior callret demand-zero and constrained FIFO credit corrections, UDP ownership/error handling, fresh backing and retired-WOW cleanup, admission floor/credits, graphics settings, installation/prefix/accounts/game files/configuration, Steam authentication, input, launch/recovery/QoS/TSO/STLR, loader/WOW64, alias and lifetime safeguards. JIT remains exactly 1152 MiB: 768 MiB image plus 384 MiB code. No graphics-quality, timeout, executable-pool discard or memory-floor change.
+          Correctness checks cover native objects/real pointers/GPU addresses and offsets, CPU/GPU checksums, indirect argument-buffer reads with useResource residency, compatible cache/hazard isolation, texture-buffer views/descendants, poisoned reuse and neighbors, deferred GPU submission/retention, delayed autorelease, native lease finalization, concurrent retirement, ordinary nil-factory rollback adapters, unsupported/no-copy/pressure fallback, strict 32 MiB exhaustion, fragmentation and complete teardown. The exact production header compiles in iPhone Objective-C mode; separate ASan/UBSan checks pass. Package inspection requires the actual native allocator/zeroing/credit calls, both view propagation paths and lease deallocation/retirement, bound to compiled hashes and source recipes, not merely a policy string. Existing PE API/ABI remains intact.
 
-          Device status: the prior build's remote activation, admission refusals and genuine renderer null read remain the relevant outcome. This candidate has not established playable gameplay or fixed the separate changelevel/reconnect issue. Install over Madeira, use the normal foreground Steam/CS2 launch/join/play flow, then Export Run. Compare headroom, admission failures, frame/input progress and survival after remote activation separately. No PC/Mac or manual edits.
+          Preserved: lookup/callret fresh-anon-no-scan-v1, constrained-fifo-v1, upload retirement, UDP ownership/error handling, fresh backing and retired-WOW cleanup, installation/prefix/account/game/configuration, graphics/input, launch/recovery/TSO/STLR/QoS, memory floors/credits and process/alias safeguards. JIT remains 1152 MiB: 768 MiB image and 384 MiB code; no executable-pool discard.
+
+          Expected native receipt: [small-buffer-heap-v1] policy=placement-lease-v1, slab=16384, cap=33554432, max-length=4096, empty-reserve=0. Current live leases, logical/occupied/capacity and pending slabs are not physical bytes freed. Install over Madeira, follow normal foreground Steam launch and Dust II join/play, then Export Run. Phone headroom, admission failures, visible rendering/input response and survival beyond the previous exit point remain unverified. Run2200's later Steam exit c0000005 is current evidence beyond its structured cutoff; no faulting instruction/thread was captured. This candidate is not a confirmed crash or playability repair.
           NOTES
           python3 - <<'PY_NOTES'
           import os
@@ -300,11 +333,11 @@ jobs:
           p.write_text(p.read_text().replace('__BUILT_IPA_SHA256__', os.environ['SOURCE_IPA_SHA256']).replace('__PUBLICATION_REVISION__', os.environ['GITHUB_SHA']))
           PY_NOTES
           if gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            gh release edit "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --title 'Madeira 24047aee - fresh L1 lookup initialization candidate' --notes-file "$RUNNER_TEMP/ipa-release-notes.txt"
+            gh release edit "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --title 'Madeira 8c9521ab - small shared buffer heap candidate' --notes-file "$RUNNER_TEMP/ipa-release-notes.txt"
           else
-            gh release create "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --title 'Madeira 24047aee - fresh L1 lookup initialization candidate' --notes-file "$RUNNER_TEMP/ipa-release-notes.txt" --draft --prerelease
+            gh release create "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --title 'Madeira 8c9521ab - small shared buffer heap candidate' --notes-file "$RUNNER_TEMP/ipa-release-notes.txt" --draft --prerelease
           fi
-          gh release upload "$RELEASE_TAG" release-output/Madeira.ipa release-output/SHA256SUMS release-output/recovery-package.json release-output/run-evidence-package.json release-output/native-symbols.json release-output/dxmt-cache-credit-package.json release-output/fex-callret-package.json release-output/fex-lookup-package.json release-output/udp-destination-package.json --repo "$GITHUB_REPOSITORY" --clobber
+          gh release upload "$RELEASE_TAG" release-output/Madeira.ipa release-output/SHA256SUMS release-output/recovery-package.json release-output/run-evidence-package.json release-output/native-symbols.json release-output/dxmt-cache-credit-package.json release-output/fex-callret-package.json release-output/fex-lookup-package.json release-output/udp-destination-package.json release-output/small-buffer-package.json release-output/small-buffer-metal-results.json --repo "$GITHUB_REPOSITORY" --clobber
           gh release edit "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --draft=false --prerelease --latest=false
       - name: Verify the public download without authentication
         run: |
