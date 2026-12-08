@@ -28,7 +28,7 @@ COMMON_MEMORY_MARKERS = (b'[dynamic-memory-pressure-v1]', b'policy=bounded-hot-v
 # previously required native marker without claiming native D3D9 uses it.
 SHADER_BYTECODE_MARKERS = (b'[shader-bytecode-v1]', b'policy=lossless-lz-v1')
 PE_MARKERS = (*COMMON_MEMORY_MARKERS, *SHADER_BYTECODE_MARKERS)
-NATIVE_MARKERS = (*COMMON_MEMORY_MARKERS, b'[madeira-memory-pressure-v1]', b'[native-heap-relief-v1]',
+NATIVE_MARKERS = (*COMMON_MEMORY_MARKERS, b'[small-buffer-heap-v1] policy=placement-lease-v1', b'[madeira-memory-pressure-v1]', b'[native-heap-relief-v1]',
                   b'[metal-resource-batch-v1]', b'release-probe=opt-in',
                   b'[texture-growth-budget-v1]', b'[metal-vertex-descriptor-owner-v1]',
                   b'[texture-live-budget-v2]', b'[texture-gpu-events-v1]')
@@ -36,6 +36,7 @@ APP_NATIVE_MARKERS = (b'[texture-growth-retire-v1]',)
 FACTORY_MARKERS = (b'[texture-admission-v1]', b'[texture-gpu-credit-v1]', b'[texture-compact-upload-v1]',
                    b'[texture-bounded-upload-v1]', b'[texture-row-window-v1]', b'[texture-fence-observe-v1]')
 RECIPES = (
+    'tools/build/stage-dxmt-small-buffers.py', 'build/dxmt-ios/small_buffer_heap.h', 'tools/check-small-buffer-code.py',
     'tools/build/stage-dxmt-memory-compat.py', 'tools/build/stage-dxmt-upload-memory.py',
     'tools/build/stage-dxmt-initializer-failure.py', 'tools/build/stage-dxmt-upload-window.py',
     'tools/build/stage-dxmt-dynamic-memory.py', 'tools/build/stage-dxmt-memory-pressure.py',

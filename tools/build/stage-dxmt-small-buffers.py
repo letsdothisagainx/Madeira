@@ -40,7 +40,7 @@ static int md_small_buffer_identity(void **owner, uint64_t *lease) {
 #endif
   return md_resource_growth_identity(owner,lease,0)==1;
 }
-static uint64_t md_small_buffer_begin(void *owner,uint64_t lease,size_t bytes) {
+__attribute__((noinline)) static uint64_t md_small_buffer_begin(void *owner,uint64_t lease,size_t bytes) {
   void *current=NULL;uint64_t live=0;
   if(!md_small_buffer_identity(&current,&live)||current!=owner||live!=lease)return 0;
   struct madeira_ctl_args a={0};a.ptr=bytes;md_resource_growth_acquire(&a);

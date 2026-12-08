@@ -74,7 +74,10 @@ def stage(source):
     spec = importlib.util.spec_from_file_location('madeira_native_batch', path)
     batch = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(batch)
-    return batch.stage(stage_pressure_only(source))
+    small_spec = importlib.util.spec_from_file_location('madeira_small_buffers', Path(__file__).with_name('stage-dxmt-small-buffers.py'))
+    small = importlib.util.module_from_spec(small_spec)
+    small_spec.loader.exec_module(small)
+    return small.stage(batch.stage(stage_pressure_only(source)))
 
 
 def main():
@@ -90,6 +93,7 @@ def main():
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_bytes(output)
     shutil.copyfile(args.headers / 'memory_pressure_native.h', args.output.parent / 'memory_pressure_native.h')
+    shutil.copyfile(args.headers / 'small_buffer_heap.h', args.output.parent / 'small_buffer_heap.h')
     shutil.copyfile(args.headers / 'native_heap_relief.h', args.output.parent / 'native_heap_relief.h')
     shutil.copyfile(args.headers / 'resource_growth_event_native.h', args.output.parent / 'resource_growth_event_native.h')
     print(json.dumps({'stage': 'memory-pressure-v1', 'source_sha256': hashlib.sha256(original).hexdigest(),

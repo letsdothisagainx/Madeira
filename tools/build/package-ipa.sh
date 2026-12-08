@@ -214,3 +214,5 @@ python3 "$ROOT/tools/build/native-provenance.py" check --root "$ROOT" \
 
 python3 "$ROOT/tools/check-run-evidence-package.py" --ipa "$DIST/Madeira.ipa"
 python3 "$ROOT/tools/check-fex-lookup-package.py" --root "$APP" --ipa "$DIST/Madeira.ipa"
+
+python3 "$ROOT/tools/check-small-buffer-code.py" "$APP/Madeira.debug.dylib"

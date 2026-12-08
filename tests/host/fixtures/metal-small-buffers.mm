@@ -37,8 +37,31 @@ static void finish(id<MTLCommandBuffer> cb){dispatch_semaphore_t sem=dispatch_se
 static void pattern(id<MTLBuffer> b,uint32_t value){auto p=(uint32_t*)[b contents];REQUIRE(p);for(size_t i=0;i<[b length]/4;i++)p[i]=value^uint32_t(i);}
 static uint64_t check(const void* memory,size_t n,uint32_t value){auto p=(const uint32_t*)memory;uint64_t sum=0;for(size_t i=0;i<n/4;i++){REQUIRE(p[i]==(value^uint32_t(i)));sum+=p[i];}return sum;}
 static void verify_gpu(id<MTLCommandQueue> q,id<MTLBuffer> source,uint32_t value){NSAutoreleasePool* ap=[[NSAutoreleasePool alloc]init];id<MTLBuffer> dest=[q.device newBufferWithLength:source.length options:MTLResourceStorageModeShared];id<MTLCommandBuffer> cb=[q commandBuffer];id<MTLBlitCommandEncoder> e=[cb blitCommandEncoder];[e copyFromBuffer:source sourceOffset:0 toBuffer:dest destinationOffset:0 size:source.length];[e endEncoding];finish(cb);check([dest contents],source.length,value);[dest release];[ap drain];}
+@interface MDSBFailHeap : NSObject {id<MTLHeap> backing;}
+-(id)initWithBacking:(id<MTLHeap>)h;
+@end
+@implementation MDSBFailHeap
+-(id)initWithBacking:(id<MTLHeap>)h {self=[super init];backing=h;return self;}
+-(NSUInteger)size {return backing.size;}
+-(id<MTLBuffer>)newBufferWithLength:(NSUInteger)n options:(MTLResourceOptions)o offset:(NSUInteger)p {return n==MDSB_SLAB_BYTES?[backing newBufferWithLength:n options:o offset:p]:nil;}
+-(void)dealloc {[backing release];[super dealloc];}
+@end
+@interface MDSBFailDevice : NSObject {id<MTLDevice> backing;BOOL child;}
+-(id)initWithDevice:(id<MTLDevice>)d child:(BOOL)c;
+@end
+@implementation MDSBFailDevice
+-(id)initWithDevice:(id<MTLDevice>)d child:(BOOL)c {self=[super init];backing=[d retain];child=c;return self;}
+-(BOOL)hasUnifiedMemory {return backing.hasUnifiedMemory;}
+-(MTLSizeAndAlign)heapBufferSizeAndAlignWithLength:(NSUInteger)n options:(MTLResourceOptions)o {return [backing heapBufferSizeAndAlignWithLength:n options:o];}
+-(id<MTLHeap>)newHeapWithDescriptor:(MTLHeapDescriptor*)d {return child?(id<MTLHeap>)[[MDSBFailHeap alloc]initWithBacking:[backing newHeapWithDescriptor:d]]:nil;}
+-(void)dealloc {[backing release];[super dealloc];}
+@end
 static void contracts(id<MTLDevice> d,id<MTLCommandQueue> q){
  REQUIRE(mdsb_snapshot().live==0);
+ for(BOOL child:{NO,YES}){id device=[[MDSBFailDevice alloc]initWithDevice:d child:child];REQUIRE(!mdsb_new_buffer((id<MTLDevice>)device,4096,0));[device release];REQUIRE(mdsb_snapshot().capacity==0&&mdsb_snapshot().live==0);}
+ // Caller-owned/no-copy memory never enters the placement allocator.
+ void* owned=nullptr;REQUIRE(!posix_memalign(&owned,16384,16384));memset(owned,0x5a,16384);Info info{};info.memory.ptr=owned;info.length=16384;Params params{(uintptr_t)d,&info,0};production_factory(&params);id<MTLBuffer> external=(id<MTLBuffer>)params.ret;REQUIRE(external&&external.contents==owned&&!external.heap&&mdsb_snapshot().live==0);[external release];free(owned);
+
  NSAutoreleasePool* ap=[[NSAutoreleasePool alloc]init];
  id<MTLBuffer> a=create(d,4096,true),b=create(d,4096,true);REQUIRE(a!=b&&a.heap&&a.heap==b.heap&&a.heapOffset!=b.heapOffset);pattern(a,0xa5a5);pattern(b,0x5a5a);verify_gpu(q,a,0xa5a5);verify_gpu(q,b,0x5a5a);
  size_t offset=a.heapOffset;[a release];a=create(d,4096,true);REQUIRE(a.heap==b.heap&&a.heapOffset==offset);for(size_t i=0;i<a.length;i++)REQUIRE(((unsigned char*)a.contents)[i]==0);check(b.contents,b.length,0x5a5a);[a release];[b release];[ap drain];REQUIRE(mdsb_snapshot().live==0&&mdsb_snapshot().capacity==0);
@@ -53,6 +76,7 @@ static void contracts(id<MTLDevice> d,id<MTLCommandQueue> q){
  MTLTextureDescriptor* td=[MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatR32Uint width:64 height:1 mipmapped:NO];td.storageMode=MTLStorageModeShared;td.usage=MTLTextureUsageShaderRead|MTLTextureUsagePixelFormatView;
  id<MTLTexture> texture=[a newTextureWithDescriptor:td offset:0 bytesPerRow:256];REQUIRE(texture);mdsb_inherit(a,texture);
  id<MTLTexture> view=[texture newTextureViewWithPixelFormat:MTLPixelFormatR32Uint];REQUIRE(view);mdsb_inherit(texture,view);
+ MTLTextureDescriptor* linear=[[MTLTextureDescriptor alloc]init];linear.textureType=MTLTextureTypeTextureBuffer;linear.pixelFormat=MTLPixelFormatR32Uint;linear.width=1024;linear.height=1;linear.depth=1;linear.storageMode=MTLStorageModeShared;linear.usage=MTLTextureUsageShaderRead;id<MTLTexture> tb=[a newTextureWithDescriptor:linear offset:0 bytesPerRow:4096];REQUIRE(tb);mdsb_inherit(a,tb);[linear release];[tb release];
  [a release];[texture release];REQUIRE(mdsb_snapshot().live==1);
  NSError* error=nil;NSString* code=@"#include <metal_stdlib>\nusing namespace metal; kernel void read_view(texture2d<uint,access::read> t[[texture(0)]], device uint* o[[buffer(0)]],uint x[[thread_position_in_grid]]){if(x<64)o[x]=t.read(uint2(x,0)).x;}";
  id<MTLLibrary> library=[d newLibraryWithSource:code options:nil error:&error];REQUIRE(library);id<MTLFunction> fn=[library newFunctionWithName:@"read_view"];id<MTLComputePipelineState> pipeline=[d newComputePipelineStateWithFunction:fn error:&error];REQUIRE(pipeline);
@@ -65,6 +89,18 @@ static void contracts(id<MTLDevice> d,id<MTLCommandQueue> q){
  std::vector<std::thread> threads;std::atomic<bool> failed=false;
  for(unsigned t=0;t<6;t++)threads.emplace_back([&,t]{try{NSAutoreleasePool* local=[[NSAutoreleasePool alloc]init];for(unsigned n=0;n<200;n++){auto x=create(d,4096,true);auto y=create(d,4096,true);for(size_t k=0;k<4096;k++)REQUIRE(((unsigned char*)x.contents)[k]==0);pattern(x,0x123400+t);pattern(y,n);check(x.contents,4096,0x123400+t);if(n%50==0)verify_gpu(q,y,n);[x release];[y release];}[local drain];}catch(...){failed=true;}});
  for(auto& t:threads)t.join();REQUIRE(!failed&&mdsb_snapshot().live==0&&mdsb_snapshot().capacity==0&&credit_begin==credit_end);puts("PASS actual Metal: separate objects/pointers/addresses, zeroed reuse, neighbors, generation isolation, fallbacks, GPU buffer/read-view checksums, descendant/deferred/autorelease lifetime, concurrent retirement, no retained empty slabs");
+}
+static void capacity(id<MTLDevice> d){
+ NSAutoreleasePool* ap=[[NSAutoreleasePool alloc]init];std::vector<id<MTLBuffer>> buffers;
+ for(unsigned i=0;i<16384;i++){id<MTLBuffer> b=mdsb_new_buffer(d,2048,0);REQUIRE(b);buffers.push_back(b);}
+ REQUIRE(mdsb_snapshot().capacity==33554432&&mdsb_snapshot().live==16384);
+ REQUIRE(!mdsb_new_buffer(d,4096,0));
+ for(unsigned i=0;i<buffers.size();i+=2){[buffers[i] release];buffers[i]=nil;}
+ // Every free hole is 2 KiB; no 4 KiB range fits despite free aggregate bytes.
+ REQUIRE(mdsb_snapshot().occupied==16777216&&mdsb_snapshot().capacity==33554432);
+ REQUIRE(!mdsb_new_buffer(d,4096,0));
+ for(auto b:buffers)[b release];[ap drain];REQUIRE(mdsb_snapshot().live==0&&mdsb_snapshot().capacity==0);
+ puts("PASS real Metal strict capacity/lease cap, fragmented fallback, rollback and complete empty-slab teardown");
 }
 static void measure(id<MTLDevice> d,id<MTLCommandQueue> q,bool pooled){
  const char* variant=pooled?"candidate":"baseline";NSAutoreleasePool* ap=[[NSAutoreleasePool alloc]init];
@@ -80,14 +116,24 @@ static void measure(id<MTLDevice> d,id<MTLCommandQueue> q,bool pooled){
  // Keep one per four small resources: deliberate long-lived slab pins mixed
  // with rename churn. No compaction or movement of their live bytes.
  begin=std::chrono::steady_clock::now();for(size_t i=0;i<count;i++)if(i%4){[buffers[i] release];buffers[i]=nil;}
- for(unsigned frame=0;frame<8;frame++){std::vector<id<MTLBuffer>> churn;for(unsigned i=0;i<256;i++){auto b=create(d,4096,pooled);pattern(b,i+frame);churn.push_back(b);}for(auto b:churn)[b release];}
+ Sample churn_peak{};
+ for(unsigned frame=0;frame<8;frame++){
+  NSAutoreleasePool* fp=[[NSAutoreleasePool alloc]init];std::vector<id<MTLBuffer>> churn;
+  for(unsigned i=0;i<256;i++){auto b=create(d,4096,pooled);pattern(b,i+frame);churn.push_back(b);}
+  id<MTLCommandBuffer> work=[q commandBuffer];id<MTLBlitCommandEncoder> blit=[work blitCommandEncoder];
+  for(unsigned i=0;i<256;i++)[blit copyFromBuffer:churn[i] sourceOffset:0 toBuffer:output destinationOffset:i*4096 size:4096];[blit endEncoding];finish(work);
+  for(unsigned i=0;i<256;i++)check((char*)output.contents+i*4096,4096,i+frame);
+  Sample now=sample(d);if(now.footprint>churn_peak.footprint)churn_peak=now;
+  for(auto b:churn)[b release];[fp drain];
+ }
+ print(variant,"churn-peak",churn_peak,base);
  end=std::chrono::steady_clock::now();print(variant,"pins-and-churn",sample(d),base,std::chrono::duration_cast<std::chrono::nanoseconds>(end-begin).count());
  // Drain queued/autoreleased native work before the second retention sample.
  [ap drain];ap=[[NSAutoreleasePool alloc]init];print(variant,"post-autorelease-drain",sample(d),base);
- begin=std::chrono::steady_clock::now();for(auto b:buffers)[b release];[output release];[ap drain];end=std::chrono::steady_clock::now();
- print(variant,"fully-released",sample(d),base,std::chrono::duration_cast<std::chrono::nanoseconds>(end-begin).count());REQUIRE(mdsb_snapshot().capacity==0&&mdsb_snapshot().live==0);
+ begin=std::chrono::steady_clock::now();for(auto b:buffers)[b release];[ap drain];end=std::chrono::steady_clock::now();
+ print(variant,"fully-released",sample(d),base,std::chrono::duration_cast<std::chrono::nanoseconds>(end-begin).count());REQUIRE(mdsb_snapshot().capacity==0&&mdsb_snapshot().live==0);[output release];
 }
 int main(int argc,char**argv){NSAutoreleasePool* root=[[NSAutoreleasePool alloc]init];try{REQUIRE(argc==2);id<MTLDevice> d=MTLCreateSystemDefaultDevice();REQUIRE(d&&d.hasUnifiedMemory);printf("DEVICE %s unified=%d\n",d.name.UTF8String,(int)d.hasUnifiedMemory);id<MTLCommandQueue> q=[d newCommandQueue];REQUIRE(q);
  for(size_t n:{size_t(256),size_t(4096),size_t(8192),size_t(32768),size_t(65568)}){auto sa=[d heapBufferSizeAndAlignWithLength:n options:MTLResourceHazardTrackingModeTracked];auto b=[d newBufferWithLength:n options:0];pattern(b,12);verify_gpu(q,b,12);printf("GEOMETRY length=%zu standalone=%zu heap-size=%zu alignment=%zu\n",n,b.allocatedSize,sa.size,sa.align);[b release];}
- contracts(d,q);bool pooled=!strcmp(argv[1],"candidate");measure(d,q,pooled);[q release];[d release];[root drain];return 0;
+ contracts(d,q);if(!strcmp(argv[1],"capacity")){capacity(d);[q release];[d release];[root drain];return 0;}bool pooled=!strcmp(argv[1],"candidate");measure(d,q,pooled);[q release];[d release];[root drain];return 0;
  }catch(const std::exception& e){fprintf(stderr,"FAIL %s\n",e.what());[root drain];return 1;}}
