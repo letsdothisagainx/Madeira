@@ -13,7 +13,7 @@ permissions:
   contents: write
 
 concurrency:
-  group: publish-ipa-12d0fc99
+  group: publish-ipa-d7110f9c
   cancel-in-progress: false
 
 jobs:
@@ -22,15 +22,17 @@ jobs:
     timeout-minutes: 10
     env:
       GH_TOKEN: ${{ github.token }}
-      SOURCE_REVISION: 12d0fc990ae179c3eec09944096d4b03d732d8ac
-      SOURCE_RUN: '47744836341'
-      CHECKS_RUN: '47744832985'
-      SOURCE_UUID: E87806AD-82FA-3E7A-83EE-7E285E0960FE
-      SOURCE_ARCHIVE_SHA256: ae6a8f786c48edae4dac3ed4808811f7cb48c7292883b26afea088bcf10d5ef0
-      SOURCE_ARTIFACT_ID: '16028920207'
-      SYMBOL_ARTIFACT_ID: '16028720921'
-      SYMBOL_ARCHIVE_SHA256: f6ba97611441a5dc59792ec01ff1129b2044fc108ae09f56536d97596525ac0a
-      RELEASE_TAG: ipa-12d0fc99
+      SOURCE_REVISION: d7110f9c0d9c958f955641d20737f3b6241b590b
+      SOURCE_RUN: '47952341687'
+      CHECKS_RUN: '47952347139'
+      UDP_RUN: '47952351422'
+      UDP_REFERENCE_RUN: '47952356123'
+      SOURCE_UUID: CC09FDD4-C4AC-3123-A1CF-C3BB099DAF15
+      SOURCE_ARCHIVE_SHA256: 7c276b91b4b4dd600ec8939092cb90b9ac3013aeda6355723680153dc1076cd3
+      SOURCE_ARTIFACT_ID: '16119714886'
+      SYMBOL_ARTIFACT_ID: '16120213795'
+      SYMBOL_ARCHIVE_SHA256: 1e5132df9edb32fe1dfea53a35cc7a8ac8ac449fe4bf9cbd1621640037f3fcb6
+      RELEASE_TAG: ipa-d7110f9c
     steps:
       - name: Require the exact successful build and artifact
         run: |
@@ -48,6 +50,11 @@ jobs:
           assert checks['status'] == 'completed' and checks['conclusion'] == 'success'
           assert checks['head_sha'] == os.environ['SOURCE_REVISION']
           assert checks['path'] == '.github/workflows/cs2-loading-inspect.yml'
+          for key, workflow in [('UDP_RUN','udp-send-compat.yml'),('UDP_REFERENCE_RUN','udp-destination-contract.yml')]:
+              focused=api('/actions/runs/'+os.environ[key])
+              assert focused['status']=='completed' and focused['conclusion']=='success'
+              assert focused['head_sha']==os.environ['SOURCE_REVISION']
+              assert focused['path']=='.github/workflows/'+workflow
           artifacts = api('/actions/runs/' + os.environ['SOURCE_RUN'] + '/artifacts?name=Madeira-ipa')['artifacts']
           assert len(artifacts) == 1
           artifact = artifacts[0]
@@ -92,7 +99,7 @@ jobs:
           PY
       - uses: actions/checkout@v4
         with:
-          ref: 12d0fc990ae179c3eec09944096d4b03d732d8ac
+          ref: d7110f9c0d9c958f955641d20737f3b6241b590b
           persist-credentials: false
       - uses: actions/checkout@v4
         with:
@@ -111,6 +118,7 @@ jobs:
           SOURCE_IPA_SHA256="$(sha256sum release-output/Madeira.ipa | cut -d ' ' -f 1)"
           echo "SOURCE_IPA_SHA256=$SOURCE_IPA_SHA256" >> "$GITHUB_ENV"
           printf '::notice title=Built IPA SHA256::%s\n' "$SOURCE_IPA_SHA256"
+          git submodule update --init --depth 1 wine
           python3 tools/build/native-provenance.py check --root "$GITHUB_WORKSPACE" --revision "$SOURCE_REVISION" --ipa release-output/Madeira.ipa
           python3 - <<'PY_FEX_SCRATCH'
           import hashlib, json, os, runpy, zipfile
@@ -149,7 +157,7 @@ jobs:
               Path('release-output/dxmt-cache-credit-package.json').write_text(json.dumps(receipt,sort_keys=True)+'\n')
           print('PASS constrained credit in rebuilt native and all three real D3D11 images; staged source/recipe hashes, changed payloads and preserved FEX CPUs')
           PY_FEX_SCRATCH
-          git submodule update --init --depth 1 FEX
+          git submodule update --init --depth 1 FEX wine
           mkdir -p release-verify
           unzip -q release-output/Madeira.ipa 'Payload/Madeira.app/aarch64-windows/xtajit.dll' 'Payload/Madeira.app/arm64ec-windows/xtajit64.dll' 'Payload/Madeira.app/arm64ec-windows/madeira-callret-init.json' -d release-verify
           python3 tools/check-fex-callret-package.py --root release-verify/Payload/Madeira.app --ipa release-output/Madeira.ipa
@@ -166,6 +174,19 @@ jobs:
           Path('release-output/fex-callret-package.json').write_text(json.dumps(receipt,sort_keys=True)+'\n')
           print('PASS both changed shipping callret initializers, actual code/source receipt and preserved DXMT constrained credit')
           PY_CALLRET
+          unzip -oq release-output/Madeira.ipa 'Payload/Madeira.app/Madeira.debug.dylib' -d release-verify
+          python3 tools/check-ios-network-package.py --native release-verify/Payload/Madeira.app/Madeira.debug.dylib --ipa release-output/Madeira.ipa
+          python3 - <<'PY_UDP'
+          import hashlib, json, os, runpy
+          from pathlib import Path
+          gate=runpy.run_path('tools/check-socket-destination-code.py')
+          proof=gate['inspect'](Path('release-verify/Payload/Madeira.app/Madeira.debug.dylib').read_bytes())
+          ipa=Path('release-output/Madeira.ipa'); digest=hashlib.sha256()
+          with ipa.open('rb') as stream:
+              for block in iter(lambda:stream.read(1<<20),b''): digest.update(block)
+          proof.update(ipaBytes=ipa.stat().st_size, ipaSHA256=digest.hexdigest(), sourceRevision=os.environ['SOURCE_REVISION'], buildRun=os.environ['SOURCE_RUN'], udpRun=os.environ['UDP_RUN'], referenceRun=os.environ['UDP_REFERENCE_RUN'])
+          Path('release-output/udp-destination-package.json').write_text(json.dumps(proof,sort_keys=True)+'\n')
+          PY_UDP
           python3 delivery-tools/tests/host/check-store-recovery-package-inspector.py
           python3 delivery-tools/tools/check-store-recovery-package.py --ipa release-output/Madeira.ipa --revision "$SOURCE_REVISION" --require-pressure-boundary --require-recovery-scope --require-cs2-tso-profile --require-cs2-churn-backing --require-loader-cleanup --require-wow-common-cleanup --require-cs2-mixed-fresh --require-mach-retry-episode > release-output/recovery-package.json
           cat release-output/recovery-package.json
@@ -234,32 +255,30 @@ jobs:
       - name: Publish the same IPA as a stable prerelease asset
         run: |
           cat > "$RUNNER_TEMP/ipa-release-notes.txt" <<'NOTES'
-          Madeira 12d0fc990ae179c3eec09944096d4b03d732d8ac — demand-zero callret initialization candidate
+          Madeira d7110f9c0d9c958f955641d20737f3b6241b590b — owned UDP destinations and deferred-send cleanup candidate
 
-          Runtime correction: the shared FEX CallRetStack initializer no longer scans the entire freshly allocated 8-MiB body with ZeroScrub. Both Windows PE frontends reserve new anonymous backing in the owned FEX band, then commit access. The production Wine fixed mapper installs MAP_PRIVATE|MAP_ANON|MAP_FIXED after excluding live views/native JIT ownership; FEX memory is excluded from external backing. This reserve, not commit alone, guarantees fresh zero-filled contents even at a reused address. No live/reused mapping is adopted by the initializer.
-
-          Source: 12d0fc990ae179c3eec09944096d4b03d732d8ac
+          Source: d7110f9c0d9c958f955641d20737f3b6241b590b
           Branch: codex/cs2-live-memory-upload-reuse-20261116
-          Native UUID: E87806AD-82FA-3E7A-83EE-7E285E0960FE
-          Publication revision (delivery workflow only): __PUBLICATION_REVISION__
+          Native UUID: CC09FDD4-C4AC-3123-A1CF-C3BB099DAF15
+          Build: https://github.com/letsdothisagainx/Madeira/actions/runs/47952341687
+          Required regressions and iPhone SDK: https://github.com/letsdothisagainx/Madeira/actions/runs/47952347139
+          Production UDP ownership/error tests: https://github.com/letsdothisagainx/Madeira/actions/runs/47952351422
+          Native Windows x86/x64 and Darwin references: https://github.com/letsdothisagainx/Madeira/actions/runs/47952356123
+          Symbols: Madeira-native-symbols in build 47952341687
+          Publication revision: __PUBLICATION_REVISION__
           IPA SHA256: __BUILT_IPA_SHA256__
-          Build: https://github.com/letsdothisagainx/Madeira/actions/runs/47744836341
-          Normal regressions, iPhone SDK checks and Darwin experiment: https://github.com/letsdothisagainx/Madeira/actions/runs/47744832985
-          Symbols: Madeira-native-symbols in build 47744836341
 
-          The full 8-MiB allocation, guest guards, 4-MiB default offset, state-field layout and initialization result remain. Reserve/commit failure cleanup, full-body reset/decommit/recommit, callback/unwind/exception/destruction and existing elision controls are preserved. Other ZeroScrub callers keep their behavior; its old shared-zero-page/no-footprint comment is corrected. The bounded callret-init-v1 receipt reports policy=fresh-anon-no-scan-v1 without inspecting payloads. Existing native 64-byte post-commit observation remains; no new payload read, clear, copying or executable-pool discard is added.
+          Functional change: explicit AFD send destinations are copied into the existing request allocation before native queueing. Address, port, scope and original length interpretation are preserved; only converter-used address bytes are captured. Stream destinations remain ignored. Checked arithmetic bounds the allocation, short-write continuations copy only the captured extent, and native SO_TYPE failures propagate before registration. Payload buffers retain their existing completion ownership. A deferred descriptor-lookup failure now releases the send request through the common completion path instead of returning with that allocation retained. No endpoint or successful completion is fabricated, and zero remote destinations still return the genuine failure.
 
-          Apple Silicon/Darwin experiment: three independent warmed-up before/after intervals using the production initializer and anonymous-map/commit helpers with owned OS/metadata adapters. Before full content verification, baseline footprint/resident/internal growth was 8,404,992 bytes with 513 task faults; candidate growth was 16,384 bytes with 1 fault. Compressed growth and page-ins were zero in both. Median initializer time was 967,500 ns versus 8,792 ns. The unchanged 64-byte native commit observation is included in both variants. All later full zero-content verifications passed. These are immediate macOS fixture measurements, not sustained iPhone savings, a count of live stacks or an OOM/gameplay result.
+          The production-method harness uses the real constructor, deferred callback, converter and send implementation with an owned server adapter. The frozen baseline rereads reused destination metadata and refuses previously valid destinations; the candidate preserves the original and exchanges real IPv4, IPv6 and mapped IPv6 UDP packets and replies. A separate baseline case exposes omitted request release on descriptor lookup failure; the fixture itself cleans its owned allocation. Bounds, oversized lengths, AF_UNSPEC, stream-ignore, true zero-address rejection, cancellation and ownership balance are checked under ASan/UBSan. Native Windows and Darwin tests establish their real platform destination behavior; the server adapter does not prove the full Wine server's concurrency behavior or CS2 gameplay.
 
-          ASan/UBSan contract fixtures cover new allocation, poisoned release/reallocation at the same address, neighboring live mappings, guest guard metadata, size/offset/state publication, reserve and commit refusal cleanup, full-range reset, repeat teardown and both elision settings. The actual overlay apply/manifest/restore path runs on an owned source tree. The package inspector rejects the original compiled scan in both old CPU modules even with a fake new policy string. Existing startup/retirement, constrained cache, pressure, backing, export and required SDK gates are preserved. No deliberate crash, protected-page experiment, failure-injection runtime switch or captured instruction execution.
+          The actual ARM64 package gate requires the linked destination memcpy, pointer/length stores, its production AFD caller and completion release. It also checks exact native/IPA bytes and source provenance; a policy string alone cannot pass. Expected policy: MadeiraSocketDestination:submission-owned-v1. Existing bounded failure records add destination-origin=afd-submission-owned-v1 and an available owner/lease without endpoint or packet data. No new per-send diagnostic logging. The functional path adds one SO_TYPE query and a converter-sized metadata copy per explicit send; device overhead is unmeasured.
 
-          The overlay now includes Common/CallRetStack.h for both WOW64 and ARM64EC. Component/IPA cache keys cover the changed overlay/checker, both frontend builds consume it in the shared transaction, and exact restoration is verified. The packaged callret receipt binds pinned/staged source and recipe hashes to both actual PE module hashes and noinline initializer code ranges. Machine-code inspection rejects a payload-scan loop; the policy string alone is insufficient. Final package gates and publication inspect these bytes and matching provenance/symbols. The public IPA is downloaded without authentication and compared with the immutable build artifact.
+          Limit: AE09D81D's matching GNS module uses a synchronous WSASendMsg call. The recorded zero destination's earliest upstream producer is not established, and this ownership change is not a confirmed explanation or repair of that recording. If the next refusal labels a zero submission-owned snapshot, investigate the upstream endpoint producer rather than redirecting it. Reconnect completion, received replies, remote activation, sustained responsiveness and the separate 81.84-second pacing gap still need phone validation.
 
-          The constrained FIFO credit correction remains active and unchanged. Steam launch, installation/prefix/accounts/game/configuration, bundle identity/entitlements, input, TSO/STLR/recovery/QoS, alias/lifetime/loader/WOW64, native retirement, fresh-page backing and memory-admission safeguards remain. JIT stays exactly 1152 MiB: 768 MiB image and 384 MiB code. No graphics-quality or upload-policy change, lowered floor, dummy resources, fabricated success or executable-memory reclamation.
+          Preserved: fresh-anon-no-scan-v1 callret initialization, constrained-fifo-v1 cache credit, existing admission floors/credits, installation/prefix/accounts/game/configuration, Steam authentication, input, launch/recovery/QoS/TSO/STLR, loader/WOW64, alias and lifetime safeguards. JIT remains exactly 1152 MiB: 768 MiB image plus 384 MiB code. No graphics-quality, timeout, route, server-address, game-file, memory-floor or executable-pool changes.
 
-          The tested a6a59827/F53CB6B5 recording contains 252 zero-stale scrub receipts, 97 admission refusals and two dependent view failures, followed by a real null renderer read. This patch removes proven unnecessary initialization reads; it does not identify the exact failed resource leading to the null object or establish that the phone crash, presentation stalls, physical-controller delivery or post-crash workers are fixed. Do not multiply the receipt count by a per-stack measurement to claim sustained savings.
-
-          Phone test: install over Madeira, launch Steam/CS2 normally, attempt the same map/server and tap Export Run. Check fresh-anon-no-scan-v1, measured headroom and refusal counts, session survival, presentation progress and actual input responsiveness separately. No PC/Mac or manual file edits.
+          Phone: install over Madeira, follow normal Steam/CS2 launch and server/changelevel flow, then Export Run. Check native send successes, received replies, reconnect, remote activation and sustained responsive play separately. No PC/Mac or manual edits.
           NOTES
           python3 - <<'PY_NOTES'
           import os
@@ -268,11 +287,11 @@ jobs:
           p.write_text(p.read_text().replace('__BUILT_IPA_SHA256__', os.environ['SOURCE_IPA_SHA256']).replace('__PUBLICATION_REVISION__', os.environ['GITHUB_SHA']))
           PY_NOTES
           if gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            gh release edit "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --title 'Madeira 12d0fc99 - fresh demand-zero callret initialization' --notes-file "$RUNNER_TEMP/ipa-release-notes.txt"
+            gh release edit "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --title 'Madeira d7110f9c - UDP destination ownership candidate' --notes-file "$RUNNER_TEMP/ipa-release-notes.txt"
           else
-            gh release create "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --title 'Madeira 12d0fc99 - fresh demand-zero callret initialization' --notes-file "$RUNNER_TEMP/ipa-release-notes.txt" --draft --prerelease
+            gh release create "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --title 'Madeira d7110f9c - UDP destination ownership candidate' --notes-file "$RUNNER_TEMP/ipa-release-notes.txt" --draft --prerelease
           fi
-          gh release upload "$RELEASE_TAG" release-output/Madeira.ipa release-output/SHA256SUMS release-output/recovery-package.json release-output/run-evidence-package.json release-output/native-symbols.json release-output/dxmt-cache-credit-package.json release-output/fex-callret-package.json --repo "$GITHUB_REPOSITORY" --clobber
+          gh release upload "$RELEASE_TAG" release-output/Madeira.ipa release-output/SHA256SUMS release-output/recovery-package.json release-output/run-evidence-package.json release-output/native-symbols.json release-output/dxmt-cache-credit-package.json release-output/fex-callret-package.json release-output/udp-destination-package.json --repo "$GITHUB_REPOSITORY" --clobber
           gh release edit "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --draft=false --prerelease --latest=false
       - name: Verify the public download without authentication
         run: |
