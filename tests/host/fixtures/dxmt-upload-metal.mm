@@ -50,9 +50,9 @@ struct Vec{uint32_t width,height,depth;};
 struct wmtcmd_blit_copy_from_buffer_to_texture{int type=0;WMT::Buffer src;size_t src_offset=0,bytes_per_row=0,bytes_per_image=0;Vec size{},origin{};Target*dst=nullptr;uint32_t slice=0,level=0;};
 constexpr int WMTBlitCommandCopyFromBufferToTexture=1;
 namespace WMTAdapter{
-struct Event{id<MTLSharedEvent>event=[metal_device newSharedEvent];uint64_t submitted=0;unsigned waits=0,submissions=0;std::vector<id<MTLCommandBuffer>>commands;
+struct Event{id<MTLSharedEvent>event=[metal_device newSharedEvent];uint64_t submitted=0;unsigned waits=0,submissions=0;uint64_t last_wait_target=0,last_wait_before=0,last_wait_after=0,last_wait_ns=0;bool last_wait_result=false;std::vector<id<MTLCommandBuffer>>commands;
  uint64_t signaledValue(){return event.signaledValue;}
- bool waitUntilSignaledValue(uint64_t value,uint64_t ms){CHECK(ms>0&&ms<=50);++waits;return[event waitUntilSignaledValue:value timeoutMS:ms];}
+ bool waitUntilSignaledValue(uint64_t value,uint64_t ms){CHECK(ms>0&&ms<=50);++waits;last_wait_target=value;last_wait_before=event.signaledValue;auto start=std::chrono::steady_clock::now();last_wait_result=[event waitUntilSignaledValue:value timeoutMS:ms];last_wait_ns=std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now()-start).count();last_wait_after=event.signaledValue;return last_wait_result;}
  void finish(){for(auto command:commands){[command waitUntilCompleted];if(command.error)fprintf(stderr,"GPU error %s\n",command.error.description.UTF8String);CHECK(command.status==MTLCommandBufferStatusCompleted&&!command.error);}CHECK(event.signaledValue>=submitted);commands.clear();}
 };
 struct CommandBuffer{Event*e;id<MTLCommandBuffer>command;uint64_t signal=0;void encodeSignalEvent(Event&,uint64_t s){signal=s;[command encodeSignalEvent:e->event value:s];}void commit(){CHECK(signal);e->submitted=signal;++e->submissions;e->commands.push_back(command);[command commit];}};
@@ -111,6 +111,10 @@ static void run(){
    for(unsigned f=0;f<d.slices&&success;f++)for(unsigned m=0;m<d.mips;m++){auto&q=owned[done];if(!init.initWithData(&d,&allocation,f,m,q.input.data(),q.pitch,q.plane)){success=false;break;}std::fill(q.input.begin(),q.input.end(),0xde);done++;}
    init.flushToWait();init.upload_queue_event_.finish();CHECK(!init.texture_upload_spent_&&stats.allocs==1&&stats.peak==32*MiB);
    waits=init.upload_queue_event_.waits;submissions=init.upload_queue_event_.submissions-1;peak=stats.peak;
+   // Preserve the strict result assertion below. Capture the native wait at
+   // its return, before finish() can make a timed-out submission look ready.
+   auto &event=init.upload_queue_event_;
+   printf("METAL_UPLOAD_PROGRESS success=%d initialized=%zu waits=%u submissions=%u wait-target=%llu wait-before=%llu wait-after=%llu wait-result=%d wait-ns=%llu\n",success,done,waits,submissions,(unsigned long long)event.last_wait_target,(unsigned long long)event.last_wait_before,(unsigned long long)event.last_wait_after,event.last_wait_result,(unsigned long long)event.last_wait_ns);fflush(stdout);
 #ifndef FROZEN_UPLOAD_BASELINE
    CHECK(success&&done==4872&&waits<=1&&submissions==2);
 #endif
