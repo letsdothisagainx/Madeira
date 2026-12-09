@@ -61,7 +61,8 @@ def inspect_native(data):
     def body(name):
         start = defined.get(name)
         assert start, 'missing compiled upload function: ' + name
-        section_end = next(a + n for a, n, f, _, _ in sections if a <= start < a + n and f & 0x80000000)
+        section_end = next((a + n for a, n, f, _, _ in sections if a <= start < a + n and f & 0x80000000),None)
+        assert section_end is not None,'upload symbol is not executable text: '+name
         end = min([section_end] + [v for v in defined.values() if start < v <= section_end])
         assert 0 < end - start <= 65536 and (end - start) % 4 == 0
         for vm, off, length in segments:
@@ -89,6 +90,9 @@ def inspect_native(data):
     callers=[]
     for name in defined:
         if not any(tag in name for tag in ('prepareUploadLocked','initWithData')):continue
+        # Function-local receipt/constants have the enclosing method in their
+        # mangled name too. Only instruction sections can contain callers.
+        if not any(a <= defined[name] < a+n and flags & 0x80000000 for a,n,flags,_,_ in sections):continue
         proof,raw=body(name)
         if helper in proof['branches']:callers.append(dict(symbol=name,**proof))
     assert callers,'actual native initializer does not call completed-tail preparation'
