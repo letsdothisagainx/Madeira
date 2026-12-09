@@ -30,6 +30,9 @@ code = r'''
 #include <string.h>
 #include <time.h>
 #include <pthread.h>
+#include <errno.h>
+#define MAP_FAILED ((void*)-1)
+static void *anon_mmap_fixed(void*b,size_t n,int p,int f){(void)n;(void)p;(void)f;return b;}
 #include "cs2_churn_backing.h"
 enum {VPROT_READ=1,VPROT_WRITE=2,VPROT_EXEC=4,VPROT_WRITECOPY=8,VPROT_GUARD=16,VPROT_COMMITTED=32,
  VPROT_WRITEWATCH=64,VPROT_ARM64EC=256,VPROT_SYSTEM=512,VPROT_PLACEHOLDER=1024,VPROT_FREE_PLACEHOLDER=2048,
@@ -60,7 +63,7 @@ static void ios_swap_note(int why,size_t n){(void)n;last_reason=why;}
 static uint64_t ios_swap_now_ns(void){return now;}
 int ios_cs2_current_private_owner(uintptr_t p){return fixture_is_cs2 && p==current_owner;}
 int ios_native_current_process_identity(uintptr_t*o,uint64_t*l,unsigned*p){*o=current_owner;*l=current_lease;*p=1;return 1;}
-''' + source[source.index('enum ios_swap_fresh_commit {'):source.index('static void ios_swap_commit(')] + function('static void ios_churn_unmap_note(') + '\n' + function('static int ios_swap_why(') + '\n' + function('static void ios_swap_commit(') + r'''
+''' + source[source.index('enum ios_swap_fresh_commit {'):source.index('static void ios_swap_commit(')] + function('static void ios_churn_unmap_note(') + '\n' + function('static int ios_swap_why(') + '\n' + function('static int __attribute__((noinline)) ios_churn_recommit_zero(') + function('static void ios_swap_commit(') + r'''
 static uint64_t generation;
 static struct file_view commit(uintptr_t base,size_t bytes){
  struct file_view v={(void*)base,bytes,VPROT_READ|VPROT_WRITE|VPROT_COMMITTED,0,current_owner,++generation};

@@ -24,6 +24,9 @@ pre=r'''
 #include <assert.h>
 #include <string.h>
 #include <stdlib.h>
+#include <errno.h>
+#define MAP_FAILED ((void*)-1)
+static void *anon_mmap_fixed(void*,size_t,int,int);
 #include "cs2_churn_backing.h"
 #define ARRAY_SIZE(x) (sizeof(x)/sizeof((x)[0]))
 #define CHECK(x) do {if(!(x)){fprintf(stderr,"CHECK line %d: %s\n",__LINE__,#x);return 1;}}while(0)
@@ -92,7 +95,7 @@ static NTSTATUS set_protection(struct file_view*v,void*b,size_t n,ULONG p){
 '''
 enum=source[source.index('enum ios_swap_fresh_commit {'):source.index('static void ios_swap_commit(')]
 mixed=source[source.index('/* mixed-fresh core begin:'):source.index('/* mixed-fresh core end */')]
-common=pre+decoder+protection+enum+function('static int ios_swap_why(')+'\n'
+common=pre+decoder+protection+enum+function('static int __attribute__((noinline)) ios_churn_recommit_zero(')+function('static int ios_swap_why(')+'\n'
 caller=function('static NTSTATUS ios_commit_existing_view(')
 unmap_adapters=r'''
 typedef uintptr_t UINT_PTR;

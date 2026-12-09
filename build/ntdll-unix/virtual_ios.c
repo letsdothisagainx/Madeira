@@ -24666,11 +24666,12 @@ void ios_swap_stats_line( void )
         (unsigned long long)MD_CHURN_GET(owner),(unsigned long long)MD_CHURN_GET(lease),
         (unsigned long long)MD_CHURN_GET(decision_ns));
     dprintf(2,"[swap-retained-zero-v1] policy=retained-zero-v1 zero-replacements=%llu zero-bytes=%llu "
-              "reuses=%llu reuse-bytes=%llu pressure-denied=%llu held=%llu peak=%llu cap=%llu "
+              "reuses=%llu reuse-bytes=%llu pressure-denied=%llu map-failures=%llu held=%llu peak=%llu cap=%llu "
               "owner=0x%llx lease=%llu scope=logical-byte-counts physical-freed=unmeasured\n",
         (unsigned long long)MD_CHURN_GET(zero_replacements),(unsigned long long)MD_CHURN_GET(zero_bytes),
         (unsigned long long)MD_CHURN_GET(retained_reuses),(unsigned long long)MD_CHURN_GET(retained_bytes),
-        (unsigned long long)MD_CHURN_GET(retained_pressure_denied),(unsigned long long)MD_CHURN_GET(held),
+        (unsigned long long)MD_CHURN_GET(retained_pressure_denied),(unsigned long long)MD_CHURN_GET(retained_map_failures),
+        (unsigned long long)MD_CHURN_GET(held),
         (unsigned long long)MD_CHURN_GET(peak),(unsigned long long)MD_CHURN_CAP,
         (unsigned long long)MD_CHURN_GET(owner),(unsigned long long)MD_CHURN_GET(lease));
     ios_swap_fresh_stats_line();
@@ -24759,6 +24760,29 @@ static void ios_swap_note( int why, size_t size )
 }
 /* A fresh commit (MEM_COMMIT, with or without MEM_RESERVE) of [base, base+size).
  * classic runs the original rule unchanged. */
+/* The decommit receipt identifies a charged lifetime, not immutable payload.
+ * Install anonymous zeros again at fresh recommit: the compatibility decommit
+ * kept RW access. This replaces the optional file-map operation with an
+ * anonymous one, preserves zero-on-reuse, and retains the exact old charge. */
+static int __attribute__((noinline)) ios_churn_recommit_zero(uintptr_t owner, uint64_t lease,
+    uint64_t generation, void *base, size_t size, unsigned vprot, uint64_t available, uint64_t floor)
+{
+    void *result;
+    int saved;
+    if (!md_churn_reuse_zero(owner,lease,generation,(uintptr_t)base,size,available,floor)) return 0;
+    result = anon_mmap_fixed(base,size,get_unix_prot(vprot | VPROT_COMMITTED),0);
+    saved = errno;
+    if (result != base || result == MAP_FAILED)
+    {
+        MD_CHURN_ADD(retained_map_failures,1);
+        errno = saved;
+        return 0;
+    }
+    int reused = md_churn_zero_reused(owner,lease,generation,(uintptr_t)base,size);
+    errno = saved;
+    return reused;
+}
+
 enum ios_swap_fresh_commit { IOS_SWAP_NOT_FRESH, IOS_SWAP_FRESH_VIEW, IOS_SWAP_FRESH_SUBCOMMIT };
 static void ios_swap_commit( void *base, size_t size, unsigned int vprot, struct file_view *view,
                              enum ios_swap_fresh_commit fresh )
@@ -24810,8 +24834,8 @@ static void ios_swap_commit( void *base, size_t size, unsigned int vprot, struct
                     int valid=madeira_private_commit_budget(&available,&floor);
                     MD_CHURN_ADD(queries,1); MD_CHURN_ADD(query_ns,ios_swap_now_ns()-t0);
                     if (!valid) MD_CHURN_ADD(budget_unavailable,1);
-                    if (valid && md_churn_reuse_zero(owner,lease,view->ios_evidence_id,
-                                                   (uintptr_t)base,selected,available,floor))
+                    if (valid && ios_churn_recommit_zero(owner,lease,view->ios_evidence_id,
+                                                       base,selected,vprot,available,floor))
                     {
                         ios_swap_note(IOS_SW_CHURN,selected);
                         if (selected < size)

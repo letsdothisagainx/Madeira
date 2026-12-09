@@ -18,6 +18,7 @@ def replace_function(text,sig,new):
     return text[:a]+new+text[e:]
 
 pre='#define _GNU_SOURCE\n#define _DARWIN_C_SOURCE\n'+ns['pre']
+pre=pre.replace('static void *anon_mmap_fixed(void*,size_t,int,int);','')
 pre=pre.replace('#include "cs2_churn_backing.h"','''#include <sys/mman.h>
 #include <unistd.h>
 #include <fcntl.h>
@@ -87,6 +88,9 @@ int main(void){
  init_native();fresh();CHECK(!commit(0,N));CHECK(MD_CHURN_GET(held)==N&&!maps);
  memset(bytes(),0x9b,N);memset(bytes()+N,0x5d,P);
  CHECK(decommit(0,N)==bytes());CHECK(zero_bytes(bytes(),N));
+ /* Compatibility decommit is still writable. Recommit must supply zeros even
+  * if that RW storage was touched in between; no protection fault is used. */
+ memset(bytes(),0xa7,N);
  CHECK(MD_CHURN_GET(held)==N);CHECK(!commit(0,N));CHECK(zero_bytes(bytes(),N));
  for(size_t i=0;i<P;i++)CHECK(bytes()[N+i]==0x5d);
 #ifdef BASELINE
@@ -101,7 +105,7 @@ int main(void){
  }
  CHECK(!maps&&MD_CHURN_GET(held)==N&&MD_CHURN_GET(retained_reuses)==17);
  CHECK(!md_churn_retained_zero(owner,lease,view.ios_evidence_id,reservation,N));
- puts("PASS 16 normal reuse cycles: full data verification; single-use zero receipt, cap unchanged, no payload initialization scan in producer");
+ puts("PASS 16 normal reuse cycles: full data verification; single-use zero receipt, cap unchanged, no payload initialization scan in producer; recommit re-establishes anonymous zeros");
  fresh();CHECK(!commit(0,N));memset(bytes(),0x3b,N);
  memset(guest,0,N/page_size);CHECK(!commit(0,N));CHECK(maps==1&&!MD_CHURN_GET(retained_reuses));CHECK(zero_bytes(bytes(),N));
  puts("PASS metadata freshness alone is insufficient: no successful zero replacement, no retained reuse");
@@ -110,6 +114,13 @@ int main(void){
  CHECK(!md_churn_retained_zero(owner,lease,view.ios_evidence_id,reservation,N));
  CHECK(!commit(0,N));CHECK(maps==1&&!MD_CHURN_GET(retained_reuses));CHECK(zero_bytes(bytes(),N));
  puts("PASS ordinary producer refusal invalidates older receipt; normal file fallback remains authoritative (no fault triggered)");
+ fresh();CHECK(!commit(0,N));CHECK(decommit(0,N)==bytes());memset(bytes(),0x66,N);
+ native_refuse=1;map_result=IOS_SW_MAPFAIL;CHECK(!commit(0,N));
+ CHECK(MD_CHURN_GET(held)==N&&!MD_CHURN_GET(retained_reuses)&&MD_CHURN_GET(retained_map_failures)==1);
+ CHECK(bytes()[0]==0x66&&bytes()[N-1]==0x66);native_refuse=0;map_result=IOS_SW_BACKED;
+ CHECK(decommit(0,N)==bytes());CHECK(!commit(0,N));CHECK(zero_bytes(bytes(),N));
+ CHECK(MD_CHURN_GET(retained_reuses)==1&&MD_CHURN_GET(held)==N);
+ puts("PASS actual commit-side anonymous producer refusal and failed optional file fallback preserve charge/results; only later successful zero replacement records reuse");
  for(unsigned invalid=0;invalid<3;invalid++){
   fresh();CHECK(!commit(0,N));CHECK(decommit(0,N)==bytes());
   if(invalid==0)++lease;else if(invalid==1)++view.ios_evidence_id;else {owner=2;view.ios_evidence_owner=2;}
@@ -164,7 +175,7 @@ with tempfile.TemporaryDirectory(prefix='madeira-retained-zero-') as tmp:
     p=Path(tmp);(p/'provider.c').write_text(provider)
     for label in ('baseline','candidate'):
         prefix=common
-        body=base_commit.read_text() if label=='baseline' else function('static void ios_swap_commit(')
+        body=base_commit.read_text() if label=='baseline' else function('static int __attribute__((noinline)) ios_churn_recommit_zero(')+function('static void ios_swap_commit(')
         if label=='baseline':prefix=prefix.replace('#include "cs2_churn_backing.h"','#include "'+str(base_header)+'"')
         code=prefix+body+ns['mixed']+ns['caller']+(function('static void *__attribute__((noinline)) ios_churn_decommit_zero(') if label!='baseline' else '')+setup+witness
         path=p/(label+'.c');path.write_text(code)
@@ -180,6 +191,8 @@ with tempfile.TemporaryDirectory(prefix='madeira-retained-zero-') as tmp:
 decommit=function('static NTSTATUS decommit_pages_evidence_impl(')
 assert decommit.index('md_churn_zero_begin(')<decommit.index('ios_churn_decommit_zero(')<decommit.index('set_page_vprot_bits( base, size, 0, VPROT_COMMITTED )')
 helper=function('static void *__attribute__((noinline)) ios_churn_decommit_zero(')
+recommit=function('static int __attribute__((noinline)) ios_churn_recommit_zero(')
+assert recommit.index('md_churn_reuse_zero(')<recommit.index('anon_mmap_fixed(')<recommit.index('md_churn_zero_reused(')
 assert helper.index('anon_mmap_fixed(')<helper.index('result == base')<helper.index('md_churn_zero_replaced(')
 assert ns['caller'].index('set_protection(')<ns['caller'].index('ios_swap_fresh_apply(')
 print('PASS actual decommit/commit integration: pre-operation invalidation, success-only identity-bound zero receipt and pre-mutation freshness plan; no guest payload read in new policy')

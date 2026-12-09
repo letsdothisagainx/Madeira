@@ -35,7 +35,7 @@ struct md_churn_counters {
     uint64_t tracked, hot, bypasses, bytes, held, peak, cap_denied,
              pressure_denied, tracking_denied, retired, query_ns, queries, budget_unavailable,
              active, learning_evicted, decisions, eligible, excluded, subcommits, owner, lease, decision_ns,
-             zero_replacements, zero_bytes, retained_reuses, retained_bytes, retained_pressure_denied;
+             zero_replacements, zero_bytes, retained_reuses, retained_bytes, retained_pressure_denied, retained_map_failures;
 };
 static struct md_churn_counters md_churn_stats;
 #define MD_CHURN_ADD(field,n) __atomic_add_fetch(&md_churn_stats.field,(uint64_t)(n),__ATOMIC_RELAXED)
@@ -238,12 +238,24 @@ static int __attribute__((noinline)) md_churn_reuse_zero(uintptr_t owner, uint64
 {
     struct md_churn_view *v = md_churn_retained_zero(owner,lease,generation,base,bytes);
     uint64_t held = MD_CHURN_GET(held);
-    unsigned p;
     if (!v || held > MD_CHURN_CAP || bytes > held) return 0;
     if (!floor || floor > UINT64_MAX / 2 || held > UINT64_MAX - bytes ||
         held + bytes > UINT64_MAX - 2 * floor || available < 2 * floor + held + bytes) {
         MD_CHURN_ADD(pressure_denied,1); MD_CHURN_ADD(retained_pressure_denied,1); return 0;
     }
+    return 1;
+}
+
+/* Commit-side native replacement is required as well: compatibility decommit
+ * keeps RW access, so an old zero receipt cannot prove payload stayed zero.
+ * Consume only after a new successful anonymous-zero mapping under the same
+ * VM lock. No failed mapper or mere budget check earns success accounting. */
+static inline int md_churn_zero_reused(uintptr_t owner, uint64_t lease, uint64_t generation,
+                                       uintptr_t base, uint64_t bytes)
+{
+    struct md_churn_view *v = md_churn_retained_zero(owner,lease,generation,base,bytes);
+    unsigned p;
+    if (!v) return 0;
     for (p = (unsigned)((base - v->base) / MD_CHURN_PAGE);
          p < (base - v->base + bytes) / MD_CHURN_PAGE; ++p)
         v->zero_ready[p / 64] &= ~(UINT64_C(1) << (p % 64));

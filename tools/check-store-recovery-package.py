@@ -57,18 +57,21 @@ def retained_zero_contract(data, symbols, functions):
     for marker in (b'[swap-retained-zero-v1]', b'policy=retained-zero-v1', b'cs2-retained-zero-recommit-v1'):
         if marker not in data:
             raise ValueError('retained zero recommit policy missing: '+marker.decode())
-    for producer in ('_ios_churn_decommit_zero','_md_churn_reuse_zero','_madeira_private_commit_budget'):
+    for producer in ('_ios_churn_decommit_zero','_ios_churn_recommit_zero','_md_churn_reuse_zero','_madeira_private_commit_budget'):
         if not any(name == producer and kind & 0xe == 0xe and not kind & 0xe0 and section and address
                    for name,kind,section,address in symbols):
             raise ValueError('retained zero producer is not linked: '+producer)
     decommit=[name for name,calls in functions.items() if name.startswith(('_decommit_pages','_NtFreeVirtualMemory'))
         and any(target == '_ios_churn_decommit_zero' for _,target in calls)]
     recommit=[name for name,calls in functions.items() if name.startswith(('_ios_swap_','_ios_commit_existing_view','_allocate_virtual_memory','_NtAllocateVirtualMemory'))
-        and any(target == '_md_churn_reuse_zero' for _,target in calls)]
+        and any(target == '_ios_churn_recommit_zero' for _,target in calls)]
     native=[target for _,target in functions.get('_ios_churn_decommit_zero',[]) if 'mmap' in target]
-    if not decommit or not recommit or not native:
+    reuse=functions.get('_ios_churn_recommit_zero',[])
+    fresh=[target for _,target in reuse if 'mmap' in target]
+    budget=any(target == '_md_churn_reuse_zero' for _,target in reuse)
+    if not decommit or not recommit or not native or not fresh or not budget:
         raise ValueError('retained zero compiled producer/callers missing: '+json.dumps(dict(decommit=decommit,recommit=recommit,native=native)))
-    return dict(policy='retained-zero-v1',decommitCallers=decommit,recommitCallers=recommit,nativeProducer=native)
+    return dict(policy='retained-zero-v1',decommitCallers=decommit,recommitCallers=recommit,nativeProducer=native,recommitFreshProducer=fresh,recommitBudgetChecked=budget)
 
 
 def inspect(data, require_pressure_boundary=False, require_recovery_scope=False, require_churn_backing=False,
@@ -169,7 +172,7 @@ def inspect(data, require_pressure_boundary=False, require_recovery_scope=False,
     for name, kind, index, address in symbols:
         selected = name.startswith('_ios_stuck_store_') or (require_wow_common_cleanup and
                    name in ('_wine_ios_child_main', '_ios_wow_reclaim_dead_windows')) or (require_mach_retry and
-                   (name.startswith(('_ios_mach_deliver_guest_exception','_ios_mach_exception_thread','_bus_handler')) or name=='_ios_fault_retry_note')) or (require_retained_zero and name.startswith(('_ios_swap_', '_ios_commit_existing_view', '_allocate_virtual_memory', '_decommit_pages', '_NtAllocateVirtualMemory', '_NtFreeVirtualMemory', '_ios_churn_decommit_zero', '_md_churn_reuse_zero')))
+                   (name.startswith(('_ios_mach_deliver_guest_exception','_ios_mach_exception_thread','_bus_handler')) or name=='_ios_fault_retry_note')) or (require_retained_zero and name.startswith(('_ios_swap_', '_ios_commit_existing_view', '_allocate_virtual_memory', '_decommit_pages', '_NtAllocateVirtualMemory', '_NtFreeVirtualMemory', '_ios_churn_decommit_zero', '_ios_churn_recommit_zero', '_md_churn_reuse_zero')))
         if not selected or kind & 0xe != 0xe or kind & 0xe0 or not index:
             continue
         section = sections[index - 1]

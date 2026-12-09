@@ -37,8 +37,12 @@ first invalidates prior readiness, including failed and partial attempts.
 The existing pre-mutation fresh planner and all private-data, alias, JIT,
 quarantine and protection checks still gate recommit. A fresh native pressure
 query must pass the same conservative two-floor + held + selected requirement.
-Success consumes readiness once and retains the existing charge, without new
-capacity, refund, migration, page touching or permission expansion. New
+Before accepting reuse, recommit installs fresh anonymous zeros again using
+its requested protection. Compatibility decommit leaves RW access, so an
+earlier zero receipt alone cannot prove that intervening contents stayed zero.
+Only successful commit-side replacement consumes readiness and records reuse.
+The existing charge remains unchanged, without new capacity, refund, migration,
+payload touching or permission expansion. New
 commitments remain capped at 32 MiB. Ineligible, uncertain or pressure-denied
 cases use the original file path. Actual successful native replacement or
 release remains the only way to return charged bytes.
@@ -58,7 +62,8 @@ commit decision demonstrate the old conversion. Normal and ASan/UBSan runs
 cover full zero verification, live neighbor sentinels, 16 repeated cycles,
 partial ranges, native producer refusal, stale receipts, owner/lease/generation
 changes, full-cap reuse, pressure/unknown-budget fallback, optional map failure,
-failed authoritative protection and mixed committed host-page preservation.
+failed authoritative protection, intervening writes after decommit and mixed
+committed host-page preservation.
 Existing backing, pager, retirement and churn tests remain required.
 
 The package gate requires the linked noinline reuse and native-zero producers,
