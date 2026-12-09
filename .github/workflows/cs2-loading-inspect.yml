@@ -89,6 +89,7 @@ jobs:
           python3 tests/host/check-pressure-boundary-observation.py ${{ runner.os == 'macOS' && '--require-swift' || '' }}
           python3 tests/host/check-dxmt-resource-budget.py --run14-normal-only
           python3 tests/host/check-dxmt-upload-window.py
+          python3 tests/host/check-dxmt-upload-code.py
           python3 tests/host/check-dxmt-shader-bytecode.py
           python3 tests/host/check-dxmt-shader-singleflight.py
           python3 tests/host/check-dxmt-memory-build.py

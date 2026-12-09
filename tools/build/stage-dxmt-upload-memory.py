@@ -203,6 +203,25 @@ def stage_ring(source):
     return std::max(size, normal);
   }
 
+  // A bounded texture batch may reuse a completed partial tail from offset
+  // zero before its first upload. Appending first would needlessly shorten
+  // its first window and can consume an extra finite GPU wait. This is the
+  // same completion/reusability contract as allocate_or_reuse_block, not a
+  // release, growth admission, reset of live data or invented completion.
+  size_t __attribute__((noinline)) rewind_completed_tail(uint64_t coherent_id, size_t minimum) {
+    static const volatile char contract[] = "[upload-batch-start-v1] policy=completed-tail-v1";
+    (void)contract[0];
+    std::lock_guard<mutex> lock(mutex_);
+    if (!minimum || fifo.empty()) return 0;
+    auto &latest = fifo.back();
+    if (latest.last_used_seq_id > coherent_id || latest.total_size < minimum ||
+        latest.allocated_size > latest.total_size ||
+        !(latest.total_size == ring_block_size() || latest.compact || latest.reusable_oversize)) return 0;
+    const size_t previous = latest.allocated_size;
+    latest.allocated_size = 0;
+    return previous;
+  }
+
   // A texture's first (largest) subresource can fit the tail of a completed
   // latest block and mark it pending before the remaining mip batch arrives.
   // Do not promise whole-batch reuse merely because that same block could
@@ -395,7 +414,7 @@ def stage_initializer(source):
     source = replace_once(source, '#include "dxmt_resource_initializer.hpp"',
                           '#include "dxmt_resource_initializer.hpp"\n#include "memory_pressure.hpp"')
     source = replace_once(source, "  upload_queue_event_ = device.newSharedEvent();", """  upload_queue_event_ = device.newSharedEvent();
-  Logger::info("[upload-memory-v1] inclusive-completion reuse; pressure-trim; bounded-upload-wait-ms=50");""")
+  Logger::info("[upload-memory-v1] inclusive-completion reuse; pressure-trim; bounded-upload-wait-ms=50 batch-start=completed-tail-v1");""")
     source = replace_once(source, "ResourceInitializer::~ResourceInitializer() {\n  free(cpu_command_heap);", """ResourceInitializer::~ResourceInitializer() {
   if (zero_buffer_census_)
     mem_census_sub(MEMOWN_INIT_UPLOAD, zero_buffer_census_);
@@ -501,6 +520,15 @@ ResourceInitializer::forecastUploadGrowth(size_t total_payload_bytes, size_t fir
 
 bool
 ResourceInitializer::prepareUploadLocked(size_t size) {
+  // One new bounded creation owns this initializer's transaction and mutex.
+  // Observe genuine completion once before its first upload, then recycle a
+  // fully completed eligible tail before appending marks it pending again.
+  // Window size and added-growth credit are separate in final staging: even
+  // a zero-growth batch must reach this preparation when backing is reusable.
+  if (texture_upload_budget_ && !texture_upload_active_) {
+    cached_coherent_seq_id = std::max(cached_coherent_seq_id, upload_queue_event_.signaledValue());
+    gpu_command_heap_allocator.rewind_completed_tail(cached_coherent_seq_id, texture_upload_minimum_);
+  }
   // Most initial mip/slice uploads fit backing already owned by this ring.
   // That reuse needs no fresh native pressure or event call: the cached
   // completion frontier is conservative, and appending to the current tail

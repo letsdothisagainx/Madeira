@@ -3,7 +3,7 @@
 completion adapters. No fault/crash/protection experiments or captured code execution.
 """
 from pathlib import Path
-import importlib.util,tempfile,subprocess,os
+import importlib.util,tempfile,subprocess,os,hashlib
 R=Path(__file__).resolve().parents[2]
 def load(n,p):
  spec=importlib.util.spec_from_file_location(n,R/p);m=importlib.util.module_from_spec(spec);spec.loader.exec_module(m);return m
@@ -21,6 +21,12 @@ census=acc.stage_file(acc.FILES[0],(R/'dxmt'/acc.FILES[0]).read_text());helpers=
 policy=(R/'build/dxmt-ios/memory_pressure.hpp').read_text();policy=policy[policy.index('struct MemoryPressureSnapshot'):policy.index('namespace memory_pressure_detail')]
 methods='\n'.join(decl(cpp,x)for x in ['std::uint64_t\nResourceInitializer::flushInternal(','uint64_t\nResourceInitializer::flushToWait(','uint64_t\nResourceInitializer::refreshCompletedLocked(','uint64_t\nResourceInitializer::trimMemoryPressure(','MemoryPressureDecision\nResourceInitializer::transientMemoryPressureDecision(','uint64_t\nResourceInitializer::initializationFence(','size_t\nResourceInitializer::forecastUploadGrowth(','bool\nResourceInitializer::prepareUploadLocked(','WMT::Buffer\nResourceInitializer::allocateGpuHeap(','uint64_t\nResourceInitializer::initWithData('])
 methods+='\n'+decl(basecpp,'size_t\nResourceInitializer::forecastUploadGrowth(').replace('ResourceInitializer::forecastUploadGrowth','ResourceInitializer::baselineForecast')
+frozen=(R/'tests/fixtures/dxmt-upload-prepare-82ae9c6f.cpp').read_text()
+assert hashlib.sha256(frozen.encode()).hexdigest()=='0765ccc3001a84fd9b25eb557ed05ee90f568933130a0404a5bd5a8b1427d848'
+current_prepare=decl(cpp,'bool\nResourceInitializer::prepareUploadLocked(')
+methods=methods.replace(current_prepare,'#ifdef FROZEN_UPLOAD_BASELINE\n'+frozen+'\n#else\n'+current_prepare+'\n#endif')
+
+threshold_line=next(line for line in h.splitlines() if line.startswith('constexpr size_t kResourceInitializerFlushThreshold ='))
 scope=decl(h,'  class TextureUploadScope {')+'\n'+decl(h,'  TextureUploadScope textureUploadScope()')+'\n'+decl(h,'  size_t forecastPressureUploadGrowth(')
 C=r'''
 #include <algorithm>
@@ -38,6 +44,11 @@ C=r'''
 #include <cstdlib>
 #define WARN(...) ((void)0)
 #define CHECK(c) do{if(!(c)){fprintf(stderr,"window fixture failed %d: %s\n",__LINE__,#c);exit(1);}}while(0)
+struct FixtureClock {
+ using duration=std::chrono::nanoseconds;using rep=duration::rep;using period=duration::period;
+ using time_point=std::chrono::time_point<FixtureClock>;static constexpr bool is_steady=true;
+ static inline duration elapsed{};static time_point now(){return time_point(elapsed);}
+};
 using mach_port_t=uint32_t;constexpr size_t MiB=1u<<20;
 struct Stats{size_t bytes=0,peak=0,allocs=0,updates=0;}stats;
 struct Payload{std::vector<uint8_t> data;Payload(size_t n):data(n){stats.bytes+=n;stats.peak=std::max(stats.peak,stats.bytes);++stats.allocs;}~Payload(){stats.bytes-=data.size();}};
@@ -67,12 +78,16 @@ struct Vec{uint32_t width,height,depth;};
 struct wmtcmd_blit_copy_from_buffer_to_texture{int type=0;WMT::Buffer src;size_t src_offset=0,bytes_per_row=0,bytes_per_image=0;Vec size{},origin{};Target*dst=nullptr;uint32_t slice=0,level=0;};
 constexpr int WMTBlitCommandCopyFromBufferToTexture=1;
 namespace WMTAdapter {
-struct Event{uint64_t value=0,submitted=0;unsigned waits=0;std::vector<wmtcmd_blit_copy_from_buffer_to_texture> pending;
+struct Event{uint64_t value=0,submitted=0,waited_ms=0;unsigned waits=0,delay_ms=0;bool never_complete=false;std::vector<wmtcmd_blit_copy_from_buffer_to_texture> pending;
  uint64_t signaledValue(){return value;}
  void complete(){for(auto &c:pending){CHECK(c.type==1&&c.dst&&c.src);auto&t=c.dst->t;size_t bs=mem_census_bc_block_bytes(t.fmt)?4:1,tx=MTLGetTexelSize(t.fmt);size_t pitch=((std::max(1u,t.w>>c.level)+bs-1)/bs)*tx,rows=(std::max(1u,t.h>>c.level)+bs-1)/bs;auto&dst=c.dst->sub[c.slice*t.mips+c.level];
  for(unsigned z=0;z<c.size.depth;++z)for(size_t y=0;y<(c.size.height+bs-1)/bs;++y){size_t n=((c.size.width+bs-1)/bs)*tx;size_t off=c.src_offset+z*c.bytes_per_image+y*c.bytes_per_row;size_t to=(c.origin.depth+z)*rows*pitch+(c.origin.height/bs+y)*pitch+c.origin.width/bs*tx;CHECK(off+n<=c.src.p->data.size()&&to+n<=dst.size());memcpy(dst.data()+to,c.src.p->data.data()+off,n);}}
  pending.clear();value=submitted;}
- bool waitUntilSignaledValue(uint64_t wanted,uint64_t ms){CHECK(ms>0&&ms<=50);++waits;complete();return value>=wanted;}};
+ bool waitUntilSignaledValue(uint64_t wanted,uint64_t ms){CHECK(ms>0&&ms<=50);++waits;
+ const uint64_t spent=never_complete?ms:std::min<uint64_t>(ms,delay_ms);waited_ms+=spent;
+ FixtureClock::elapsed+=std::chrono::milliseconds(spent);
+ if(never_complete || ms<delay_ms)return false;
+ complete();return value>=wanted;}};
 struct CommandBuffer{Event*e;uint64_t signal=0;void encodeSignalEvent(Event&,uint64_t s){signal=s;}void commit(){CHECK(signal);e->submitted=signal;}};
 struct Queue{Event*e;CommandBuffer commandBuffer(){return{e};}};
 }
@@ -143,6 +158,7 @@ static void run(Texture descriptor,uint64_t available,bool reuse=false){
 }
 }
 int main(){using namespace dxmt;
+#ifndef FROZEN_UPLOAD_BASELINE
  // Controlled BC witness, not a recovered Run19 descriptor.
  run({4096,4096,1,13,1,WMTPixelFormatBC7_RGBAUnorm,WMTTextureType2D},239208200);
  run({1027,2051,1,11,6,WMTPixelFormatBC1_RGBA_sRGB,WMTTextureTypeCube},240*MiB);
@@ -153,10 +169,21 @@ int main(){using namespace dxmt;
  // Destination-only shortage remains a truthful denial at the unchanged floor.
  CHECK(22020096ull>212551384ull-201326080ull);
  CHECK(16777216ull>203392272ull-201326592ull);
+ #endif
+ runUploadBatchSchedules();
  printf("PASS actual staged forecast/ring/initializer; genuine event-adapter reuse, no extra new block, destination-only shortage preserved\n");
 }
 '''
+C=C.replace('static void run(Texture descriptor', (R/'tests/host/fixtures/dxmt-upload-batch.inc').read_text()+'\nstatic void run(Texture descriptor')
+C=C.replace('constexpr size_t kResourceInitializerGpuUploadHeapAlignment=256,kResourceInitializerFlushThreshold=32*MiB;', 'constexpr size_t kResourceInitializerGpuUploadHeapAlignment=256;\n'+threshold_line+'\n')
+C=C.replace('std::chrono::steady_clock','FixtureClock')
 with tempfile.TemporaryDirectory() as d:
  t=Path(d);(t/'test.cpp').write_text(C)
- subprocess.run([os.getenv('CXX','c++'),'-std=c++20','-O2','-pthread',str(t/'test.cpp'),'-o',str(t/'test')],check=True)
- subprocess.run([str(t/'test')],check=True)
+ for baseline in (True,False):
+  for sanitized in (False,True):
+   command=[os.getenv('CXX','c++'),'-std=c++20','-O1' if sanitized else '-O2','-pthread']
+   if baseline:command+=['-DFROZEN_UPLOAD_BASELINE=1']
+   if sanitized:command+=['-fsanitize=address,undefined','-fno-omit-frame-pointer','-fno-sanitize-recover=all']
+   subprocess.run(command+[str(t/'test.cpp'),'-o',str(t/'test')],check=True)
+   subprocess.run([str(t/'test')],check=True,timeout=90,env={**os.environ,'ASAN_OPTIONS':'quarantine_size_mb=32'})
+   print('PASS', 'frozen baseline' if baseline else 'candidate','ASan/UBSan' if sanitized else 'normal',flush=True)

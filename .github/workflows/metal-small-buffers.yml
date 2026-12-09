@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
   push:
     branches: [codex/cs2-live-memory-upload-reuse-20261116]
-    paths: [.github/workflows/metal-small-buffers.yml, build/dxmt-ios/small_buffer_heap.h, tests/host/check-metal-small-buffers.py, tests/host/fixtures/metal-small-buffers.mm]
+    paths: [.github/workflows/metal-small-buffers.yml, build/dxmt-ios/small_buffer_heap.h, tests/host/check-metal-small-buffers.py, tests/host/fixtures/metal-small-buffers.mm, tools/build/stage-dxmt-upload-memory.py, tools/build/stage-dxmt-upload-window.py, tests/host/check-dxmt-upload-metal.py, tests/host/fixtures/dxmt-upload-metal.mm]
 permissions:
   contents: read
 jobs:
@@ -15,6 +15,8 @@ jobs:
       - run: git submodule update --init --depth 1 dxmt
       - name: Real populated Metal baseline and candidate, native lifetime and concurrent retirement
         run: python3 tests/host/check-metal-small-buffers.py --output metal-small-buffers
+      - name: Real Metal contiguous cube-array upload and genuine completion
+        run: python3 tests/host/check-dxmt-upload-metal.py --output metal-small-buffers/upload-batch
       - uses: actions/upload-artifact@v4
         if: always()
         with:

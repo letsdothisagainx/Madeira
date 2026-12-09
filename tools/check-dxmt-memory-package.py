@@ -20,7 +20,7 @@ MODULES = {'d3d11.dll': 'D3D11CreateDevice', 'dxgi.dll': 'CreateDXGIFactory1',
 MANIFEST = 'arm64ec-windows/madeira-dxmt-memory.json'
 COMMON_MEMORY_MARKERS = (b'[dynamic-memory-pressure-v1]', b'policy=bounded-hot-v3', b'credit=constrained-fifo-v1', b'texture-reclaim=retirement-epoch-v1', b'incomplete=bounded-owner-retry-v1', b'[incomplete-reclaim-v1]', b'retention=early-headroom-v1', b'feedback=post-release-batch-v1', b'storage=owner-heap-v1',
               b'counter-storage=census-perf-heap-v1', b'scan=registered-cursor-v2',
-              b'pe-command-state=dedup-hud-v1', b'scheduler=ready-work-v1', b'shader-create=singleflight-v1', b'[upload-memory-v1]',
+              b'pe-command-state=dedup-hud-v1', b'scheduler=ready-work-v1', b'shader-create=singleflight-v1', b'[upload-memory-v1]', b'[upload-batch-start-v1] policy=completed-tail-v1',
               b'texture-admission=physical-v1', b'texture-accounting=bc-blocks-v1', b'[initializer-failure-v1]',
               b'[cpu-encode-memory-v1]', b'[transient-reuse-v2]', b'[cpu-command-cache-v1]', b'[cpu-command-vm-v1]')
 # The native frontend compiles dxmt/ + d3d9/, not d3d11_pipeline_cache.cpp.
@@ -48,7 +48,7 @@ RECIPES = (
     'tools/build/stage-dxmt-descriptor-lifetime.py',
     'tools/build/build-dxmt-memory-compat.sh', 'tools/build/build-dxmt-ios.sh',
     'tools/build/build-shader-headers.sh',
-    'tools/check-dxmt-memory-package.py', 'tools/check-dxmt-incomplete-code.py', 'tools/check-system-programs.py',
+    'tools/check-dxmt-memory-package.py', 'tools/check-dxmt-incomplete-code.py', 'tools/check-dxmt-upload-code.py', 'tools/check-system-programs.py',
     'build/dxmt-ios/build.sh', 'build/dxmt-ios/memory_pressure.hpp',
     'build/dxmt-ios/shader_bytecode.hpp',
     'build/dxmt-ios/memory_pressure_native.h', 'build/dxmt-ios/graphics_diagnostics.h',
@@ -148,7 +148,9 @@ def check(root, repo, write=False, transaction=None, app=None, ipa=None):
     code_spec = importlib.util.spec_from_file_location('dxmt_incomplete_code', repo / 'tools/check-dxmt-incomplete-code.py')
     recovery = importlib.util.module_from_spec(code_spec)
     code_spec.loader.exec_module(recovery)
-    binaries, recovery_code = {}, {}
+    upload_spec=importlib.util.spec_from_file_location('dxmt_upload_code',repo/'tools/check-dxmt-upload-code.py')
+    upload=importlib.util.module_from_spec(upload_spec);upload_spec.loader.exec_module(upload)
+    binaries, recovery_code, upload_code = {}, {}, {}
     for farm in FARMS:
         for module, export in MODULES.items():
             name = farm + '/' + module
@@ -157,12 +159,13 @@ def check(root, repo, write=False, transaction=None, app=None, ipa=None):
             binaries[name] = pe.inspect(data, farm, required_export=export)
             if module == 'd3d11.dll':
                 recovery_code[name] = recovery.inspect(data)
+                upload_code[name] = upload.inspect(data)
                 for marker in (*PE_MARKERS, *FACTORY_MARKERS):
                     assert marker in data, 'stale real D3D11 implementation: ' + name + ': ' + marker.decode()
     recipe = recipe_inputs(repo)
     shader = compiled_shader_inputs(repo, writing=write)
     staged_sources = sources(repo, transaction if write else None)
-    metadata = {'recipe': 2, 'incompleteRecoveryCode': recovery_code, 'pins': {name: pin(repo, name) for name in ('wine', 'dxmt')},
+    metadata = {'recipe': 3, 'uploadBatchCode': upload_code, 'incompleteRecoveryCode': recovery_code, 'pins': {name: pin(repo, name) for name in ('wine', 'dxmt')},
                 'inputs': recipe, 'shader': shader, 'sources': staged_sources, 'binaries': binaries,
                 'scope': 'completed-only retirement; measured physical texture admission and ownership-safe creation credits',
                 'device_acceptance': 'unmeasured'}
@@ -191,6 +194,7 @@ def check(root, repo, write=False, transaction=None, app=None, ipa=None):
         for name in paths:
             assert pe.read(app / name) == pe.read(root / name), 'stale app DXMT memory binary: ' + name
         markers(app / 'Madeira.debug.dylib', (*NATIVE_MARKERS, *APP_NATIVE_MARKERS))
+        upload.inspect((app/'Madeira.debug.dylib').read_bytes())
     if ipa:
         with zipfile.ZipFile(ipa) as archive:
             for name in paths:
@@ -211,6 +215,7 @@ def check(root, repo, write=False, transaction=None, app=None, ipa=None):
                     for marker in matches:
                         matches[marker] |= marker in data
                     previous = data[-128:]
+            upload.inspect(archive.read('Payload/Madeira.app/Madeira.debug.dylib'))
             missing = [marker.decode() for marker, present in matches.items() if not present]
             assert not missing, 'stale linked IPA DXMT memory implementation: ' + ', '.join(missing)
     print('PASS rebuilt DXMT memory recipe: real D3D11 PE exports and ARM64EC/A64/I386 ABIs, source/staged/native hashes and exact package copies; iPhone map loading remains unmeasured')

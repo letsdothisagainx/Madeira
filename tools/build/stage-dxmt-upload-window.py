@@ -104,6 +104,7 @@ def stage_file(name,s):
   s=once(s,'texture_upload_minimum_ = bounded ? natural :','texture_upload_minimum_ = bounded ? window :')
   s=once(s,'    return natural;','    return texture_upload_budget_;')
   s=s.replace('texture_upload_budget_ && texture_upload_active_','texture_upload_limit_ && texture_upload_active_')
+  s=once(s,'texture_upload_budget_ && !texture_upload_active_','texture_upload_limit_ && !texture_upload_active_')
   s=s.replace('!texture_upload_budget_ &&','!texture_upload_limit_ &&').replace('if (texture_upload_budget_) {','if (texture_upload_limit_) {').replace('texture_upload_budget_ ? gpu_command_heap_allocator','texture_upload_limit_ ? gpu_command_heap_allocator').replace('if (texture_upload_budget_ &&','if (texture_upload_limit_ &&')
   s=once(s,'    upload_queue_event_.waitUntilSignaledValue(submitted, 50);',r'''    uint64_t wait_ms=50;
     if (texture_upload_limit_) {
