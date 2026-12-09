@@ -53,8 +53,26 @@ def mach_retry_contract(data, symbols, functions):
     return dict(producer=producer,machCallers=mach_callers,posixCallers=posix_callers)
 
 
+def retained_zero_contract(data, symbols, functions):
+    for marker in (b'[swap-retained-zero-v1]', b'policy=retained-zero-v1', b'cs2-retained-zero-recommit-v1'):
+        if marker not in data:
+            raise ValueError('retained zero recommit policy missing: '+marker.decode())
+    for producer in ('_ios_churn_decommit_zero','_md_churn_reuse_zero','_madeira_private_commit_budget'):
+        if not any(name == producer and kind & 0xe == 0xe and not kind & 0xe0 and section and address
+                   for name,kind,section,address in symbols):
+            raise ValueError('retained zero producer is not linked: '+producer)
+    decommit=[name for name,calls in functions.items() if name.startswith(('_decommit_pages','_NtFreeVirtualMemory'))
+        and any(target == '_ios_churn_decommit_zero' for _,target in calls)]
+    recommit=[name for name,calls in functions.items() if name.startswith(('_ios_swap_','_ios_commit_existing_view','_allocate_virtual_memory','_NtAllocateVirtualMemory'))
+        and any(target == '_md_churn_reuse_zero' for _,target in calls)]
+    native=[target for _,target in functions.get('_ios_churn_decommit_zero',[]) if 'mmap' in target]
+    if not decommit or not recommit or not native:
+        raise ValueError('retained zero compiled producer/callers missing: '+json.dumps(dict(decommit=decommit,recommit=recommit,native=native)))
+    return dict(policy='retained-zero-v1',decommitCallers=decommit,recommitCallers=recommit,nativeProducer=native)
+
+
 def inspect(data, require_pressure_boundary=False, require_recovery_scope=False, require_churn_backing=False,
-            require_wow_common_cleanup=False, require_mixed_fresh=False, require_mach_retry=False, retry_report=None):
+            require_wow_common_cleanup=False, require_mixed_fresh=False, require_mach_retry=False, retry_report=None, require_retained_zero=False, retained_report=None):
     if struct.unpack_from('<II', data) != (0xfeedfacf, 0x100000c):
         raise ValueError('expected thin ARM64 Mach-O native image')
     sections, symtab, indirect = [], None, None
@@ -151,7 +169,7 @@ def inspect(data, require_pressure_boundary=False, require_recovery_scope=False,
     for name, kind, index, address in symbols:
         selected = name.startswith('_ios_stuck_store_') or (require_wow_common_cleanup and
                    name in ('_wine_ios_child_main', '_ios_wow_reclaim_dead_windows')) or (require_mach_retry and
-                   (name.startswith(('_ios_mach_deliver_guest_exception','_ios_mach_exception_thread','_bus_handler')) or name=='_ios_fault_retry_note'))
+                   (name.startswith(('_ios_mach_deliver_guest_exception','_ios_mach_exception_thread','_bus_handler')) or name=='_ios_fault_retry_note')) or (require_retained_zero and name.startswith(('_ios_swap_', '_ios_commit_existing_view', '_allocate_virtual_memory', '_decommit_pages', '_NtAllocateVirtualMemory', '_NtFreeVirtualMemory', '_ios_churn_decommit_zero', '_md_churn_reuse_zero')))
         if not selected or kind & 0xe != 0xe or kind & 0xe0 or not index:
             continue
         section = sections[index - 1]
@@ -165,7 +183,7 @@ def inspect(data, require_pressure_boundary=False, require_recovery_scope=False,
         calls = []
         for i in range(0, end - address - 3, 4):
             word, = struct.unpack_from('<I', data, begin + i)
-            if word & 0xfc000000 != 0x94000000:
+            if word & 0xfc000000 != 0x94000000 and not (require_retained_zero and word & 0xfc000000 == 0x14000000):
                 continue
             delta = word & 0x3ffffff
             if delta & 0x2000000:
@@ -178,6 +196,9 @@ def inspect(data, require_pressure_boundary=False, require_recovery_scope=False,
     if require_mach_retry:
         report=mach_retry_contract(data,symbols,functions)
         if retry_report is not None: retry_report.update(report)
+    if require_retained_zero:
+        report=retained_zero_contract(data,symbols,functions)
+        if retained_report is not None: retained_report.update(report)
     check = functions.get('_ios_stuck_store_check')
     hot = '_ios_stuck_store_hot_check'
     checkpoint = '_ios_stuck_store_discovery_checkpoint'
@@ -240,15 +261,19 @@ def main():
     parser.add_argument('--require-wow-common-cleanup', action='store_true')
     parser.add_argument('--require-cs2-mixed-fresh', action='store_true')
     parser.add_argument('--require-mach-retry-episode', action='store_true')
+    parser.add_argument('--require-retained-zero-recommit', action='store_true')
     args = parser.parse_args()
     with zipfile.ZipFile(args.ipa) as ipa:
         info = plistlib.loads(ipa.read('Payload/Madeira.app/Info.plist'))
         if info.get('MadeiraNativeBuildProvenance', {}).get('packageSourceRevision') != args.revision:
             raise ValueError('package source revision mismatch')
         native = ipa.read('Payload/Madeira.app/Madeira.debug.dylib')
+        retained={}
         result = inspect(native, args.require_pressure_boundary,
                          args.require_recovery_scope, args.require_cs2_churn_backing, args.require_wow_common_cleanup,
-                         args.require_cs2_mixed_fresh,args.require_mach_retry_episode)
+                         args.require_cs2_mixed_fresh,args.require_mach_retry_episode,
+                         require_retained_zero=args.require_retained_zero_recommit,retained_report=retained)
+        if retained: result['retainedZeroRecommit']=retained
         if args.require_mach_retry_episode:
             result['machRetryEpisodePolicy']='mach-retry-episode-v1'
             result['machRetryCompiledCallers']=['Mach-delivery','POSIX-bus-repair']

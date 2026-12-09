@@ -25,6 +25,8 @@ struct md_churn_class {
 struct md_churn_view {
     uintptr_t base;
     uint64_t bytes, generation, born, pages[4];
+    uintptr_t owner;
+    uint64_t lease, zero_ready[4];
     unsigned class_index, charged, learned, direct;
 };
 static struct md_churn_class md_churn_classes[MD_CHURN_CLASSES];
@@ -32,7 +34,8 @@ static struct md_churn_view md_churn_views[MD_CHURN_VIEWS];
 struct md_churn_counters {
     uint64_t tracked, hot, bypasses, bytes, held, peak, cap_denied,
              pressure_denied, tracking_denied, retired, query_ns, queries, budget_unavailable,
-             active, learning_evicted, decisions, eligible, excluded, subcommits, owner, lease, decision_ns;
+             active, learning_evicted, decisions, eligible, excluded, subcommits, owner, lease, decision_ns,
+             zero_replacements, zero_bytes, retained_reuses, retained_bytes, retained_pressure_denied;
 };
 static struct md_churn_counters md_churn_stats;
 #define MD_CHURN_ADD(field,n) __atomic_add_fetch(&md_churn_stats.field,(uint64_t)(n),__ATOMIC_RELAXED)
@@ -85,6 +88,7 @@ static struct md_churn_view *md_churn_begin(uintptr_t owner, uint64_t lease,
     v = &md_churn_views[vi];
     memset(v,0,sizeof(*v));
     v->base = base; v->bytes = bytes; v->generation = generation; v->born = now; v->class_index = ci; v->direct = direct;
+    v->owner = owner; v->lease = lease;
     for (i = 0; i < bytes / MD_CHURN_PAGE; ++i) v->pages[i / 64] |= UINT64_C(1) << (i % 64);
     MD_CHURN_ADD(tracked,1);
     return v;
@@ -139,6 +143,7 @@ static void md_churn_removed(uintptr_t base, uint64_t bytes, uint64_t now, int c
         hi &= ~(uintptr_t)(MD_CHURN_PAGE - 1);
         for (p = (unsigned)((lo - v->base) / MD_CHURN_PAGE); lo < hi; ++p, lo += MD_CHURN_PAGE) {
             uint64_t bit = UINT64_C(1) << (p % 64);
+            v->zero_ready[p / 64] &= ~bit;
             if (v->pages[p / 64] & bit) { v->pages[p / 64] &= ~bit; removed += MD_CHURN_PAGE; }
         }
         if (v->charged && removed) __atomic_sub_fetch(&md_churn_stats.held,removed,__ATOMIC_RELAXED);
@@ -161,6 +166,89 @@ static void md_churn_unmapped(uintptr_t base, uint64_t bytes, uint64_t now)
 static void md_churn_replaced(uintptr_t base, uint64_t bytes, uint64_t now)
 {
     if (MD_CHURN_GET(held)) md_churn_removed(base,bytes,now,1);
+}
+
+/* Guest decommit is not a release. Invalidate any earlier zero receipt before
+ * attempting its native operation; failed/partial/alias paths cannot inherit it.
+ * Only complete host pages from a successful fresh anonymous replacement may
+ * subsequently become ready. All callers hold virtual_mutex. */
+static inline void md_churn_zero_begin(uintptr_t base, uint64_t bytes, uint64_t generation)
+{
+    unsigned i, p;
+    if (!bytes || base > UINTPTR_MAX - bytes) return;
+    for (i = 0; i < MD_CHURN_VIEWS; ++i) {
+        struct md_churn_view *v = &md_churn_views[i];
+        if (!v->bytes || !v->charged || v->generation != generation ||
+            base >= v->base + v->bytes || v->base >= base + bytes) continue;
+        uintptr_t lo = base > v->base ? base : v->base;
+        uintptr_t hi = base + bytes < v->base + v->bytes ? base + bytes : v->base + v->bytes;
+        unsigned end = (unsigned)((hi - v->base + MD_CHURN_PAGE - 1) / MD_CHURN_PAGE);
+        for (p = (unsigned)((lo - v->base) / MD_CHURN_PAGE); p < end; ++p)
+            v->zero_ready[p / 64] &= ~(UINT64_C(1) << (p % 64));
+    }
+}
+
+static inline void md_churn_zero_replaced(uintptr_t owner, uint64_t lease, uint64_t generation,
+                                    uintptr_t base, uint64_t bytes)
+{
+    unsigned i, p;
+    uint64_t ready = 0;
+    if (!owner || !lease || !generation || !bytes || base > UINTPTR_MAX - bytes ||
+        (base & (MD_CHURN_PAGE - 1)) || (bytes & (MD_CHURN_PAGE - 1))) return;
+    for (i = 0; i < MD_CHURN_VIEWS; ++i) {
+        struct md_churn_view *v = &md_churn_views[i];
+        if (!v->bytes || !v->charged || v->owner != owner || v->lease != lease ||
+            v->generation != generation || base >= v->base + v->bytes || v->base >= base + bytes) continue;
+        uintptr_t lo = base > v->base ? base : v->base;
+        uintptr_t hi = base + bytes < v->base + v->bytes ? base + bytes : v->base + v->bytes;
+        for (p = (unsigned)((lo - v->base) / MD_CHURN_PAGE); p < (hi - v->base) / MD_CHURN_PAGE; ++p) {
+            uint64_t bit = UINT64_C(1) << (p % 64);
+            if (v->pages[p / 64] & bit) { v->zero_ready[p / 64] |= bit; ready += MD_CHURN_PAGE; }
+        }
+    }
+    if (ready) { MD_CHURN_ADD(zero_replacements,1); MD_CHURN_ADD(zero_bytes,ready); }
+}
+
+static struct md_churn_view *md_churn_retained_zero(uintptr_t owner, uint64_t lease,
+    uint64_t generation, uintptr_t base, uint64_t bytes)
+{
+    unsigned i, p;
+    if (!owner || !lease || !generation || bytes < MD_CHURN_MIN || bytes > MD_CHURN_MAX ||
+        (base & (MD_CHURN_PAGE - 1)) || (bytes & (MD_CHURN_PAGE - 1)) || base > UINTPTR_MAX - bytes) return NULL;
+    for (i = 0; i < MD_CHURN_VIEWS; ++i) {
+        struct md_churn_view *v = &md_churn_views[i];
+        if (!v->bytes || !v->charged || v->owner != owner || v->lease != lease || v->generation != generation ||
+            base < v->base || bytes > v->bytes || base - v->base > v->bytes - bytes) continue;
+        unsigned end = (unsigned)((base - v->base + bytes) / MD_CHURN_PAGE);
+        for (p = (unsigned)((base - v->base) / MD_CHURN_PAGE); p < end; ++p) {
+            uint64_t bit = UINT64_C(1) << (p % 64);
+            if (!(v->pages[p / 64] & v->zero_ready[p / 64] & bit)) break;
+        }
+        if (p == end) return v;
+    }
+    return NULL;
+}
+
+/* Retain an already-charged commitment, never admit new capacity. Use the same
+ * conservative two-floor + held + request headroom test as new admission even
+ * though the request is already in held. A receipt is single-use and identity-
+ * bound; no elapsed time, address-only match or guest decommit grants reuse. */
+static int __attribute__((noinline)) md_churn_reuse_zero(uintptr_t owner, uint64_t lease,
+    uint64_t generation, uintptr_t base, uint64_t bytes, uint64_t available, uint64_t floor)
+{
+    struct md_churn_view *v = md_churn_retained_zero(owner,lease,generation,base,bytes);
+    uint64_t held = MD_CHURN_GET(held);
+    unsigned p;
+    if (!v || held > MD_CHURN_CAP || bytes > held) return 0;
+    if (!floor || floor > UINT64_MAX / 2 || held > UINT64_MAX - bytes ||
+        held + bytes > UINT64_MAX - 2 * floor || available < 2 * floor + held + bytes) {
+        MD_CHURN_ADD(pressure_denied,1); MD_CHURN_ADD(retained_pressure_denied,1); return 0;
+    }
+    for (p = (unsigned)((base - v->base) / MD_CHURN_PAGE);
+         p < (base - v->base + bytes) / MD_CHURN_PAGE; ++p)
+        v->zero_ready[p / 64] &= ~(UINT64_C(1) << (p % 64));
+    MD_CHURN_ADD(retained_reuses,1); MD_CHURN_ADD(retained_bytes,bytes);
+    return 1;
 }
 
 /* Avoid adding the old payload-reading zero probe to a bypassed commit or

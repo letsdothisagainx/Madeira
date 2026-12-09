@@ -24665,6 +24665,14 @@ void ios_swap_stats_line( void )
         (unsigned long long)MD_CHURN_GET(excluded),(unsigned long long)MD_CHURN_GET(subcommits),
         (unsigned long long)MD_CHURN_GET(owner),(unsigned long long)MD_CHURN_GET(lease),
         (unsigned long long)MD_CHURN_GET(decision_ns));
+    dprintf(2,"[swap-retained-zero-v1] policy=retained-zero-v1 zero-replacements=%llu zero-bytes=%llu "
+              "reuses=%llu reuse-bytes=%llu pressure-denied=%llu held=%llu peak=%llu cap=%llu "
+              "owner=0x%llx lease=%llu scope=logical-byte-counts physical-freed=unmeasured\n",
+        (unsigned long long)MD_CHURN_GET(zero_replacements),(unsigned long long)MD_CHURN_GET(zero_bytes),
+        (unsigned long long)MD_CHURN_GET(retained_reuses),(unsigned long long)MD_CHURN_GET(retained_bytes),
+        (unsigned long long)MD_CHURN_GET(retained_pressure_denied),(unsigned long long)MD_CHURN_GET(held),
+        (unsigned long long)MD_CHURN_GET(peak),(unsigned long long)MD_CHURN_CAP,
+        (unsigned long long)MD_CHURN_GET(owner),(unsigned long long)MD_CHURN_GET(lease));
     ios_swap_fresh_stats_line();
     /* ml1221: the census (bytes by reason) with every stats line, ~10 s, not only
      * after its own 30 s: Ori and the Will of the Wisps was jetsammed at 26 s and never printed one. */
@@ -24790,8 +24798,32 @@ static void ios_swap_commit( void *base, size_t size, unsigned int vprot, struct
             __atomic_store_n(&md_churn_stats.owner,owner,__ATOMIC_RELAXED);
             __atomic_store_n(&md_churn_stats.lease,lease,__ATOMIC_RELAXED);
             __atomic_store_n(&md_churn_stats.decision_ns,ios_swap_now_ns(),__ATOMIC_RELAXED);
-            churn = md_churn_begin(owner,lease,view->ios_evidence_id,(uintptr_t)base,selected,ios_swap_now_ns(),
-                                   fresh == IOS_SWAP_FRESH_SUBCOMMIT);
+            /* A successful decommit can have replaced these exact charged
+             * pages with fresh anonymous zeros. They still consume the full
+             * allowance. Do not reject their own record as a foreign overlap
+             * and gratuitously install a file pager on recommit. */
+            if (md_churn_retained_zero(owner,lease,view->ios_evidence_id,(uintptr_t)base,selected))
+            {
+                if (madeira_private_commit_budget)
+                {
+                    uint64_t available=0,floor=0,t0=ios_swap_now_ns();
+                    int valid=madeira_private_commit_budget(&available,&floor);
+                    MD_CHURN_ADD(queries,1); MD_CHURN_ADD(query_ns,ios_swap_now_ns()-t0);
+                    if (!valid) MD_CHURN_ADD(budget_unavailable,1);
+                    if (valid && md_churn_reuse_zero(owner,lease,view->ios_evidence_id,
+                                                   (uintptr_t)base,selected,available,floor))
+                    {
+                        ios_swap_note(IOS_SW_CHURN,selected);
+                        if (selected < size)
+                            ios_swap_note(ios_swap_map((char *)base+selected,size-selected,
+                                                      get_unix_prot(vprot | VPROT_COMMITTED)),size-selected);
+                        return;
+                    }
+                }
+                else MD_CHURN_ADD(budget_unavailable,1);
+            }
+            else churn = md_churn_begin(owner,lease,view->ios_evidence_id,(uintptr_t)base,selected,ios_swap_now_ns(),
+                                        fresh == IOS_SWAP_FRESH_SUBCOMMIT);
         }
         else MD_CHURN_ADD(excluded,1);
         if (md_churn_needs_budget(churn) && madeira_private_commit_budget)
@@ -24983,6 +25015,34 @@ static void ios_swap_fresh_stats_line(void)
 #undef FRESH_GET
 }
 /* mixed-fresh core end */
+
+/* The decommit's normal fresh-anonymous producer is the authority, not the
+ * guest metadata clear. Only its successful whole-host-page replacement earns
+ * a same-lifetime zero receipt. Commitment remains charged throughout. No
+ * payload scan, native permission expansion or executable-pool operation. */
+static void *__attribute__((noinline)) ios_churn_decommit_zero(struct file_view *view, void *base, size_t size)
+{
+    extern int ios_native_current_process_identity(uintptr_t *,uint64_t *,unsigned *);
+    static const volatile char policy[] = "cs2-retained-zero-recommit-v1";
+    uintptr_t owner; uint64_t lease; unsigned pid;
+    void *result = anon_mmap_fixed(base,size,PROT_READ | PROT_WRITE,0);
+    int saved = errno;
+    (void)policy[0];
+    if (result == base && result != MAP_FAILED && view && ios_swap_wide && host_page_size == MD_CHURN_PAGE &&
+        (uintptr_t)base >= (uintptr_t)view->base && size <= view->size &&
+        (uintptr_t)base - (uintptr_t)view->base <= view->size - size &&
+        !(view->ios_flags & IOS_VIEW_QUARANTINED) &&
+        !(view->protect & (SEC_FILE | SEC_IMAGE | SEC_RESERVE | VPROT_SYSTEM | VPROT_ARM64EC |
+                           VPROT_WRITEWATCH | VPROT_EXEC | VPROT_GUARD | VPROT_WRITECOPY |
+                           VPROT_PLACEHOLDER | VPROT_FREE_PLACEHOLDER)) &&
+        !ios_swap_is_fexjit((uintptr_t)base,size) && !FORCE_EXEC_AT(base) &&
+        !ios_jit_anon_alias_overlaps(base,size,NULL,NULL) &&
+        ios_cs2_current_private_owner(view->ios_evidence_owner) &&
+        ios_native_current_process_identity(&owner,&lease,&pid) && owner == view->ios_evidence_owner)
+        md_churn_zero_replaced(owner,lease,view->ios_evidence_id,(uintptr_t)base,size);
+    errno = saved;
+    return result;
+}
 
 /* virtual_mutex held from PRE-mutation planning through protection and optional
  * backing. The guest commit is authoritative, once, over the original range. */
@@ -25266,6 +25326,10 @@ static NTSTATUS decommit_pages_evidence_impl( struct file_view *view, char *base
     }
     else host_end = ROUND_ADDR( base + size, host_page_mask );
 
+    /* Invalidate before every decommit attempt, including non-remap branches.
+     * A failed replacement must never reuse an earlier successful receipt. */
+    if (MD_CHURN_GET(held)) md_churn_zero_begin((uintptr_t)base,size,view->ios_evidence_id);
+
     /* ml610 [dc-census] BEFORE sample. Large ranges only (the 16MB callret
      * stacks and the LookupCache clears — the small-decommit flood would drown
      * the signal and cost far more than it measures). Hard-capped: this runs
@@ -25345,7 +25409,7 @@ static NTSTATUS decommit_pages_evidence_impl( struct file_view *view, char *base
             else
             {
                 ios_swap_release_range( host_start, host_end - host_start, 0 );   /* ml1077 */
-                anon_mmap_fixed( host_start, host_end - host_start, PROT_READ | PROT_WRITE, 0 );
+                ios_churn_decommit_zero( view, host_start, host_end - host_start );
                 dc_branch = "mmap-over";
                 dc_verify = host_start;
                 dc_vsize  = host_end - host_start;

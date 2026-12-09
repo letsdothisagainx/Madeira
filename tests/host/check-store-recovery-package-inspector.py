@@ -184,3 +184,22 @@ root_calls={'_ios_mach_exception_thread':retry_calls['_ios_mach_deliver_guest_ex
 report=retry_contract(retry_data,retry_symbols,root_calls)
 assert report['machCallers']==['_ios_mach_exception_thread'] and report['posixCallers']==['_bus_handler.cold.1']
 print('PASS compiled retry caller contract preserves Mach-server inlining and cold POSIX fragments')
+
+# Metadata-only call graph fixtures for the actual newly required native path.
+zero_data=b'[swap-retained-zero-v1] policy=retained-zero-v1 cs2-retained-zero-recommit-v1'
+zero_symbols=[(name,0xe,1,0x1000+i*16) for i,name in enumerate(('_ios_churn_decommit_zero','_md_churn_reuse_zero','_madeira_private_commit_budget'))]
+zero_calls={'_decommit_pages_evidence_impl':[(0x2000,'_ios_churn_decommit_zero')],
+            '_ios_swap_commit':[(0x3000,'_md_churn_reuse_zero')],
+            '_ios_churn_decommit_zero':[(0x4000,'_anon_mmap_fixed')]}
+assert module.retained_zero_contract(zero_data,zero_symbols,zero_calls)['policy']=='retained-zero-v1'
+for data,symbols,calls in [(b'',zero_symbols,zero_calls),(zero_data,[],zero_calls),
+                          (zero_data,zero_symbols,{}),
+                          (zero_data,zero_symbols,{k:v for k,v in zero_calls.items() if k!='_ios_swap_commit'}),
+                          (zero_data,zero_symbols,{k:v for k,v in zero_calls.items() if k!='_ios_churn_decommit_zero'})]:
+    try: module.retained_zero_contract(data,symbols,calls)
+    except ValueError: pass
+    else: raise AssertionError('marker-only or uncalled retained-zero implementation accepted')
+try: module.inspect(image()+zero_data,require_retained_zero=True)
+except ValueError: pass
+else: raise AssertionError('old native image with new markers accepted')
+print('PASS retained-zero native package contract: defined producer, native mapper and compiled decommit/recommit callers; old marker-only implementation rejected')
