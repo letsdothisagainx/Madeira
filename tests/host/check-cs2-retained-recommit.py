@@ -17,7 +17,7 @@ def replace_function(text,sig,new):
     while depth:depth+=(text[e]=='{')-(text[e]=='}');e+=1
     return text[:a]+new+text[e:]
 
-pre='#define _GNU_SOURCE\n'+ns['pre']
+pre='#define _GNU_SOURCE\n#define _DARWIN_C_SOURCE\n'+ns['pre']
 pre=pre.replace('#include "cs2_churn_backing.h"','''#include <sys/mman.h>
 #include <unistd.h>
 #include <fcntl.h>
