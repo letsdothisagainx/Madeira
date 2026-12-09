@@ -13,7 +13,7 @@ permissions:
   contents: write
 
 concurrency:
-  group: publish-ipa-22276c4e
+  group: publish-ipa-0c794251
   cancel-in-progress: false
 
 jobs:
@@ -22,20 +22,20 @@ jobs:
     timeout-minutes: 10
     env:
       GH_TOKEN: ${{ github.token }}
-      SOURCE_REVISION: 22276c4eded67665661f21a77eec4d13fad61d7a
-      SOURCE_RUN: '48017642418'
-      CHECKS_RUN: '48017444497'
-      UDP_RUN: '48017449391'
-      UDP_REFERENCE_RUN: '48017454143'
-      SOURCE_UUID: A97F9B27-9AF6-3B8A-876E-715549FB3539
-      SOURCE_ARCHIVE_SHA256: ddc26301325dfc8dbb5291cf10192fe25a76b72f789d0ee91c130f101af86dea
-      SOURCE_ARTIFACT_ID: '16151545043'
-      SYMBOL_ARTIFACT_ID: '16150357097'
-      SYMBOL_ARCHIVE_SHA256: 2c7bebb402698cb8c0a04f20ff8693482e771c4b3e201207c30449e8ffa81975
-      METAL_RUN: '48017354934'
-      METAL_ARTIFACT_ID: '16148970084'
-      METAL_ARCHIVE_SHA256: 31ff7222e970b65eba179437533761b2e107c0f8c421ca0f193d800d3a443138
-      RELEASE_TAG: ipa-22276c4e
+      SOURCE_REVISION: 0c79425187d6b4c13516c0e7444791f46081dc06
+      SOURCE_RUN: '48159101013'
+      CHECKS_RUN: '48154735684'
+      UDP_RUN: '48154740906'
+      UDP_REFERENCE_RUN: '48154746107'
+      SOURCE_UUID: 88C89983-859C-3383-96F1-08C32D3FC1FA
+      SOURCE_ARCHIVE_SHA256: 348085acc343b91edb63a79c6805cce705e17672b5f8aba1922cee228de6dd70
+      SOURCE_ARTIFACT_ID: '16230529808'
+      SYMBOL_ARTIFACT_ID: '16230409968'
+      SYMBOL_ARCHIVE_SHA256: 033d274ff0087bb9ec0d7cc8487fa04f1bfdf342fbc9905a37df3e32291c592b
+      METAL_RUN: '48154728361'
+      METAL_ARTIFACT_ID: '16212953570'
+      METAL_ARCHIVE_SHA256: c712a38832ba81a73f84b1eaf26c9e0e3908144365012d34fe5d39fed94609c4
+      RELEASE_TAG: ipa-0c794251
     steps:
       - name: Require the exact successful build and artifact
         run: |
@@ -106,7 +106,7 @@ jobs:
           PY
       - uses: actions/checkout@v4
         with:
-          ref: 22276c4eded67665661f21a77eec4d13fad61d7a
+          ref: 0c79425187d6b4c13516c0e7444791f46081dc06
           persist-credentials: false
       - uses: actions/checkout@v4
         with:
@@ -133,7 +133,7 @@ jobs:
           gate=runpy.run_path('tools/check-io-abi-package.py')
           pe=runpy.run_path('tools/check-system-programs.py')
           dxmt=runpy.run_path('tools/check-dxmt-memory-package.py')
-          old_hashes={'aarch64-windows': '675cc915f81ba0410f6ae60b0b3788c7c263e5dcefb2685d907dbf038df7fd99', 'arm64ec-windows': '46fd8a162d85140ac4fab8de3d0f31cafc173347ca7f089166aefef519f87b53', 'i386-windows': '77a5d9ff1d394b1ca9604b0d5e759de3c24c8dd6c0e6eccd144a16fe45e3b7f8'}
+          old_hashes={'aarch64-windows': 'b3299719a5ba4e7076e859dcf8c4953557fd07a918d23740cafeedd86e9079ce', 'arm64ec-windows': 'fb3c85ce8685c02020d3250aaf795b05deab19355d07a76e38738d86200ae486', 'i386-windows': '67bfa3ac8d714357da8a93d24f4531094e25d8334ef758c3c5a7e002df5c65e7'}
           import hashlib,struct
 
           def epoch_code(data):
@@ -204,10 +204,12 @@ jobs:
               assert b'feedback=post-release-batch-v1' in native
               assert b'credit=constrained-fifo-v1' in native
               assert b'texture-reclaim=retirement-epoch-v1' in native
+              assert b'incomplete=bounded-owner-retry-v1' in native
+              assert b'[incomplete-reclaim-v1]' in native
               manifest=json.loads(archive.read(prefix+dxmt['MANIFEST']))
               assert manifest['inputs']==dxmt['recipe_inputs'](Path.cwd())
-              assert manifest['inputs']['tools/build/stage-dxmt-dynamic-memory.py']=='05bccba45bb6b6572ac68828766070fb96ac05eace5ca68c62f3dd9ec7bdff0e'
-              assert manifest['sources']['src/dxmt/dxmt_dynamic.cpp']=={'original': 'b2e7de050467a28412c14fdcc3e3d2d19c4603ae18f8b442e45e8d9c16986683', 'staged': '029dce6c5d10fe4fdf08ed330e8cfb23aecb4b2ced2e037071b72b33b93a4c1e'}
+              assert manifest['inputs']['tools/build/stage-dxmt-dynamic-memory.py']=='aecda9e4649515d56845ee27b0b03235d367bbf38a39227adac98ced630f13d3'
+              assert manifest['sources']['src/dxmt/dxmt_dynamic.cpp']=={'original': 'b2e7de050467a28412c14fdcc3e3d2d19c4603ae18f8b442e45e8d9c16986683', 'staged': 'f4bb9a2985545a5f4987a4e029bdea48b3e3a9e36f005ed7be9b49d97b82c410'}
               for farm in ('aarch64-windows','arm64ec-windows','i386-windows'):
                   path=farm+'/d3d11.dll'; data=archive.read(prefix+path)
                   assert b'feedback=post-release-batch-v1' in data
@@ -215,16 +217,18 @@ jobs:
                       assert marker in data, (path, marker)
                   actual=pe['inspect'](data,farm,required_export='D3D11CreateDevice')
                   assert actual==manifest['binaries'][path]
-                  assert actual['sha256']!=old_hashes[farm], 'old 8c9521ab DXMT payload'
+                  assert actual['sha256']!=old_hashes[farm], 'old 22276c4e DXMT payload'
                   print('Inspecting compiled texture recovery',path,flush=True)
-                  components[path]=dict(actual,textureRetirementCode=epoch_code(data))
-              receipt=dict(schema='madeira-dxmt-cache-credit-v1',source=os.environ['SOURCE_REVISION'],
-                  build=os.environ['SOURCE_RUN'],policy='constrained-fifo-v1',textureReclaim='retirement-epoch-v1',
+                  incomplete=runpy.run_path('tools/check-dxmt-incomplete-code.py')['inspect'](data)
+                  assert manifest['recipe']==2 and incomplete==manifest['incompleteRecoveryCode'][path]
+                  components[path]=dict(actual,textureRetirementCode=epoch_code(data),incompleteRecoveryCode=incomplete)
+              receipt=dict(schema='madeira-dxmt-incomplete-recovery-v1',source=os.environ['SOURCE_REVISION'],
+                  build=os.environ['SOURCE_RUN'],policy='constrained-fifo-v1',textureReclaim='retirement-epoch-v1',incompleteRecovery='bounded-owner-retry-v1',
                   stageRecipeSHA256=manifest['inputs']['tools/build/stage-dxmt-dynamic-memory.py'],
                   dynamicSource=manifest['sources']['src/dxmt/dxmt_dynamic.cpp'],
                   nativeDXMT=manifest['native'],nativeImageSHA256=hashlib.sha256(native).hexdigest(),components=components)
               Path('release-output/dxmt-cache-credit-package.json').write_text(json.dumps(receipt,sort_keys=True)+'\n')
-          print('PASS texture retirement epoch reaches actual compiled recovery in all D3D11 architectures; new staged/native inputs, rebuilt payloads and constrained FIFO preserved')
+          print('PASS bounded incomplete-owner retry and preserved retirement epoch reach actual compiled texture recovery in all three D3D11 architectures; staged/source/image hashes agree')
           PY_FEX_SCRATCH
           git submodule update --init --depth 1 FEX wine
           mkdir -p release-verify
@@ -360,32 +364,34 @@ jobs:
       - name: Publish the same IPA as a stable prerelease asset
         run: |
           cat > "$RUNNER_TEMP/ipa-release-notes.txt" <<'NOTES'
-          Madeira 22276c4eded67665661f21a77eec4d13fad61d7a — same-frontier texture retirement recovery
+          Madeira 0c79425187d6b4c13516c0e7444791f46081dc06 - bounded incomplete texture recovery
 
-          Source: 22276c4eded67665661f21a77eec4d13fad61d7a
-          Runtime implementation: b50ef03c841e7ffd563796d86888a2b7847aff6a
+          Source: 0c79425187d6b4c13516c0e7444791f46081dc06
+          Main implementation: 46c439b29a19f360151a3f3342df2e1f73e03ce5; final bounded-census and flag-layout refinement: 0c79425187d6b4c13516c0e7444791f46081dc06
           Branch: codex/cs2-live-memory-upload-reuse-20261116
-          Native UUID: A97F9B27-9AF6-3B8A-876E-715549FB3539
-          IPA build and independent package verification: https://github.com/letsdothisagainx/Madeira/actions/runs/48017642418
-          Required regressions and iPhone SDK: https://github.com/letsdothisagainx/Madeira/actions/runs/48017444497
-          Real Metal GPU/readback/native lifetime and sanitizer checks on standard xcode-27: https://github.com/letsdothisagainx/Madeira/actions/runs/48017354934
-          UDP compatibility: https://github.com/letsdothisagainx/Madeira/actions/runs/48017449391
-          Windows/Darwin reference checks: https://github.com/letsdothisagainx/Madeira/actions/runs/48017454143
-          Symbols: Madeira-native-symbols in build 48017642418
+          Native UUID: 88C89983-859C-3383-96F1-08C32D3FC1FA
+          IPA build and independent package verification: https://github.com/letsdothisagainx/Madeira/actions/runs/48159101013
+          Required regressions and iPhone SDK: https://github.com/letsdothisagainx/Madeira/actions/runs/48154735684
+          Real Metal GPU/readback/lifetime and sanitizers, standard xcode-27: https://github.com/letsdothisagainx/Madeira/actions/runs/48154728361
+          UDP compatibility: https://github.com/letsdothisagainx/Madeira/actions/runs/48154740906
+          Windows/Darwin references: https://github.com/letsdothisagainx/Madeira/actions/runs/48154746107
+          Symbols: Madeira-native-symbols in build 48159101013
           Publication revision: __PUBLICATION_REVISION__
           IPA SHA256: __BUILT_IPA_SHA256__
 
-          Texture recovery previously suppressed a cache sweep when the queue GPU frontier and request size were unchanged, even if a deferred list had returned new already-completed backing. DynamicBuffer already tracks such returns with a retirement epoch; the texture caller now includes that epoch in its duplicate-sweep stamp. It can reach the existing ownership-safe completed-cache release and fresh admission measurement instead of retaining those bytes until a later frontier. No additional wait, floor reduction, graphics setting, pool geometry/eligibility or growth charge is introduced.
+          A completed-cache sweep could skip busy DynamicBuffer owners, then both registry and texture caller stamps suppressed later unchanged attempts. Unlocking the owner did not invalidate either stamp. This missed a recovery opportunity; other completions or reuse could eventually reclaim it.
 
-          A frozen actual 8c9521ab helper reproduces the omission through production PrepareTextureGrowth and DynamicBuffer methods. A newly completed 2 MiB return remains retained and a 1,463,632-byte texture request stays denied. The corrected path destroys its otherwise unreferenced backing, resamples modeled headroom and admits the request; 100 unchanged calls add no registry walks. Pending GPU/current/external owners, foreign queue identity, unknown samples and genuine insufficient headroom preserve their semantics. ASan/UBSan and existing upload, completion, rollback, concurrent creation, bounded-hot FIFO, credit/reserve and lifetime regressions pass. Native headroom and GPU completion inputs in this witness are controlled adapters, not a measured 2 MiB iPhone footprint saving.
+          Busy owners now enter a registry-owned incomplete list. A later suppressed full pass probes only that list, round robin, at most 16 owners and 64 detached references per invocation. Unregister removes the node before deletion. No blocking instance-lock acquisition, raw owner pointer outside the protected walk, forged completion epoch, generic sleep, extra GPU wait or unbounded full-registry retry is added. Completed unchanged passes still suppress walks. Per-pop census accounting preserves the existing per-owner reference frontier without scanning the remaining FIFO. Actual Rc/native destruction and fresh pressure sampling remain outside both registry and instance locks; final admission still requires the unchanged physical reserve and valid creation credit.
 
-          Runtime observer increment: one acquire epoch load per existing texture recovery, one extra 64-bit TLS stamp field, and an epoch field in the already rate-limited trim receipt. No payload reads, new recorder stream or per-request verbose logging. The installed policy is texture-reclaim=retirement-epoch-v1; PE factories also contain [texture-reclaim-epoch-v1]. Package checks bind actual compiled epoch accessor calls in all three D3D11 DLLs to staged sources/recipes and image hashes; the rebuilt native DXMT includes the matching producer. Both FEX fresh-anonymous no-scan paths, constrained FIFO credit, small shared-buffer pool, UDP ownership, retirement and executable/JIT safeguards remain checked.
+          The frozen tested 22276c4e production extraction reproduces two busy visits, then zero new visits across 101 unchanged requests after unlock, retaining an eligible 2 MiB allocation. The corrected production PrepareTextureGrowth path destroys that otherwise unreferenced allocation and admits the 1,463,632-byte request using modeled fresh headroom. Persistent busy, mixed progress, 40-owner round robin, 150-entry bounded batches/census, pending GPU/current/external/native references, foreign queues, eight concurrent requesters and concurrent unregister/delete are covered. ASan/UBSan and existing credit, upload, completion, rollback, native budget and lifetime checks pass. These owned fixtures model native headroom and GPU frontiers; they do not measure phone savings.
 
-          All macOS jobs for this candidate use the standard xcode-27 label. The real Metal fixture executes GPU work/readback and verifies native lifetimes; missing GPU support remains a failure. Its teardown check observes actual final native lease retirement with a finite deadline after GPU completion, rather than assuming a signalled handler synchronously released every driver reference. It still fails if live slots/capacity remain. No paid runner, billing change or visibility change was used. The existing populated Metal measurements concern the preserved small-buffer policy on Apple's host paravirtual device, not isolated savings from this new texture-reclaim correction or phone FPS.
+          The existing export contains at most eight initial incomplete-reclaim-v1 receipts per module: policy=bounded-owner-retry-v1, queue domain/frontier, probes, pending owners, detached capacity and fresh sampled availability when a release batch exists. No payloads are read. Logging limits never govern reclamation. Selected or detached bytes are not physical-freed measurements. All three shipping D3D11 DLLs are inspected for actual calls from texture recovery to both CompletedRetirementEpoch and RetryIncompleteForQueue; hashes bind emitted code to staged source and recipes. The rebuilt native DXMT payload is verified with package/native provenance.
 
-          Preserved: installation, bundle ID/entitlements, prefix, account, game/configuration, launch/input, TSO/STLR/recovery/QoS, memory/alias/owner lifetimes, shader compression, GPU upload retirement, constrained FIFO, small-buffer placement, lookup/callret no-scan, admission floor/credits, and 1152 MiB JIT split 768 image + 384 code. No prepared executable-pool discard.
+          Only standard xcode-27 macOS runners were selected. The required real Metal fixture executes GPU work/readback and native lifetime checks; its measurements concern the preserved small-buffer implementation, not isolated savings from this patch. Valid LLVM, FEX and i386 caches retain their exact compiler/SDK fingerprints. No billing or repository visibility change.
 
-          Install over existing Madeira, follow the normal foreground Steam launch and Dust II join/play path, then Export Run. Compare measured headroom, direct admission failures, surfaces, frame/input progress and survival. Run F233A879's 232 native refusals and later console-only OOMs are not a captured current crash. This source correction does not prove those failures disappear or establish playable CS2. The exported trace does not join particular failures to later successes. Physical savings and phone gameplay acceptance remain unverified.
+          Preserved: installation/bundle identity/entitlements, prefix, Steam account, game/configuration, launch/input, TSO/STLR/recovery/QoS, memory/alias/process lifetimes, shader compression, upload retirement, constrained FIFO, small-buffer pool, UDP ownership, lookup/callret no-scan, fresh-page backing, retired-WOW cleanup, admission floor/credits and 1152 MiB JIT split 768 image +384 code. No prepared executable-pool discard or remap.
+
+          Install over existing Madeira and use the normal foreground Steam/Mirage join/play flow, then Export Run. Compare missing/error textures, headroom, admission failures, frame times and input through meaningful play. Run99FADE9B's menu return was not a crash; its 725 aggregate refusals, 536 retained request details and 924 console occurrences have different coverage. Busy skips were not captured there, so this source defect is not established as the cause of all those failures. Phone memory savings, observer overhead and sustained gameplay remain unvalidated.
           NOTES
           python3 - <<'PY_NOTES'
           import os
@@ -394,7 +400,7 @@ jobs:
           p.write_text(p.read_text().replace('__BUILT_IPA_SHA256__', os.environ['SOURCE_IPA_SHA256']).replace('__PUBLICATION_REVISION__', os.environ['GITHUB_SHA']))
           PY_NOTES
           if gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            gh release edit "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --title 'Madeira 22276c4e - same-frontier texture recovery candidate' --notes-file "$RUNNER_TEMP/ipa-release-notes.txt"
+            gh release edit "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --title 'Madeira 0c794251 - bounded incomplete texture recovery candidate' --notes-file "$RUNNER_TEMP/ipa-release-notes.txt"
           else
             python3 - <<'PY_RELEASE_REF'
           import json,os,subprocess
@@ -408,7 +414,7 @@ jobs:
           else:tag=matches[0]
           assert tag['object']['type']=='commit' and tag['object']['sha']==publication
           PY_RELEASE_REF
-          gh release create "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --title 'Madeira 22276c4e - same-frontier texture recovery candidate' --notes-file "$RUNNER_TEMP/ipa-release-notes.txt" --draft --prerelease
+          gh release create "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --title 'Madeira 0c794251 - bounded incomplete texture recovery candidate' --notes-file "$RUNNER_TEMP/ipa-release-notes.txt" --draft --prerelease
           fi
           gh release upload "$RELEASE_TAG" release-output/Madeira.ipa release-output/SHA256SUMS release-output/recovery-package.json release-output/run-evidence-package.json release-output/native-symbols.json release-output/dxmt-cache-credit-package.json release-output/fex-callret-package.json release-output/fex-lookup-package.json release-output/udp-destination-package.json release-output/small-buffer-package.json release-output/small-buffer-metal-results.json --repo "$GITHUB_REPOSITORY" --clobber
           gh release edit "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --draft=false --prerelease --latest=false
