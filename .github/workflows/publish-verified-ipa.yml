@@ -13,7 +13,7 @@ permissions:
   contents: write
 
 concurrency:
-  group: publish-ipa-82ae9c6f
+  group: publish-ipa-9435b860
   cancel-in-progress: false
 
 jobs:
@@ -22,20 +22,20 @@ jobs:
     timeout-minutes: 10
     env:
       GH_TOKEN: ${{ github.token }}
-      SOURCE_REVISION: 82ae9c6f2092f7e929d3da8af89db43eb4942fa7
-      SOURCE_RUN: '48268519175'
-      CHECKS_RUN: '48267961505'
-      UDP_RUN: '48267981516'
-      UDP_REFERENCE_RUN: '48267998381'
-      SOURCE_UUID: 0876AF4F-0937-3EA5-8CEA-5F2ECF728D87
-      SOURCE_ARCHIVE_SHA256: ba38ac3c96613fd1158d3be64caf2f92f58f9fbb8c7d6e219fce4936fa640bcb
-      SOURCE_ARTIFACT_ID: '16270726501'
-      SYMBOL_ARTIFACT_ID: '16271110169'
-      SYMBOL_ARCHIVE_SHA256: 9c56a47479e277909634994c76c0e0f4b8a04a063d58c19949f84af248259515
-      METAL_RUN: '48267946568'
-      METAL_ARTIFACT_ID: '16265053616'
-      METAL_ARCHIVE_SHA256: 03bf4bf9d563570a134ed1ffa0263743388780cc15e23a3f51cb243fcd63b34f
-      RELEASE_TAG: ipa-82ae9c6f
+      SOURCE_REVISION: 9435b860d6e36b141b4c9e5d245856ad9a7e69fa
+      SOURCE_RUN: '48429286518'
+      CHECKS_RUN: '48428985976'
+      UDP_RUN: '48429000184'
+      UDP_REFERENCE_RUN: '48429017161'
+      SOURCE_UUID: 18015C4F-4D56-35CD-BCFB-A1D27CF0EAD1
+      SOURCE_ARCHIVE_SHA256: 02d6eb32ef768b5a90ffa551068d35cd03c223a412810d8652384d7d89bec96b
+      SOURCE_ARTIFACT_ID: '16349347426'
+      SYMBOL_ARTIFACT_ID: '16349112764'
+      SYMBOL_ARCHIVE_SHA256: e26a71effa4325c6deaf24c1e6d68962a3d2c15f8e2d9107a82f02dd4102ddc5
+      METAL_RUN: '48428468176'
+      METAL_ARTIFACT_ID: '16347550551'
+      METAL_ARCHIVE_SHA256: 65623854f06e9835356ea517e7909a690fb15c3ad8201033fe7d3725fe91cb6f
+      RELEASE_TAG: ipa-9435b860
     steps:
       - name: Require the exact successful build and artifact
         run: |
@@ -106,7 +106,7 @@ jobs:
           PY
       - uses: actions/checkout@v4
         with:
-          ref: 82ae9c6f2092f7e929d3da8af89db43eb4942fa7
+          ref: 9435b860d6e36b141b4c9e5d245856ad9a7e69fa
           persist-credentials: false
       - uses: actions/checkout@v4
         with:
@@ -207,9 +207,13 @@ jobs:
               assert b'incomplete=bounded-owner-retry-v1' in native
               assert b'[incomplete-reclaim-v1]' in native
               assert b'[swap-retained-zero-v1]' in native
+              upload_native=runpy.run_path('tools/check-dxmt-upload-code.py')['inspect'](native)
               assert b'cs2-retained-zero-recommit-v1' in native
               manifest=json.loads(archive.read(prefix+dxmt['MANIFEST']))
               assert manifest['inputs']==dxmt['recipe_inputs'](Path.cwd())
+              assert manifest['sources']['src/dxmt/dxmt_ring_bump_allocator.hpp']=={'original': 'f683199ffdae03341dd77eb162e3c16e0d6c6deb6ce0e0d5b29df239beeee16a', 'staged': '851130977e35a6dfb72022bfb58e4380e8935e20f569ada726e6bb5776d6f6c1'}
+              assert manifest['sources']['src/dxmt/dxmt_resource_initializer.cpp']=={'original': 'a5065ece4f4374fd7bff10cb2392fddcd5e5634ceb9814c0ac211bc18cfc76c3', 'staged': 'db4a3fd2a8d495cdb878960690e8d73c8615b79984503cfba76baecfb2789ff4'}
+              assert manifest['sources']['src/dxmt/dxmt_resource_initializer.hpp']=={'original': '32146c37ca85c31280258be3dbe5c0b8ac01e144ae7da3deb43b35510d5492f8', 'staged': '45c1b7047d3771cb8c653ea2d579820a72c10c2355674519ba2b092f2ca28d57'}
               assert manifest['inputs']['tools/build/stage-dxmt-dynamic-memory.py']=='aecda9e4649515d56845ee27b0b03235d367bbf38a39227adac98ced630f13d3'
               assert manifest['sources']['src/dxmt/dxmt_dynamic.cpp']=={'original': 'b2e7de050467a28412c14fdcc3e3d2d19c4603ae18f8b442e45e8d9c16986683', 'staged': 'f4bb9a2985545a5f4987a4e029bdea48b3e3a9e36f005ed7be9b49d97b82c410'}
               for farm in ('aarch64-windows','arm64ec-windows','i386-windows'):
@@ -222,14 +226,18 @@ jobs:
                   assert actual['sha256']!=old_hashes[farm], 'old 22276c4e DXMT payload'
                   print('Inspecting compiled texture recovery',path,flush=True)
                   incomplete=runpy.run_path('tools/check-dxmt-incomplete-code.py')['inspect'](data)
-                  assert manifest['recipe']==2 and incomplete==manifest['incompleteRecoveryCode'][path]
-                  components[path]=dict(actual,textureRetirementCode=epoch_code(data),incompleteRecoveryCode=incomplete)
+                  assert manifest['recipe']==3 and incomplete==manifest['incompleteRecoveryCode'][path]
+                  upload=runpy.run_path('tools/check-dxmt-upload-code.py')['inspect'](data)
+                  assert upload==manifest['uploadBatchCode'][path]
+                  components[path]=dict(actual,textureRetirementCode=epoch_code(data),incompleteRecoveryCode=incomplete,uploadBatchCode=upload)
               receipt=dict(schema='madeira-dxmt-incomplete-recovery-v1',source=os.environ['SOURCE_REVISION'],
                   build=os.environ['SOURCE_RUN'],policy='constrained-fifo-v1',textureReclaim='retirement-epoch-v1',incompleteRecovery='bounded-owner-retry-v1',
                   stageRecipeSHA256=manifest['inputs']['tools/build/stage-dxmt-dynamic-memory.py'],
                   dynamicSource=manifest['sources']['src/dxmt/dxmt_dynamic.cpp'],
                   nativeDXMT=manifest['native'],nativeImageSHA256=hashlib.sha256(native).hexdigest(),components=components)
               Path('release-output/dxmt-cache-credit-package.json').write_text(json.dumps(receipt,sort_keys=True)+'\n')
+              upload_receipt=dict(source=os.environ['SOURCE_REVISION'],build=os.environ['SOURCE_RUN'],nativeUUID=os.environ['SOURCE_UUID'],policy='completed-tail-v1',native=upload_native,components={p:v['uploadBatchCode'] for p,v in components.items()},sources={p:manifest['sources'][p] for p in ('src/dxmt/dxmt_ring_bump_allocator.hpp','src/dxmt/dxmt_resource_initializer.cpp','src/dxmt/dxmt_resource_initializer.hpp')})
+              Path('release-output/upload-batch-package.json').write_text(json.dumps(upload_receipt,sort_keys=True)+'\n')
           print('PASS bounded incomplete-owner retry and preserved retirement epoch reach actual compiled texture recovery in all three D3D11 architectures; staged/source/image hashes agree')
           PY_FEX_SCRATCH
           git submodule update --init --depth 1 FEX wine
@@ -289,13 +297,18 @@ jobs:
               summary=json.loads(z.read('summary.json'))
               assert z.getinfo('candidate-0.log').file_size<1048576
               log=z.read('candidate-0.log').decode()
+              assert z.getinfo('upload-batch/candidate.log').file_size<1048576
+              upload_candidate=z.read('upload-batch/candidate.log').decode()
+              upload_baseline=z.read('upload-batch/baseline.log').decode()
+              assert 'PASS actual Metal upload:' in upload_candidate and 'variant=candidate success=1 initialized=4872' in upload_candidate
+              assert 'staging-allocations=1 staging-peak=33554432 growth-charge=0' in upload_candidate
           assert 'PASS actual Metal:' in log
           device=next(x for x in log.splitlines() if x.startswith('DEVICE '))
           for phase in ('gpu-completed','churn-peak'):
               assert summary['candidate'][phase]['metalDelta']<summary['baseline'][phase]['metalDelta']
               assert summary['candidate'][phase]['footprintDelta']<=summary['baseline'][phase]['footprintDelta']
           assert summary['candidate']['fully-released']['heapCapacity']==0
-          report=dict(source=os.environ['SOURCE_REVISION'],run=os.environ['METAL_RUN'],artifact=os.environ['METAL_ARTIFACT_ID'],archiveSHA256=os.environ['METAL_ARCHIVE_SHA256'],device=device,measurements=summary,scope='real host Metal; not iPhone gameplay or savings attribution')
+          report=dict(uploadBatch=dict(baseline=next(x for x in upload_baseline.splitlines() if x.startswith('METAL_UPLOAD ')),candidate=next(x for x in upload_candidate.splitlines() if x.startswith('METAL_UPLOAD ')),scope='real Metal staged initializer and ring; not phone performance or physical saving'),source=os.environ['SOURCE_REVISION'],run=os.environ['METAL_RUN'],artifact=os.environ['METAL_ARTIFACT_ID'],archiveSHA256=os.environ['METAL_ARCHIVE_SHA256'],device=device,measurements=summary,scope='real host Metal; not iPhone gameplay or savings attribution')
           Path('release-output/small-buffer-metal-results.json').write_text(json.dumps(report,sort_keys=True)+'\n')
           PY_SMALL_METAL
           python3 delivery-tools/tests/host/check-store-recovery-package-inspector.py
@@ -367,31 +380,36 @@ jobs:
       - name: Publish the same IPA as a stable prerelease asset
         run: |
           cat > "$RUNNER_TEMP/ipa-release-notes.txt" <<'NOTES'
-          Madeira 82ae9c6f2092f7e929d3da8af89db43eb4942fa7 - verified anonymous-zero recommit candidate
+          Madeira 9435b860d6e36b141b4c9e5d245856ad9a7e69fa - completed upload-tail candidate
 
-          Source and implementation: 82ae9c6f2092f7e929d3da8af89db43eb4942fa7
+          Implementation: 636f1c63aeb13de78e143f1d75b8c459aefcab79
+          Built source: 9435b860d6e36b141b4c9e5d245856ad9a7e69fa
           Branch: codex/cs2-live-memory-upload-reuse-20261116
-          Native UUID: 0876AF4F-0937-3EA5-8CEA-5F2ECF728D87
-          IPA build and independent package verification: https://github.com/letsdothisagainx/Madeira/actions/runs/48268519175
-          Required regression and iPhone SDK checks: https://github.com/letsdothisagainx/Madeira/actions/runs/48267961505
-          Real Metal, standard xcode-27: https://github.com/letsdothisagainx/Madeira/actions/runs/48267946568
-          UDP compatibility: https://github.com/letsdothisagainx/Madeira/actions/runs/48267981516
-          Windows/Darwin references: https://github.com/letsdothisagainx/Madeira/actions/runs/48267998381
-          Symbols: Madeira-native-symbols in build 48268519175
+          Native UUID: 18015C4F-4D56-35CD-BCFB-A1D27CF0EAD1
+          Build and independent package verification: https://github.com/letsdothisagainx/Madeira/actions/runs/48429286518
+          Regressions and iPhone SDK: https://github.com/letsdothisagainx/Madeira/actions/runs/48428985976
+          Real Metal upload/pool validation, standard xcode-27: https://github.com/letsdothisagainx/Madeira/actions/runs/48428468176
+          UDP compatibility: https://github.com/letsdothisagainx/Madeira/actions/runs/48429000184
+          Windows/Darwin references: https://github.com/letsdothisagainx/Madeira/actions/runs/48429017161
+          Symbols: Madeira-native-symbols in build 48429286518
           Publication revision: __PUBLICATION_REVISION__
           IPA SHA256: __BUILT_IPA_SHA256__
 
-          The existing private-memory policy retained its anonymous commitment charge across guest decommit, but recommit rejected its own record as an overlap and unnecessarily installed file backing. The candidate selects anonymous recommit only after the normal successful fresh-zero replacement is recorded for the same owner, lease, view generation and charged pages. The existing pre-mutation freshness selector, alias/JIT/protection exclusions and a fresh conservative pressure decision still apply. Readiness is single-use and invalidated before every decommit attempt. Because compatibility decommit keeps RW access, recommit installs fresh anonymous zeros again before success accounting; the earlier zero receipt alone never proves unchanged payload. New anonymous capacity remains capped at 32 MiB; reuse adds no charge and refunds none. Actual successful native removal remains required for refunds. Existing committed contents and file extents are untouched. Optional backing failure preserves ordinary guest-commit results.
+          A zero-growth bounded texture batch could append into a completed partially used upload block instead of recycling its completed prefix. The first new write marked the block pending again, shortening its first window and causing an avoidable extra capacity rotation. For the 696-face, seven-mip cube-array case, that could exhaust the unchanged 50 ms aggregate policy even with sufficient reusable backing.
 
-          The frozen tested source reproduces the unnecessary conversion through the actual decoder and commit caller. Normal and ASan/UBSan fixtures execute the actual anonymous producer against owned writable mappings and a real sparse-file fallback adapter. They verify zeros, live neighboring sentinels, 16 repeated cycles, partial replacement, identity changes, failed native/protection operations, intervening writes after decommit, unknown/insufficient budgets, cap preservation and mixed committed pages. Native readings, guest metadata and TLS identity are explicit adapters; no physical saving is inferred. Existing mixed-fresh, churn, swap, decommit, copy-back, external-retirement, pager and package-inspector regressions pass.
+          Before the first actual upload, the initializer samples its own GPU completion event and rewinds only the eligible completed latest ring block. The ring lock protects metadata; pending CPU/GPU sequences, wrong classes, invalid sizes and stale frontiers cannot authorize it. Buffer objects, contents, capacity, views, credit accounting, output-null/failure behavior and the 50 ms limit remain unchanged. Final staging gates on upload window rather than added-growth budget, so legitimate zero-growth batches reach the correction. Once an upload begins, the active flag prevents another batch-start rewind.
 
-          Package verification checks actual compiled decommit-to-zero-producer and recommit-to-reuse calls, the native mapper, defined implementations and source hashes; a marker-only old image fails. The existing low-frequency census emits swap-retained-zero-v1, policy=retained-zero-v1, zero replacements, reuses, logical bytes, pressure denials and current/peak/cap/owner/lease. No allocation payload scan or new broad collection. Logical coverage is not physical RAM freed.
+          The expanded fixture uses actual staged forecast/ring/initializer methods, the actual 64 MiB flush threshold, a pre-existing 8 MiB cursor in a 32 MiB block, all 4,872 contiguous uploads, owned padded rows and caller-data poisoning. The frozen tested producer needs two capacity waits. With modeled 30 ms completion per submission it refuses at face 668 after 50 ms; the candidate completes all uploads with one 30 ms wait, zero growth and one 32 MiB staging allocation. Immediate completion, first-demand control, genuine absence of completion within the deadline, metadata/lifetime isolation, failure results and teardown pass, including ASan/UBSan. Native readings and virtual timing in that test are adapters.
 
-          Run C1E23F29 reaches Mirage, stalls pacing for 28.051820 seconds and times out, without a captured current CS2 crash or texture-creation failure. The 92.6% kernel share concerns consumed main-thread CPU, not wall time. External-pager store associations and whole-host I/O do not establish the exact expensive kernel operation. This source-supported optimization targets avoidable backing transitions; its contribution to the stall, memory effect and gameplay benefit require phone validation. Later local FPS is not remote gameplay. The real Metal gate validates the preserved small-buffer implementation, not this candidate's isolated memory benefit.
+          Real Metal on Apple Paravirtual device with BC support separately executed both staged variants with genuine GPU event waits and compressed cube-array readback. The baseline failed after 4,676 subresources; the candidate succeeded and verified all 4,872. Both used one 32 MiB staging allocation with zero extra growth charge. Full fixture times of 346/307 ms include setup/readback and are not a phone benchmark or an isolated speed claim. Native GPU errors are checked and missing GPU/BC support fails the gate. The preserved small-buffer pool's real-Metal tests and sanitizers also pass. The final successful native wait measured 44.47 ms for the candidate; the baseline first wait measured 49.87 ms and its later rotation exceeded the aggregate budget. An earlier same-source attempt correctly refused when the genuine native event remained below its target after 51.16 ms; its failed log remains in Actions attempt 1 and the saved verification evidence. The strict success assertion and unchanged 50 ms runtime policy were retained. An earlier pre-final-source small-buffer fixture subprocess SIGSEGV remains unattributed; subsequent full native pool/sanitizer gates passed, without changing that pool implementation.
 
-          Preserved: installation/bundle/entitlements, prefix/account/game/configuration, launch/input/graphics, TSO/STLR/recovery/QoS, owner/lifetime and alias safeguards, admission floor/credits, bounded private backing, completed retirement epoch and incomplete-owner reclamation, small-buffer pool, upload retirement, shader compression, UDP ownership, lookup/callret no-scan and 1152 MiB JIT split 768 image +384 code. No prepared executable-pool discard, remap, cap increase, graphics-quality or network-timeout change. Only standard xcode-27 macOS runners were selected, with genuine SDK fingerprints and valid component caches.
+          All three shipping D3D11 binaries and the linked native initializer are inspected for actual calls into the noinline completed-tail implementation, with staged recipes, source/image hashes and matching native provenance. The upload-batch-package.json receipt records this proof. Marker-only, data-symbol-only, undefined and uncalled implementations fail metadata tests. The existing upload-memory-v1 receipt adds batch-start=completed-tail-v1; no new hot-path trace or guest payload collection.
 
-          Install over the existing app and use normal foreground Steam launch, responsive team selection and remote Mirage play beyond the previous stall and OOM windows, then Export Run. Evaluate frame/input response, timeout behavior, headroom and textures separately. Build/package success is not proof of playable CS2.
+          Request 27610 was admitted; its 57.398 ms duration does not prove which subresource or wait failed on the phone. This is a source-demonstrated avoidable refusal under a valid schedule, with a reproduced host Metal failure, not proof of that phone causal chain. A newly successful 60,813,696-byte texture can increase live destination memory. Later 90 physical admission refusals, four view failures, the renderer null-object chain/crash and long kernel-heavy frame pauses remain unproven as repaired. Pending credits were zero, and no stale-credit diagnosis is made. Logical capacity and host GPU results are not measured phone RAM savings.
+
+          Preserved: installation/bundle identity/entitlements, prefix/account/game/configuration, Steam launch/input/graphics, admission floor/serialized credits, real GPU lifetimes, retirement epoch/incomplete-owner retry, upload retirement, shader compression, small-buffer pool, private backing and retained-zero policy, TSO/STLR/recovery/QoS/alias ownership, lookup/callret no-scan and 1152 MiB JIT split 768 image +384 code. No prepared executable-pool discard, timeouts/caps/quality changes or fabricated resource success. All macOS work uses standard xcode-27 and real cache/SDK fingerprints.
+
+          Install over existing Madeira, use normal foreground Steam and remote-map launch, reach responsive team selection and remain in gameplay beyond the prior failure window, then Export Run. Evaluate headroom, resource failures, correct textures, process survival and frame/input response separately. Build/package success is not playable-CS2 acceptance.
           NOTES
           python3 - <<'PY_NOTES'
           import os
@@ -400,7 +418,7 @@ jobs:
           p.write_text(p.read_text().replace('__BUILT_IPA_SHA256__', os.environ['SOURCE_IPA_SHA256']).replace('__PUBLICATION_REVISION__', os.environ['GITHUB_SHA']))
           PY_NOTES
           if gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            gh release edit "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --title 'Madeira 82ae9c6f - verified anonymous-zero recommit candidate' --notes-file "$RUNNER_TEMP/ipa-release-notes.txt"
+            gh release edit "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --title 'Madeira 9435b860 - completed upload-tail candidate' --notes-file "$RUNNER_TEMP/ipa-release-notes.txt"
           else
             python3 - <<'PY_RELEASE_REF'
           import json,os,subprocess
@@ -414,9 +432,9 @@ jobs:
           else:tag=matches[0]
           assert tag['object']['type']=='commit' and tag['object']['sha']==publication
           PY_RELEASE_REF
-          gh release create "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --title 'Madeira 82ae9c6f - verified anonymous-zero recommit candidate' --notes-file "$RUNNER_TEMP/ipa-release-notes.txt" --draft --prerelease
+          gh release create "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --title 'Madeira 9435b860 - completed upload-tail candidate' --notes-file "$RUNNER_TEMP/ipa-release-notes.txt" --draft --prerelease
           fi
-          gh release upload "$RELEASE_TAG" release-output/Madeira.ipa release-output/SHA256SUMS release-output/recovery-package.json release-output/run-evidence-package.json release-output/native-symbols.json release-output/dxmt-cache-credit-package.json release-output/fex-callret-package.json release-output/fex-lookup-package.json release-output/udp-destination-package.json release-output/small-buffer-package.json release-output/small-buffer-metal-results.json --repo "$GITHUB_REPOSITORY" --clobber
+          gh release upload "$RELEASE_TAG" release-output/Madeira.ipa release-output/SHA256SUMS release-output/recovery-package.json release-output/run-evidence-package.json release-output/native-symbols.json release-output/dxmt-cache-credit-package.json release-output/upload-batch-package.json release-output/fex-callret-package.json release-output/fex-lookup-package.json release-output/udp-destination-package.json release-output/small-buffer-package.json release-output/small-buffer-metal-results.json --repo "$GITHUB_REPOSITORY" --clobber
           gh release edit "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --draft=false --prerelease --latest=false
       - name: Verify the public download without authentication
         run: |
