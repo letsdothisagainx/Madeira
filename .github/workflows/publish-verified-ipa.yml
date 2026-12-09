@@ -13,7 +13,7 @@ permissions:
   contents: write
 
 concurrency:
-  group: publish-ipa-0c794251
+  group: publish-ipa-82ae9c6f
   cancel-in-progress: false
 
 jobs:
@@ -22,20 +22,20 @@ jobs:
     timeout-minutes: 10
     env:
       GH_TOKEN: ${{ github.token }}
-      SOURCE_REVISION: 0c79425187d6b4c13516c0e7444791f46081dc06
-      SOURCE_RUN: '48159101013'
-      CHECKS_RUN: '48154735684'
-      UDP_RUN: '48154740906'
-      UDP_REFERENCE_RUN: '48154746107'
-      SOURCE_UUID: 88C89983-859C-3383-96F1-08C32D3FC1FA
-      SOURCE_ARCHIVE_SHA256: 348085acc343b91edb63a79c6805cce705e17672b5f8aba1922cee228de6dd70
-      SOURCE_ARTIFACT_ID: '16230529808'
-      SYMBOL_ARTIFACT_ID: '16230409968'
-      SYMBOL_ARCHIVE_SHA256: 033d274ff0087bb9ec0d7cc8487fa04f1bfdf342fbc9905a37df3e32291c592b
-      METAL_RUN: '48154728361'
-      METAL_ARTIFACT_ID: '16212953570'
-      METAL_ARCHIVE_SHA256: c712a38832ba81a73f84b1eaf26c9e0e3908144365012d34fe5d39fed94609c4
-      RELEASE_TAG: ipa-0c794251
+      SOURCE_REVISION: 82ae9c6f2092f7e929d3da8af89db43eb4942fa7
+      SOURCE_RUN: '48268519175'
+      CHECKS_RUN: '48267961505'
+      UDP_RUN: '48267981516'
+      UDP_REFERENCE_RUN: '48267998381'
+      SOURCE_UUID: 0876AF4F-0937-3EA5-8CEA-5F2ECF728D87
+      SOURCE_ARCHIVE_SHA256: ba38ac3c96613fd1158d3be64caf2f92f58f9fbb8c7d6e219fce4936fa640bcb
+      SOURCE_ARTIFACT_ID: '16270726501'
+      SYMBOL_ARTIFACT_ID: '16271110169'
+      SYMBOL_ARCHIVE_SHA256: 9c56a47479e277909634994c76c0e0f4b8a04a063d58c19949f84af248259515
+      METAL_RUN: '48267946568'
+      METAL_ARTIFACT_ID: '16265053616'
+      METAL_ARCHIVE_SHA256: 03bf4bf9d563570a134ed1ffa0263743388780cc15e23a3f51cb243fcd63b34f
+      RELEASE_TAG: ipa-82ae9c6f
     steps:
       - name: Require the exact successful build and artifact
         run: |
@@ -106,7 +106,7 @@ jobs:
           PY
       - uses: actions/checkout@v4
         with:
-          ref: 0c79425187d6b4c13516c0e7444791f46081dc06
+          ref: 82ae9c6f2092f7e929d3da8af89db43eb4942fa7
           persist-credentials: false
       - uses: actions/checkout@v4
         with:
@@ -206,6 +206,8 @@ jobs:
               assert b'texture-reclaim=retirement-epoch-v1' in native
               assert b'incomplete=bounded-owner-retry-v1' in native
               assert b'[incomplete-reclaim-v1]' in native
+              assert b'[swap-retained-zero-v1]' in native
+              assert b'cs2-retained-zero-recommit-v1' in native
               manifest=json.loads(archive.read(prefix+dxmt['MANIFEST']))
               assert manifest['inputs']==dxmt['recipe_inputs'](Path.cwd())
               assert manifest['inputs']['tools/build/stage-dxmt-dynamic-memory.py']=='aecda9e4649515d56845ee27b0b03235d367bbf38a39227adac98ced630f13d3'
@@ -297,7 +299,7 @@ jobs:
           Path('release-output/small-buffer-metal-results.json').write_text(json.dumps(report,sort_keys=True)+'\n')
           PY_SMALL_METAL
           python3 delivery-tools/tests/host/check-store-recovery-package-inspector.py
-          python3 delivery-tools/tools/check-store-recovery-package.py --ipa release-output/Madeira.ipa --revision "$SOURCE_REVISION" --require-pressure-boundary --require-recovery-scope --require-cs2-tso-profile --require-cs2-churn-backing --require-loader-cleanup --require-wow-common-cleanup --require-cs2-mixed-fresh --require-mach-retry-episode > release-output/recovery-package.json
+          python3 delivery-tools/tools/check-store-recovery-package.py --ipa release-output/Madeira.ipa --revision "$SOURCE_REVISION" --require-pressure-boundary --require-recovery-scope --require-cs2-tso-profile --require-cs2-churn-backing --require-loader-cleanup --require-wow-common-cleanup --require-cs2-mixed-fresh --require-mach-retry-episode --require-retained-zero-recommit > release-output/recovery-package.json
           cat release-output/recovery-package.json
           python3 - <<'PY'
           import json, os
@@ -308,6 +310,7 @@ jobs:
           assert package['wowCleanupPolicy'] == 'common-child-retire-v1'
           assert package['mixedFreshCoverageRequired'] is True
           assert package['mixedFreshCoveragePolicy'] == 'cs2-mixed-fresh-v1'
+          assert package['retainedZeroRecommit']['policy']=='retained-zero-v1'
           assert package['machRetryEpisodePolicy'] == 'mach-retry-episode-v1'
           assert package['machRetryCompiledCallers'] == ['Mach-delivery', 'POSIX-bus-repair']
           assert package['recoveryScopeRequired'] is True
@@ -364,34 +367,31 @@ jobs:
       - name: Publish the same IPA as a stable prerelease asset
         run: |
           cat > "$RUNNER_TEMP/ipa-release-notes.txt" <<'NOTES'
-          Madeira 0c79425187d6b4c13516c0e7444791f46081dc06 - bounded incomplete texture recovery
+          Madeira 82ae9c6f2092f7e929d3da8af89db43eb4942fa7 - verified anonymous-zero recommit candidate
 
-          Source: 0c79425187d6b4c13516c0e7444791f46081dc06
-          Main implementation: 46c439b29a19f360151a3f3342df2e1f73e03ce5; final bounded-census and flag-layout refinement: 0c79425187d6b4c13516c0e7444791f46081dc06
+          Source and implementation: 82ae9c6f2092f7e929d3da8af89db43eb4942fa7
           Branch: codex/cs2-live-memory-upload-reuse-20261116
-          Native UUID: 88C89983-859C-3383-96F1-08C32D3FC1FA
-          IPA build and independent package verification: https://github.com/letsdothisagainx/Madeira/actions/runs/48159101013
-          Required regressions and iPhone SDK: https://github.com/letsdothisagainx/Madeira/actions/runs/48154735684
-          Real Metal GPU/readback/lifetime and sanitizers, standard xcode-27: https://github.com/letsdothisagainx/Madeira/actions/runs/48154728361
-          UDP compatibility: https://github.com/letsdothisagainx/Madeira/actions/runs/48154740906
-          Windows/Darwin references: https://github.com/letsdothisagainx/Madeira/actions/runs/48154746107
-          Symbols: Madeira-native-symbols in build 48159101013
+          Native UUID: 0876AF4F-0937-3EA5-8CEA-5F2ECF728D87
+          IPA build and independent package verification: https://github.com/letsdothisagainx/Madeira/actions/runs/48268519175
+          Required regression and iPhone SDK checks: https://github.com/letsdothisagainx/Madeira/actions/runs/48267961505
+          Real Metal, standard xcode-27: https://github.com/letsdothisagainx/Madeira/actions/runs/48267946568
+          UDP compatibility: https://github.com/letsdothisagainx/Madeira/actions/runs/48267981516
+          Windows/Darwin references: https://github.com/letsdothisagainx/Madeira/actions/runs/48267998381
+          Symbols: Madeira-native-symbols in build 48268519175
           Publication revision: __PUBLICATION_REVISION__
           IPA SHA256: __BUILT_IPA_SHA256__
 
-          A completed-cache sweep could skip busy DynamicBuffer owners, then both registry and texture caller stamps suppressed later unchanged attempts. Unlocking the owner did not invalidate either stamp. This missed a recovery opportunity; other completions or reuse could eventually reclaim it.
+          The existing private-memory policy retained its anonymous commitment charge across guest decommit, but recommit rejected its own record as an overlap and unnecessarily installed file backing. The candidate selects anonymous recommit only after the normal successful fresh-zero replacement is recorded for the same owner, lease, view generation and charged pages. The existing pre-mutation freshness selector, alias/JIT/protection exclusions and a fresh conservative pressure decision still apply. Readiness is single-use and invalidated before every decommit attempt. Because compatibility decommit keeps RW access, recommit installs fresh anonymous zeros again before success accounting; the earlier zero receipt alone never proves unchanged payload. New anonymous capacity remains capped at 32 MiB; reuse adds no charge and refunds none. Actual successful native removal remains required for refunds. Existing committed contents and file extents are untouched. Optional backing failure preserves ordinary guest-commit results.
 
-          Busy owners now enter a registry-owned incomplete list. A later suppressed full pass probes only that list, round robin, at most 16 owners and 64 detached references per invocation. Unregister removes the node before deletion. No blocking instance-lock acquisition, raw owner pointer outside the protected walk, forged completion epoch, generic sleep, extra GPU wait or unbounded full-registry retry is added. Completed unchanged passes still suppress walks. Per-pop census accounting preserves the existing per-owner reference frontier without scanning the remaining FIFO. Actual Rc/native destruction and fresh pressure sampling remain outside both registry and instance locks; final admission still requires the unchanged physical reserve and valid creation credit.
+          The frozen tested source reproduces the unnecessary conversion through the actual decoder and commit caller. Normal and ASan/UBSan fixtures execute the actual anonymous producer against owned writable mappings and a real sparse-file fallback adapter. They verify zeros, live neighboring sentinels, 16 repeated cycles, partial replacement, identity changes, failed native/protection operations, intervening writes after decommit, unknown/insufficient budgets, cap preservation and mixed committed pages. Native readings, guest metadata and TLS identity are explicit adapters; no physical saving is inferred. Existing mixed-fresh, churn, swap, decommit, copy-back, external-retirement, pager and package-inspector regressions pass.
 
-          The frozen tested 22276c4e production extraction reproduces two busy visits, then zero new visits across 101 unchanged requests after unlock, retaining an eligible 2 MiB allocation. The corrected production PrepareTextureGrowth path destroys that otherwise unreferenced allocation and admits the 1,463,632-byte request using modeled fresh headroom. Persistent busy, mixed progress, 40-owner round robin, 150-entry bounded batches/census, pending GPU/current/external/native references, foreign queues, eight concurrent requesters and concurrent unregister/delete are covered. ASan/UBSan and existing credit, upload, completion, rollback, native budget and lifetime checks pass. These owned fixtures model native headroom and GPU frontiers; they do not measure phone savings.
+          Package verification checks actual compiled decommit-to-zero-producer and recommit-to-reuse calls, the native mapper, defined implementations and source hashes; a marker-only old image fails. The existing low-frequency census emits swap-retained-zero-v1, policy=retained-zero-v1, zero replacements, reuses, logical bytes, pressure denials and current/peak/cap/owner/lease. No allocation payload scan or new broad collection. Logical coverage is not physical RAM freed.
 
-          The existing export contains at most eight initial incomplete-reclaim-v1 receipts per module: policy=bounded-owner-retry-v1, queue domain/frontier, probes, pending owners, detached capacity and fresh sampled availability when a release batch exists. No payloads are read. Logging limits never govern reclamation. Selected or detached bytes are not physical-freed measurements. All three shipping D3D11 DLLs are inspected for actual calls from texture recovery to both CompletedRetirementEpoch and RetryIncompleteForQueue; hashes bind emitted code to staged source and recipes. The rebuilt native DXMT payload is verified with package/native provenance.
+          Run C1E23F29 reaches Mirage, stalls pacing for 28.051820 seconds and times out, without a captured current CS2 crash or texture-creation failure. The 92.6% kernel share concerns consumed main-thread CPU, not wall time. External-pager store associations and whole-host I/O do not establish the exact expensive kernel operation. This source-supported optimization targets avoidable backing transitions; its contribution to the stall, memory effect and gameplay benefit require phone validation. Later local FPS is not remote gameplay. The real Metal gate validates the preserved small-buffer implementation, not this candidate's isolated memory benefit.
 
-          Only standard xcode-27 macOS runners were selected. The required real Metal fixture executes GPU work/readback and native lifetime checks; its measurements concern the preserved small-buffer implementation, not isolated savings from this patch. Valid LLVM, FEX and i386 caches retain their exact compiler/SDK fingerprints. No billing or repository visibility change.
+          Preserved: installation/bundle/entitlements, prefix/account/game/configuration, launch/input/graphics, TSO/STLR/recovery/QoS, owner/lifetime and alias safeguards, admission floor/credits, bounded private backing, completed retirement epoch and incomplete-owner reclamation, small-buffer pool, upload retirement, shader compression, UDP ownership, lookup/callret no-scan and 1152 MiB JIT split 768 image +384 code. No prepared executable-pool discard, remap, cap increase, graphics-quality or network-timeout change. Only standard xcode-27 macOS runners were selected, with genuine SDK fingerprints and valid component caches.
 
-          Preserved: installation/bundle identity/entitlements, prefix, Steam account, game/configuration, launch/input, TSO/STLR/recovery/QoS, memory/alias/process lifetimes, shader compression, upload retirement, constrained FIFO, small-buffer pool, UDP ownership, lookup/callret no-scan, fresh-page backing, retired-WOW cleanup, admission floor/credits and 1152 MiB JIT split 768 image +384 code. No prepared executable-pool discard or remap.
-
-          Install over existing Madeira and use the normal foreground Steam/Mirage join/play flow, then Export Run. Compare missing/error textures, headroom, admission failures, frame times and input through meaningful play. Run99FADE9B's menu return was not a crash; its 725 aggregate refusals, 536 retained request details and 924 console occurrences have different coverage. Busy skips were not captured there, so this source defect is not established as the cause of all those failures. Phone memory savings, observer overhead and sustained gameplay remain unvalidated.
+          Install over the existing app and use normal foreground Steam launch, responsive team selection and remote Mirage play beyond the previous stall and OOM windows, then Export Run. Evaluate frame/input response, timeout behavior, headroom and textures separately. Build/package success is not proof of playable CS2.
           NOTES
           python3 - <<'PY_NOTES'
           import os
@@ -400,7 +400,7 @@ jobs:
           p.write_text(p.read_text().replace('__BUILT_IPA_SHA256__', os.environ['SOURCE_IPA_SHA256']).replace('__PUBLICATION_REVISION__', os.environ['GITHUB_SHA']))
           PY_NOTES
           if gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            gh release edit "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --title 'Madeira 0c794251 - bounded incomplete texture recovery candidate' --notes-file "$RUNNER_TEMP/ipa-release-notes.txt"
+            gh release edit "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --title 'Madeira 82ae9c6f - verified anonymous-zero recommit candidate' --notes-file "$RUNNER_TEMP/ipa-release-notes.txt"
           else
             python3 - <<'PY_RELEASE_REF'
           import json,os,subprocess
@@ -414,7 +414,7 @@ jobs:
           else:tag=matches[0]
           assert tag['object']['type']=='commit' and tag['object']['sha']==publication
           PY_RELEASE_REF
-          gh release create "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --title 'Madeira 0c794251 - bounded incomplete texture recovery candidate' --notes-file "$RUNNER_TEMP/ipa-release-notes.txt" --draft --prerelease
+          gh release create "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --title 'Madeira 82ae9c6f - verified anonymous-zero recommit candidate' --notes-file "$RUNNER_TEMP/ipa-release-notes.txt" --draft --prerelease
           fi
           gh release upload "$RELEASE_TAG" release-output/Madeira.ipa release-output/SHA256SUMS release-output/recovery-package.json release-output/run-evidence-package.json release-output/native-symbols.json release-output/dxmt-cache-credit-package.json release-output/fex-callret-package.json release-output/fex-lookup-package.json release-output/udp-destination-package.json release-output/small-buffer-package.json release-output/small-buffer-metal-results.json --repo "$GITHUB_REPOSITORY" --clobber
           gh release edit "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --draft=false --prerelease --latest=false
