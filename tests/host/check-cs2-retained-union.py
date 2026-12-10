@@ -16,6 +16,9 @@ common=n['common']+n['function']('static int __attribute__((noinline)) ios_churn
 # protection translation, not the guest COMMITTED bit in an adapter value.
 common=common.replace('static int get_unix_prot(unsigned p){last_flags=p;return p;}',
                       'typedef unsigned char BYTE;\n'+n['function']('static int get_unix_prot('))
+# Mach declares a host_page_size() function. Wine's shim handles that name in
+# production; rename only the extracted harness variable before including Mach.
+common=common.replace('host_page_size','fixture_host_page_size')
 witness=r'''
 #ifdef __APPLE__
 #include <mach/mach.h>
