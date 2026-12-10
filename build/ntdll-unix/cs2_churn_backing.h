@@ -35,7 +35,7 @@ struct md_churn_counters {
     uint64_t tracked, hot, bypasses, bytes, held, peak, cap_denied,
              pressure_denied, tracking_denied, retired, query_ns, queries, budget_unavailable,
              active, learning_evicted, decisions, eligible, excluded, subcommits, owner, lease, decision_ns,
-             zero_replacements, zero_bytes, retained_reuses, retained_bytes, retained_pressure_denied, retained_map_failures;
+             zero_replacements, zero_bytes, retained_reuses, retained_bytes, retained_pressure_denied, retained_map_failures, retained_union_reuses, retained_union_bytes;
 };
 static struct md_churn_counters md_churn_stats;
 #define MD_CHURN_ADD(field,n) __atomic_add_fetch(&md_churn_stats.field,(uint64_t)(n),__ATOMIC_RELAXED)
@@ -209,24 +209,58 @@ static inline void md_churn_zero_replaced(uintptr_t owner, uint64_t lease, uint6
     if (ready) { MD_CHURN_ADD(zero_replacements,1); MD_CHURN_ADD(zero_bytes,ready); }
 }
 
+/* Complete coverage, not one record's envelope, is the authority. A single
+ * guest view can receive adjacent charged subcommits and later recommit them
+ * together. Its records remain separate accounting lifetimes. All callers
+ * hold virtual_mutex; no payload, syscall, allocation or escaped record lease.
+ * Duplicate live coverage, stale identity, holes and missing readiness fail
+ * closed. The 32-MiB bitmap bounds every scan; strict reuse callers retain
+ * their existing 256-KiB..4-MiB eligibility and fresh budget decision. */
+static unsigned __attribute__((noinline)) md_churn_coverage(uintptr_t owner, uint64_t lease,
+    uint64_t generation, uintptr_t base, uint64_t bytes, int ready, struct md_churn_view **first)
+{
+    static const volatile char policy[] = "cs2-retained-zero-union-v1";
+    uint64_t seen[MD_CHURN_CAP / MD_CHURN_PAGE / 64] = {0}, covered = 0;
+    struct md_churn_view *initial = NULL;
+    unsigned i, records = 0;
+    (void)policy[0];
+    if (first) *first = NULL;
+    if (!generation || !bytes || bytes > MD_CHURN_CAP || base > UINTPTR_MAX - bytes ||
+        (base & (MD_CHURN_PAGE - 1)) || (bytes & (MD_CHURN_PAGE - 1)) ||
+        (ready && (!owner || !lease))) return 0;
+    for (i = 0; i < MD_CHURN_VIEWS; ++i) {
+        struct md_churn_view *v = &md_churn_views[i];
+        unsigned used = 0, p;
+        if (!v->bytes || !v->charged) continue;
+        if (v->bytes > MD_CHURN_MAX || v->base > UINTPTR_MAX - v->bytes ||
+            (v->base & (MD_CHURN_PAGE - 1)) || (v->bytes & (MD_CHURN_PAGE - 1))) return 0;
+        if (base >= v->base + v->bytes || v->base >= base + bytes) continue;
+        uintptr_t lo = base > v->base ? base : v->base;
+        uintptr_t hi = base + bytes < v->base + v->bytes ? base + bytes : v->base + v->bytes;
+        for (p = (unsigned)((lo - v->base) / MD_CHURN_PAGE); p < (hi - v->base) / MD_CHURN_PAGE; ++p) {
+            uint64_t bit = UINT64_C(1) << (p % 64);
+            if (!(v->pages[p / 64] & bit)) continue;
+            if (!owner) { owner = v->owner; lease = v->lease; }
+            if (!owner || !lease || v->owner != owner || v->lease != lease || v->generation != generation ||
+                (ready && !(v->zero_ready[p / 64] & bit))) return 0;
+            unsigned page = (unsigned)((v->base + (uint64_t)p * MD_CHURN_PAGE - base) / MD_CHURN_PAGE);
+            uint64_t selected = UINT64_C(1) << (page % 64);
+            if (seen[page / 64] & selected) return 0;
+            seen[page / 64] |= selected; ++covered; used = 1;
+        }
+        if (used) { if (!initial) initial = v; ++records; }
+    }
+    if (covered != bytes / MD_CHURN_PAGE) return 0;
+    if (first) *first = initial;
+    return records;
+}
+
 static struct md_churn_view *md_churn_retained_zero(uintptr_t owner, uint64_t lease,
     uint64_t generation, uintptr_t base, uint64_t bytes)
 {
-    unsigned i, p;
-    if (!owner || !lease || !generation || bytes < MD_CHURN_MIN || bytes > MD_CHURN_MAX ||
-        (base & (MD_CHURN_PAGE - 1)) || (bytes & (MD_CHURN_PAGE - 1)) || base > UINTPTR_MAX - bytes) return NULL;
-    for (i = 0; i < MD_CHURN_VIEWS; ++i) {
-        struct md_churn_view *v = &md_churn_views[i];
-        if (!v->bytes || !v->charged || v->owner != owner || v->lease != lease || v->generation != generation ||
-            base < v->base || bytes > v->bytes || base - v->base > v->bytes - bytes) continue;
-        unsigned end = (unsigned)((base - v->base + bytes) / MD_CHURN_PAGE);
-        for (p = (unsigned)((base - v->base) / MD_CHURN_PAGE); p < end; ++p) {
-            uint64_t bit = UINT64_C(1) << (p % 64);
-            if (!(v->pages[p / 64] & v->zero_ready[p / 64] & bit)) break;
-        }
-        if (p == end) return v;
-    }
-    return NULL;
+    struct md_churn_view *first = NULL;
+    if (!owner || !lease || !generation || bytes < MD_CHURN_MIN || bytes > MD_CHURN_MAX) return NULL;
+    return md_churn_coverage(owner,lease,generation,base,bytes,1,&first) ? first : NULL;
 }
 
 /* Retain an already-charged commitment, never admit new capacity. Use the same
@@ -253,13 +287,22 @@ static int __attribute__((noinline)) md_churn_reuse_zero(uintptr_t owner, uint64
 static inline int md_churn_zero_reused(uintptr_t owner, uint64_t lease, uint64_t generation,
                                        uintptr_t base, uint64_t bytes)
 {
-    struct md_churn_view *v = md_churn_retained_zero(owner,lease,generation,base,bytes);
-    unsigned p;
-    if (!v) return 0;
-    for (p = (unsigned)((base - v->base) / MD_CHURN_PAGE);
-         p < (base - v->base + bytes) / MD_CHURN_PAGE; ++p)
-        v->zero_ready[p / 64] &= ~(UINT64_C(1) << (p % 64));
+    unsigned i, p, records;
+    if (bytes < MD_CHURN_MIN || bytes > MD_CHURN_MAX ||
+        !(records = md_churn_coverage(owner,lease,generation,base,bytes,1,NULL))) return 0;
+    /* Successful fresh replacement and unchanged VM lifetime lock precede
+     * consumption. Clear exactly these live pages across every covered row. */
+    for (i = 0; i < MD_CHURN_VIEWS; ++i) {
+        struct md_churn_view *v = &md_churn_views[i];
+        if (!v->bytes || !v->charged || v->owner != owner || v->lease != lease || v->generation != generation ||
+            base >= v->base + v->bytes || v->base >= base + bytes) continue;
+        uintptr_t lo = base > v->base ? base : v->base;
+        uintptr_t hi = base + bytes < v->base + v->bytes ? base + bytes : v->base + v->bytes;
+        for (p = (unsigned)((lo - v->base) / MD_CHURN_PAGE); p < (hi - v->base) / MD_CHURN_PAGE; ++p)
+            v->zero_ready[p / 64] &= ~(UINT64_C(1) << (p % 64));
+    }
     MD_CHURN_ADD(retained_reuses,1); MD_CHURN_ADD(retained_bytes,bytes);
+    if (records > 1) { MD_CHURN_ADD(retained_union_reuses,1); MD_CHURN_ADD(retained_union_bytes,bytes); }
     return 1;
 }
 
@@ -268,18 +311,12 @@ static inline int md_churn_zero_reused(uintptr_t owner, uint64_t lease, uint64_t
  * file hole; this function never reads or changes guest bytes. */
 static int md_churn_charged_range(uintptr_t base, uint64_t bytes, uint64_t generation)
 {
-    unsigned i;
-    if (base > UINTPTR_MAX - bytes) return 0;
-    for (i = 0; i < MD_CHURN_VIEWS; ++i) {
-        const struct md_churn_view *v = &md_churn_views[i];
-        if (v->bytes && v->charged && v->generation == generation && base >= v->base &&
-            bytes <= v->bytes && base - v->base <= v->bytes - bytes) {
-            unsigned first=(unsigned)((base-v->base)/MD_CHURN_PAGE);
-            unsigned end=(unsigned)((base-v->base+bytes+MD_CHURN_PAGE-1)/MD_CHURN_PAGE),p;
-            for(p=first;p<end;++p)if(!(v->pages[p/64] & (UINT64_C(1)<<(p%64))))return 0;
-            return 1;
-        }
-    }
-    return 0;
+    uintptr_t lo = base & ~(uintptr_t)(MD_CHURN_PAGE - 1), end;
+    if (!bytes || base > UINTPTR_MAX - bytes) return 0;
+    end = base + bytes;
+    if (end > UINTPTR_MAX - (MD_CHURN_PAGE - 1)) return 0;
+    end = (end + MD_CHURN_PAGE - 1) & ~(uintptr_t)(MD_CHURN_PAGE - 1);
+    return !!md_churn_coverage(0,0,generation,lo,end-lo,0,NULL);
 }
+
 #endif

@@ -24667,13 +24667,15 @@ void ios_swap_stats_line( void )
         (unsigned long long)MD_CHURN_GET(decision_ns));
     dprintf(2,"[swap-retained-zero-v1] policy=retained-zero-v1 zero-replacements=%llu zero-bytes=%llu "
               "reuses=%llu reuse-bytes=%llu pressure-denied=%llu map-failures=%llu held=%llu peak=%llu cap=%llu "
-              "owner=0x%llx lease=%llu scope=logical-byte-counts physical-freed=unmeasured\n",
+              "owner=0x%llx lease=%llu coverage=live-zero-union-v1 union-reuses=%llu union-bytes=%llu "
+              "scope=logical-byte-counts physical-freed=unmeasured\n",
         (unsigned long long)MD_CHURN_GET(zero_replacements),(unsigned long long)MD_CHURN_GET(zero_bytes),
         (unsigned long long)MD_CHURN_GET(retained_reuses),(unsigned long long)MD_CHURN_GET(retained_bytes),
         (unsigned long long)MD_CHURN_GET(retained_pressure_denied),(unsigned long long)MD_CHURN_GET(retained_map_failures),
         (unsigned long long)MD_CHURN_GET(held),
         (unsigned long long)MD_CHURN_GET(peak),(unsigned long long)MD_CHURN_CAP,
-        (unsigned long long)MD_CHURN_GET(owner),(unsigned long long)MD_CHURN_GET(lease));
+        (unsigned long long)MD_CHURN_GET(owner),(unsigned long long)MD_CHURN_GET(lease),
+        (unsigned long long)MD_CHURN_GET(retained_union_reuses),(unsigned long long)MD_CHURN_GET(retained_union_bytes));
     ios_swap_fresh_stats_line();
     /* ml1221: the census (bytes by reason) with every stats line, ~10 s, not only
      * after its own 30 s: Ori and the Will of the Wisps was jetsammed at 26 s and never printed one. */

@@ -186,13 +186,19 @@ assert report['machCallers']==['_ios_mach_exception_thread'] and report['posixCa
 print('PASS compiled retry caller contract preserves Mach-server inlining and cold POSIX fragments')
 
 # Metadata-only call graph fixtures for the actual newly required native path.
-zero_data=b'[swap-retained-zero-v1] policy=retained-zero-v1 cs2-retained-zero-recommit-v1'
-zero_symbols=[(name,0xe,1,0x1000+i*16) for i,name in enumerate(('_ios_churn_decommit_zero','_ios_churn_recommit_zero','_md_churn_reuse_zero','_madeira_private_commit_budget'))]
+zero_data=b'[swap-retained-zero-v1] policy=retained-zero-v1 cs2-retained-zero-recommit-v1 cs2-retained-zero-union-v1 coverage=live-zero-union-v1'
+zero_symbols=[(name,0xe,1,0x1000+i*16) for i,name in enumerate(('_ios_churn_decommit_zero','_ios_churn_recommit_zero','_md_churn_reuse_zero','_madeira_private_commit_budget','_md_churn_coverage'))]
 zero_calls={'_decommit_pages_evidence_impl':[(0x2000,'_ios_churn_decommit_zero')],
             '_ios_swap_commit':[(0x3000,'_ios_churn_recommit_zero')],
             '_ios_churn_recommit_zero':[(0x3100,'_md_churn_reuse_zero'),(0x3200,'_anon_mmap_fixed')],
-            '_ios_churn_decommit_zero':[(0x4000,'_anon_mmap_fixed')]}
+            '_ios_churn_decommit_zero':[(0x4000,'_anon_mmap_fixed')],
+            '_md_churn_reuse_zero':[(0x5000,'_md_churn_coverage')]}
 assert module.retained_zero_contract(zero_data,zero_symbols,zero_calls)['policy']=='retained-zero-v1'
+for missing in ('_md_churn_coverage','_md_churn_reuse_zero'):
+    calls={k:[(pc,t) for pc,t in rows if t!=missing] for k,rows in zero_calls.items()}
+    try:module.retained_zero_contract(zero_data,zero_symbols,calls)
+    except ValueError:pass
+    else:raise AssertionError('union marker without actual reachable producer accepted')
 for data,symbols,calls in [(b'',zero_symbols,zero_calls),(zero_data,[],zero_calls),
                           (zero_data,zero_symbols,{}),
                           (zero_data,zero_symbols,{k:v for k,v in zero_calls.items() if k!='_ios_swap_commit'}),

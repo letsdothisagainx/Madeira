@@ -304,6 +304,8 @@ if args.profile == 'recovery-normal':
         ['python3', 'tests/host/check-cs2-churn-backing.py'],
         ['python3', 'tests/host/check-cs2-fresh-subcommit.py'],
         ['python3', 'tests/host/check-cs2-mixed-fresh.py'],
+        ['python3', 'tests/host/check-cs2-retained-recommit.py'],
+        ['python3', 'tests/host/check-cs2-retained-union.py'],
         ['python3', 'tests/host/check-swap-coverage.py'],
         ['python3', 'tests/host/check-swap-decommit-remap.py'],
         ['python3', 'tests/host/check-swap-copyback-budget.py'],
