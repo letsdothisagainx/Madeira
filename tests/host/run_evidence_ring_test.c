@@ -49,6 +49,17 @@ int main(void) {
     do {n=madeira_evidence_poll(out,64,stats);for(unsigned i=0;i<n;++i)if(out[i*48+1]==13){uint64_t id=out[i*48+8];failures++;if(id<=32)first_ids|=UINT64_C(1)<<(id-1);else{if(id<recent_min)recent_min=id;if(id>recent_max)recent_max=id;}}}while(n);
     assert(failures==128 && first_ids==UINT64_C(0xffffffff) && recent_min==127 && recent_max==222);
     assert(ios_ev_resource_stats[12]==94);
+    uint64_t snapshot[48*129],saved_tail=ios_ev_tail,saved_failure_tail=ios_ev_fail_tail;
+    unsigned saved_first=ios_ev_fail_first_read;
+    errno=EDOM;n=madeira_evidence_graphics_snapshot(snapshot,129,stats);
+    assert(n==129&&stats[0]==1&&stats[6]==129&&snapshot[1]==14&&errno==EDOM);
+    assert(ios_ev_tail==saved_tail&&ios_ev_fail_tail==saved_failure_tail&&ios_ev_fail_first_read==saved_first);
+    unsigned final_details=0;for(unsigned i=0;i<n;i++)if(snapshot[i*48+1]==13)final_details++;
+    assert(final_details==128); /* first + recent survive ordinary consumer drain */
+    ios_ev_lock=1;assert(!madeira_evidence_graphics_snapshot(snapshot,129,stats)&&stats[0]==0&&errno==EDOM);ios_ev_lock=0;
+    assert(madeira_evidence_graphics_snapshot(snapshot,1,stats)==1&&stats[6]==129&&stats[7]==1&&snapshot[1]==14);
+    assert(!madeira_evidence_graphics_snapshot(snapshot,130,stats)&&stats[0]==2);
+    puts("PASS final export graphics: real owned priority storage, counters first, non-destructive copy after normal drain, bounded rows, contention/invalid inputs and errno preserved");
     _Static_assert(sizeof(ios_ev_ring)+sizeof(ios_ev_flight)+sizeof(ios_ev_fail_first)+sizeof(ios_ev_fail_recent)+sizeof(ios_ev_by_op)<512*1024,"native payload budget");
     struct ios_evidence_record socket_failure={{0}};socket_failure.w[1]=20;socket_failure.w[9]=65;socket_failure.w[11]=4;socket_failure.w[12]=0xc000009a;ios_evidence_emit(&socket_failure);
     for(unsigned i=0;i<5000;i++){struct ios_evidence_record routine={{0}};routine.w[1]=IOS_EV_MAIN;ios_evidence_emit(&routine);}

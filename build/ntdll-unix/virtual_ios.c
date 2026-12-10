@@ -24676,6 +24676,17 @@ void ios_swap_stats_line( void )
         (unsigned long long)MD_CHURN_GET(peak),(unsigned long long)MD_CHURN_CAP,
         (unsigned long long)MD_CHURN_GET(owner),(unsigned long long)MD_CHURN_GET(lease),
         (unsigned long long)MD_CHURN_GET(retained_union_reuses),(unsigned long long)MD_CHURN_GET(retained_union_bytes));
+    dprintf(2,"[swap-distribution-v1] policy=reservation-fair-v1 general-cap=%llu stream-cap=%llu view-cap=%llu band-bytes=%llu band-cap=%llu "
+              "general-held=%llu stream-held=%llu stream-bypasses=%llu stream-bytes=%llu general-denied=%llu stream-denied=%llu view-denied=%llu band-denied=%llu aborted=%llu clips=%llu "
+              "zero-map-failures=%llu lane-scope=direct-only legacy-whole=shared-global-cap scope=logical-commitments physical-freed=unmeasured\n",
+        (unsigned long long)MD_CHURN_GENERAL_CAP,(unsigned long long)MD_CHURN_STREAM_CAP,
+        (unsigned long long)MD_CHURN_STREAM_VIEW_CAP,(unsigned long long)MD_CHURN_STREAM_BAND,
+        (unsigned long long)MD_CHURN_STREAM_SLICE,(unsigned long long)MD_CHURN_GET(general_held),
+        (unsigned long long)MD_CHURN_GET(stream_held),(unsigned long long)MD_CHURN_GET(stream_bypasses),
+        (unsigned long long)MD_CHURN_GET(stream_bytes),(unsigned long long)MD_CHURN_GET(general_denied),
+        (unsigned long long)MD_CHURN_GET(stream_denied),(unsigned long long)MD_CHURN_GET(view_denied),
+        (unsigned long long)MD_CHURN_GET(band_denied),(unsigned long long)MD_CHURN_GET(direct_aborted),
+        (unsigned long long)MD_CHURN_GET(distribution_clips),(unsigned long long)MD_CHURN_GET(admission_map_failures));
     ios_swap_fresh_stats_line();
     /* ml1221: the census (bytes by reason) with every stats line, ~10 s, not only
      * after its own 30 s: Ori and the Will of the Wisps was jetsammed at 26 s and never printed one. */
@@ -24828,7 +24839,13 @@ static void ios_swap_commit( void *base, size_t size, unsigned int vprot, struct
              * pages with fresh anonymous zeros. They still consume the full
              * allowance. Do not reject their own record as a foreign overlap
              * and gratuitously install a file pager on recommit. */
-            if (md_churn_retained_zero(owner,lease,view->ios_evidence_id,(uintptr_t)base,selected))
+            int retained=!!md_churn_retained_zero(owner,lease,view->ios_evidence_id,(uintptr_t)base,selected);
+            if(!retained)
+            {
+                uint64_t prefix=md_churn_ready_prefix(owner,lease,view->ios_evidence_id,(uintptr_t)base,selected);
+                if(prefix) {selected=prefix;retained=1;}
+            }
+            if (retained)
             {
                 if (madeira_private_commit_budget)
                 {
@@ -24848,8 +24865,19 @@ static void ios_swap_commit( void *base, size_t size, unsigned int vprot, struct
                 }
                 else MD_CHURN_ADD(budget_unavailable,1);
             }
-            else churn = md_churn_begin(owner,lease,view->ios_evidence_id,(uintptr_t)base,selected,ios_swap_now_ns(),
-                                        fresh == IOS_SWAP_FRESH_SUBCOMMIT);
+            else
+            {
+                unsigned streaming;uint64_t band;
+                size_t candidate=md_churn_select(owner,lease,view->ios_evidence_id,(uintptr_t)view->base,
+                    view->size,(uintptr_t)base,size,fresh == IOS_SWAP_FRESH_SUBCOMMIT,&streaming,&band);
+                if(candidate)
+                {
+                    selected=candidate;
+                    churn=md_churn_begin(owner,lease,view->ios_evidence_id,(uintptr_t)base,selected,
+                                         ios_swap_now_ns(),fresh == IOS_SWAP_FRESH_SUBCOMMIT);
+                    if(churn) {churn->streaming=streaming;churn->band=band;}
+                }
+            }
         }
         else MD_CHURN_ADD(excluded,1);
         if (md_churn_needs_budget(churn) && madeira_private_commit_budget)
@@ -24858,16 +24886,31 @@ static void ios_swap_commit( void *base, size_t size, unsigned int vprot, struct
             int valid=madeira_private_commit_budget(&available,&floor);
             MD_CHURN_ADD(queries,1); MD_CHURN_ADD(query_ns,ios_swap_now_ns()-t0);
             if (!valid) MD_CHURN_ADD(budget_unavailable,1);
-            if (valid && md_churn_admit(churn,available,floor))
+            if (valid && md_churn_can_admit(churn,available,floor))
             {
-                ios_swap_note(IOS_SW_CHURN,selected);
-                if (selected < size)
-                    ios_swap_note(ios_swap_map((char *)base+selected,size-selected,
-                                              get_unix_prot(vprot | VPROT_COMMITTED)),size-selected);
-                return;
+                /* Dropped direct rejections must not become accidental zero
+                 * receipts. Only complete fresh guest/host pages reach here;
+                 * establish anonymous zeros before publishing their charge.
+                 * Existing committed bytes/aliases were excluded by the plan. */
+                void *zero=anon_mmap_fixed(base,selected,get_unix_prot(vprot | VPROT_COMMITTED),0);
+                int saved=errno;
+                if(zero==base && zero!=MAP_FAILED && md_churn_admit(churn,available,floor))
+                {
+                    errno=saved;
+                    ios_swap_note(IOS_SW_CHURN,selected);
+                    if (selected < size)
+                        ios_swap_note(ios_swap_map((char *)base+selected,size-selected,
+                                                  get_unix_prot(vprot | VPROT_COMMITTED)),size-selected);
+                    return;
+                }
+                if(zero!=base || zero==MAP_FAILED)MD_CHURN_ADD(admission_map_failures,1);
+                errno=saved;
             }
         }
         else if (churn && !madeira_private_commit_budget) MD_CHURN_ADD(budget_unavailable,1);
+        /* A rejected direct candidate never owned bytes or useful lifetime
+         * learning. Drop it on every failure path before the file fallback. */
+        if(churn && churn->direct && !churn->charged) {md_churn_abort_direct(churn);churn=NULL;}
     }
     else MD_CHURN_ADD(excluded,1);
     if (why == IOS_SW_BACKED) why = ios_swap_map( base, size, get_unix_prot( vprot | VPROT_COMMITTED ) );   /* ml1082 */

@@ -13,6 +13,7 @@ import MetricKit
 @_silgen_name("ios_ui_wait_request") private func nativeUIWaitRequest(_ pid:UInt32,_ tid:UInt32)->Int32
 #endif
 @_silgen_name("madeira_evidence_poll") private func nativeEvidencePoll(_ out: UnsafeMutablePointer<UInt64>, _ count: UInt32, _ stats: UnsafeMutablePointer<UInt64>) -> UInt32
+@_silgen_name("madeira_evidence_graphics_snapshot") private func nativeGraphicsExport(_ out: UnsafeMutablePointer<UInt64>, _ count: UInt32, _ stats: UnsafeMutablePointer<UInt64>) -> UInt32
 @_silgen_name("madeira_evidence_frame") private func nativeEvidenceFrame(_ out: UnsafeMutablePointer<UInt64>)
 @_silgen_name("madeira_evidence_host_io") private func nativeEvidenceIO(_ out: UnsafeMutablePointer<UInt64>)
 @_silgen_name("madeira_evidence_host_vm_events") private func nativeEvidenceVMEvents(_ out: UnsafeMutablePointer<UInt64>)
@@ -96,6 +97,36 @@ struct RunLogSource {
 /// utility queue. Native producers use a fixed try-only ring, never this queue.
 /// Wire addresses are strings to preserve all 64 bits in JSON consumers.
 enum RunEvidenceSchema {
+    // A separate, final export boundary; ordinary journal cutoff is unchanged.
+    // Native request identities, not console counts, are the join authority.
+    static func graphicsExport(_ words:[UInt64],count:Int,stats:[UInt64],runID:String,begin:UInt64,end:UInt64,wallUnix:Double?=nil)->Data {
+        let capacity=256<<10
+        var payload=Data(),seen=Set<UInt64>(),duplicates=0,omitted=0,kept=0
+        for i in 0..<min(max(0,count),min(129,words.count/48)) {
+            let w=Array(words[i*48..<(i+1)*48])
+            guard w[1]==13 || w[1]==14,let (_,decoded)=native(w) else {continue}
+            if w[1]==13 && !seen.insert(w[2]).inserted {duplicates+=1;continue}
+            var row=decoded;row["schema"]="madeira-graphics-export-v1";row["sourceRecordSchema"]=version;row["runID"]=runID;row["captureID"]=String(end);row["row"]=kept
+            row["exportSnapshot"]="final-owned-native-graphics-v1"
+            guard let data=try? JSONSerialization.data(withJSONObject:row,options:[.sortedKeys]),data.count<=capacity-4096-payload.count else {omitted+=1;continue}
+            payload.append(data);payload.append(10);kept+=1
+        }
+        let valid=stats.count>=9 && stats[0]==1
+        let header:[String:Any]=["event":"export-graphics-coverage","schema":"madeira-graphics-export-v1","sourceRecordSchema":version,"runID":runID,
+            "sequenceNamespace":"independent export capture/row; nativeSequence/requestID join; recorder sequences unchanged",
+            "policy":"final-owned-native-graphics-v1","beginNS":String(begin),"endNS":String(end),"clock":"CLOCK_MONOTONIC",
+            "status":valid ? "copied" : (stats.count>=9 && stats[0]==0 ? "try-lock-busy":"unavailable-or-invalid"),
+            "capturedUnixSeconds":wallUnix.map { $0 as Any } ?? NSNull(),"wallTimeEncoding":"numeric Unix seconds; separate from source event time",
+            "nativeRowsOmittedForCapacity":valid ? (stats[6]>=stats[7] ? stats[6]-stats[7]:0) as Any:NSNull(),
+            "nativeCaptureNS":valid ? String(stats[4]):"unavailable","nativeRequestsObserved":valid ? stats[5] as Any:NSNull(),
+            "nativeTryLockDrops":valid ? stats[2] as Any:NSNull(),"nativeFailureOverwrites":valid ? stats[3] as Any:NSNull(),
+            "nativeRowsAvailable":valid ? stats[6] as Any:NSNull(),"rowsKept":kept,"duplicatesSuppressed":duplicates,"rowsOmittedForBytes":omitted,
+            "deduplication":"join native details by nativeSequence/requestID; cumulative counters are never added across snapshots",
+            "atomicity":"owned details under try-lock; counters individually atomic, not a cross-counter transaction",
+            "scope":"host-session-counters; identity-bound-native-details; independent-final-export-cutoff; not-console-counts; no-payload-read"]
+        var result=(try? JSONSerialization.data(withJSONObject:header,options:[.sortedKeys])) ?? Data()
+        result.append(10);result.append(payload);return result
+    }
     static let version = "madeira-evidence-v1"
     // v1 additive timing: receivedUnixSeconds + monotonic calibration are authoritative.
     // Legacy ISO8601 fields remain nullable; preceding-run files are copied unchanged.
@@ -859,6 +890,19 @@ final class RunEvidenceStore {
 /// Independent bounded file polling keeps collection running when Live Logs
 /// is hidden. No per-log-line queue of closures and no guest/VM lock dependency.
 final class RunEvidenceRecorder {
+    static func exportGraphicsTail()->Data? {
+        guard let shared else{return nil}
+        return shared.queue.sync {
+            #if os(iOS)
+            let begin=RunEvidenceSchema.mono()
+            var words=[UInt64](repeating:0,count:48*129),stats=[UInt64](repeating:0,count:9)
+            let count=Int(nativeGraphicsExport(&words,129,&stats))
+            return RunEvidenceSchema.graphicsExport(words,count:count,stats:stats,runID:shared.store.runID,begin:begin,end:RunEvidenceSchema.mono(),wallUnix:Date().timeIntervalSince1970)
+            #else
+            return nil
+            #endif
+        }
+    }
     static private(set) var shared: RunEvidenceRecorder?
     private static let inputConfigLock=NSLock()
     private static var pendingInputConfig:[String:String]=[:]

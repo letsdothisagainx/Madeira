@@ -217,7 +217,8 @@ final class LogStore: ObservableObject {
                         defer { if let evidence { try? FileManager.default.removeItem(at: evidence.0) } }
                         let url = try RunDiagnostics.export(documents: documents,
                             temporaryDirectory: FileManager.default.temporaryDirectory, bundleInfo: bundleInfo,
-                            cancelled: cancellation.isCancelled, evidenceFiles: evidence?.1 ?? [:], evidenceAvailability: evidenceState)
+                            cancelled: cancellation.isCancelled, evidenceFiles: evidence?.1 ?? [:], evidenceAvailability: evidenceState,
+                            finalGraphics: {RunEvidenceRecorder.exportGraphicsTail()})
                         continuation.resume(returning: url)
                     } catch { continuation.resume(throwing: error) }
                 }

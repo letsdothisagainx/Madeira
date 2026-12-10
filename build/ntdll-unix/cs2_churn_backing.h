@@ -16,6 +16,11 @@
 #define MD_CHURN_MIN (256u << 10)
 #define MD_CHURN_MAX (4u << 20)
 #define MD_CHURN_CAP (UINT64_C(32) << 20)
+#define MD_CHURN_GENERAL_CAP (UINT64_C(8) << 20)
+#define MD_CHURN_STREAM_CAP (UINT64_C(24) << 20)
+#define MD_CHURN_STREAM_VIEW_CAP (UINT64_C(4) << 20)
+#define MD_CHURN_STREAM_BAND (UINT64_C(64) << 20)
+#define MD_CHURN_STREAM_SLICE (UINT64_C(1) << 20)
 #define MD_CHURN_YOUNG_NS UINT64_C(3000000000)
 
 struct md_churn_class {
@@ -27,7 +32,8 @@ struct md_churn_view {
     uint64_t bytes, generation, born, pages[4];
     uintptr_t owner;
     uint64_t lease, zero_ready[4];
-    unsigned class_index, charged, learned, direct;
+    unsigned class_index, charged, learned, direct, streaming;
+    uint64_t band;
 };
 static struct md_churn_class md_churn_classes[MD_CHURN_CLASSES];
 static struct md_churn_view md_churn_views[MD_CHURN_VIEWS];
@@ -35,7 +41,9 @@ struct md_churn_counters {
     uint64_t tracked, hot, bypasses, bytes, held, peak, cap_denied,
              pressure_denied, tracking_denied, retired, query_ns, queries, budget_unavailable,
              active, learning_evicted, decisions, eligible, excluded, subcommits, owner, lease, decision_ns,
-             zero_replacements, zero_bytes, retained_reuses, retained_bytes, retained_pressure_denied, retained_map_failures, retained_union_reuses, retained_union_bytes;
+             zero_replacements, zero_bytes, retained_reuses, retained_bytes, retained_pressure_denied, retained_map_failures, retained_union_reuses, retained_union_bytes,
+             general_held, stream_held, general_denied, stream_denied, view_denied, band_denied,
+             direct_aborted, stream_bypasses, stream_bytes, distribution_clips, admission_map_failures;
 };
 static struct md_churn_counters md_churn_stats;
 #define MD_CHURN_ADD(field,n) __atomic_add_fetch(&md_churn_stats.field,(uint64_t)(n),__ATOMIC_RELAXED)
@@ -46,6 +54,93 @@ static int md_churn_hot(const struct md_churn_view *v)
     if (v->direct) return 1;
     const struct md_churn_class *c = &md_churn_classes[v->class_index];
     return c->young >= 8 && c->young >= (c->allocations + 1) / 2;
+}
+
+/* Direct means fresh, not demonstrated hotness. Protect the shared allowance
+ * from first-come startup subcommits. Large growing reservations get disjoint
+ * 64-MiB regions, at most 1 MiB per region and 4 MiB per view lifetime. The
+ * initial region and other direct allocations share 8 MiB; interior streams
+ * share 24 MiB. Proven whole-allocation turnover keeps its existing policy,
+ * and competes within the SAME aggregate 32 MiB. No time or sampled address
+ * identifies a stream, and no live mapping is changed by selection.
+ * All readers/mutators hold virtual_mutex. Census counters are atomic copies.
+ */
+static uint64_t md_churn_room(uintptr_t owner, uint64_t lease, uint64_t generation,
+                             int streaming, uint64_t band, unsigned *denied)
+{
+    uint64_t held=MD_CHURN_GET(held), lane, room, view=0, region=0;
+    unsigned i,p;
+    if(denied)*denied=0;
+    if (held>MD_CHURN_CAP) {if(denied)*denied=16;return 0;}
+    room=MD_CHURN_CAP-held;
+    lane=streaming ? MD_CHURN_GET(stream_held) : MD_CHURN_GET(general_held);
+    uint64_t cap=streaming ? MD_CHURN_STREAM_CAP : MD_CHURN_GENERAL_CAP;
+    if (lane>cap) {if(denied)*denied=16;return 0;}
+    if(denied && room<MD_CHURN_MIN)*denied|=1;
+    if(denied && cap-lane<MD_CHURN_MIN)*denied|=2;
+    if (room>cap-lane) room=cap-lane;
+    if (!streaming) return room;
+    for (i=0;i<MD_CHURN_VIEWS;i++) {
+        const struct md_churn_view *v=&md_churn_views[i];
+        if (!v->bytes || !v->charged || !v->streaming || v->owner!=owner ||
+            v->lease!=lease || v->generation!=generation) continue;
+        uint64_t live=0;
+        for(p=0;p<4;p++) live+=(uint64_t)__builtin_popcountll(v->pages[p])*MD_CHURN_PAGE;
+        if (live>MD_CHURN_STREAM_VIEW_CAP-view) return 0;
+        view+=live;
+        if(v->band==band) {
+            if(live>MD_CHURN_STREAM_SLICE-region) return 0;
+            region+=live;
+        }
+    }
+    if(denied && MD_CHURN_STREAM_VIEW_CAP-view<MD_CHURN_MIN)*denied|=4;
+    if(denied && MD_CHURN_STREAM_SLICE-region<MD_CHURN_MIN)*denied|=8;
+    if(room>MD_CHURN_STREAM_VIEW_CAP-view) room=MD_CHURN_STREAM_VIEW_CAP-view;
+    if(room>MD_CHURN_STREAM_SLICE-region) room=MD_CHURN_STREAM_SLICE-region;
+    return room;
+}
+
+static size_t __attribute__((noinline)) md_churn_select(uintptr_t owner,uint64_t lease,uint64_t generation,
+    uintptr_t view_base,uint64_t view_bytes,uintptr_t base,uint64_t bytes,int direct,
+    unsigned *streaming,uint64_t *band)
+{
+    static const volatile char policy[]="cs2-reservation-fair-v1";
+    uint64_t selected=bytes<MD_CHURN_MAX ? bytes : MD_CHURN_MAX,offset,room;
+    unsigned denied=0;
+    (void)policy[0];*streaming=0;*band=0;
+    if(!owner || !lease || !generation || !bytes || view_base>UINTPTR_MAX-view_bytes ||
+       base<view_base || bytes>view_bytes || base-view_base>view_bytes-bytes ||
+       (base&(MD_CHURN_PAGE-1)) || (bytes&(MD_CHURN_PAGE-1))) return 0;
+    if(!direct) return selected; /* Existing learned whole-view route. */
+    offset=base-view_base;
+    if(view_bytes>=2*MD_CHURN_STREAM_BAND && offset>=MD_CHURN_STREAM_BAND) {
+        *streaming=1;*band=offset/MD_CHURN_STREAM_BAND;
+        uint64_t tail=MD_CHURN_STREAM_BAND-offset%MD_CHURN_STREAM_BAND;
+        if(selected>tail)selected=tail;
+        if(selected>MD_CHURN_STREAM_SLICE)selected=MD_CHURN_STREAM_SLICE;
+    }
+    room=md_churn_room(owner,lease,generation,*streaming,*band,&denied);
+    if(selected>room) selected=room&~(uint64_t)(MD_CHURN_PAGE-1);
+    if(selected<MD_CHURN_MIN) {
+        if(denied&1)MD_CHURN_ADD(cap_denied,1);
+        if(denied&2) {if(*streaming)MD_CHURN_ADD(stream_denied,1);else MD_CHURN_ADD(general_denied,1);}
+        if(denied&4)MD_CHURN_ADD(view_denied,1);
+        if(denied&8)MD_CHURN_ADD(band_denied,1);
+        return 0;
+    }
+    if(selected<(bytes<MD_CHURN_MAX ? bytes : MD_CHURN_MAX)) MD_CHURN_ADD(distribution_clips,1);
+    return selected;
+}
+
+/* Direct rejections own neither commitment nor lifetime-learning evidence.
+ * Never let them occupy rows or poison a later same-address fresh decision.
+ * Charged rows, whole-view learning and retired native ownership stay intact. */
+static void __attribute__((noinline)) md_churn_abort_direct(struct md_churn_view *v)
+{
+    if(!v || !v->bytes || !v->direct || v->charged) return;
+    memset(v,0,sizeof(*v));
+    __atomic_sub_fetch(&md_churn_stats.active,1,__ATOMIC_RELAXED);
+    MD_CHURN_ADD(direct_aborted,1);
 }
 
 /* Called for the selected host-aligned fresh private prefix. Whole views
@@ -109,17 +204,28 @@ static int md_churn_needs_budget(struct md_churn_view *v)
  * charge and this request. Double counting resident charged pages is deliberate
  * conservatism; no virtual reservation is claimed to be physically resident.
  */
-static int md_churn_admit(struct md_churn_view *v, uint64_t available, uint64_t floor)
+static int md_churn_can_admit(const struct md_churn_view *v, uint64_t available, uint64_t floor)
 {
     uint64_t held = MD_CHURN_GET(held), next;
-    if (!v || v->charged || !md_churn_hot(v) || v->bytes > MD_CHURN_CAP - held) return 0;
+    if (!v || v->charged || held>MD_CHURN_CAP || !md_churn_hot(v) || v->bytes > MD_CHURN_CAP - held) return 0;
+    if(v->direct && md_churn_room(v->owner,v->lease,v->generation,v->streaming,v->band,NULL)<v->bytes) return 0;
     next = held + v->bytes;
     if (!floor || floor > UINT64_MAX / 2 || next > UINT64_MAX - 2 * floor || available < 2 * floor + next) {
         MD_CHURN_ADD(pressure_denied,1); return 0;
     }
+    return 1;
+}
+static int md_churn_admit(struct md_churn_view *v,uint64_t available,uint64_t floor)
+{
+    if(!md_churn_can_admit(v,available,floor))return 0;
+    uint64_t next=MD_CHURN_GET(held)+v->bytes;
     v->charged = 1;
     v->learned = 1;
     MD_CHURN_ADD(held,v->bytes); MD_CHURN_ADD(bytes,v->bytes); MD_CHURN_ADD(bypasses,1);
+    if(v->direct) {
+        if(v->streaming) { MD_CHURN_ADD(stream_held,v->bytes);MD_CHURN_ADD(stream_bypasses,1);MD_CHURN_ADD(stream_bytes,v->bytes); }
+        else MD_CHURN_ADD(general_held,v->bytes);
+    }
     if (next > MD_CHURN_GET(peak)) __atomic_store_n(&md_churn_stats.peak,next,__ATOMIC_RELAXED);
     return 1;
 }
@@ -146,7 +252,13 @@ static void md_churn_removed(uintptr_t base, uint64_t bytes, uint64_t now, int c
             v->zero_ready[p / 64] &= ~bit;
             if (v->pages[p / 64] & bit) { v->pages[p / 64] &= ~bit; removed += MD_CHURN_PAGE; }
         }
-        if (v->charged && removed) __atomic_sub_fetch(&md_churn_stats.held,removed,__ATOMIC_RELAXED);
+        if (v->charged && removed) {
+            __atomic_sub_fetch(&md_churn_stats.held,removed,__ATOMIC_RELAXED);
+            if(v->direct) {
+                if(v->streaming) __atomic_sub_fetch(&md_churn_stats.stream_held,removed,__ATOMIC_RELAXED);
+                else __atomic_sub_fetch(&md_churn_stats.general_held,removed,__ATOMIC_RELAXED);
+            }
+        }
         if (!(v->pages[0] | v->pages[1] | v->pages[2] | v->pages[3])) {
             if (!v->direct && v->learned && now >= v->born && now - v->born < MD_CHURN_YOUNG_NS)
                 ++md_churn_classes[v->class_index].young;
@@ -261,6 +373,42 @@ static struct md_churn_view *md_churn_retained_zero(uintptr_t owner, uint64_t le
     struct md_churn_view *first = NULL;
     if (!owner || !lease || !generation || bytes < MD_CHURN_MIN || bytes > MD_CHURN_MAX) return NULL;
     return md_churn_coverage(owner,lease,generation,base,bytes,1,&first) ? first : NULL;
+}
+
+/* New distributed grants can be shorter than the caller's recommit. Keep an
+ * already-paid ready prefix before considering NEW quota. The existing full
+ * union check still runs first. This bounded 32-byte bitmap validates
+ * unique ready coverage; it never makes a hole or foreign row ready. */
+static uint64_t md_churn_ready_prefix(uintptr_t owner,uint64_t lease,uint64_t generation,
+                                     uintptr_t base,uint64_t bytes)
+{
+    uint64_t seen[MD_CHURN_MAX/MD_CHURN_PAGE/64]={0};
+    unsigned i,p,prefix=0,pages;
+    if(!owner || !lease || !generation || bytes<MD_CHURN_MIN || bytes>MD_CHURN_MAX ||
+       base>UINTPTR_MAX-bytes || (base&(MD_CHURN_PAGE-1)) || (bytes&(MD_CHURN_PAGE-1)))return 0;
+    for(i=0;i<MD_CHURN_VIEWS;i++){
+        const struct md_churn_view *v=&md_churn_views[i];
+        if(!v->charged || !v->bytes)continue;
+        if(v->bytes>MD_CHURN_MAX || v->base>UINTPTR_MAX-v->bytes ||
+           (v->base&(MD_CHURN_PAGE-1)) || (v->bytes&(MD_CHURN_PAGE-1)))return 0;
+        if(base>=v->base+v->bytes || v->base>=base+bytes)continue;
+        uintptr_t lo=base>v->base?base:v->base,hi=base+bytes<v->base+v->bytes?base+bytes:v->base+v->bytes;
+        for(p=(unsigned)((lo-v->base)/MD_CHURN_PAGE);p<(hi-v->base)/MD_CHURN_PAGE;p++){
+            uint64_t bit=UINT64_C(1)<<(p%64);
+            if(!(v->pages[p/64]&bit))continue;
+            if(v->owner!=owner || v->lease!=lease || v->generation!=generation || !(v->zero_ready[p/64]&bit))return 0;
+            unsigned page=(unsigned)((v->base+(uint64_t)p*MD_CHURN_PAGE-base)/MD_CHURN_PAGE);
+            bit=UINT64_C(1)<<(page%64);
+            if(seen[page/64]&bit)return 0;
+            seen[page/64]|=bit;
+        }
+    }
+    pages=(unsigned)(bytes/MD_CHURN_PAGE);
+    while(prefix<pages && (seen[prefix/64]&(UINT64_C(1)<<(prefix%64))))prefix++;
+    /* Only an unpaid suffix is supported. Holes followed by charged tails,
+     * conflicts and unready pages keep the previous conservative fallback. */
+    for(p=prefix;p<pages;p++)if(seen[p/64]&(UINT64_C(1)<<(p%64)))return 0;
+    return (uint64_t)prefix*MD_CHURN_PAGE>=MD_CHURN_MIN ? (uint64_t)prefix*MD_CHURN_PAGE:0;
 }
 
 /* Retain an already-charged commitment, never admit new capacity. Use the same

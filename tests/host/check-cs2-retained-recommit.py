@@ -45,8 +45,25 @@ static int ios_swap_map(void*b,size_t n,int prot){
  return IOS_SW_BACKED;
 }
 ''')
+pre=pre.replace('static int get_unix_prot(unsigned p){last_flags=p;return p;}',
+                'typedef unsigned char BYTE;\n'+function('static int get_unix_prot('))
 producer=function('void *anon_mmap_fixed(')
 common=pre+producer+ns['decoder']+ns['protection']+ns['enum']+function('static int ios_swap_why(')+'\n'
+darwin=r'''
+#ifdef __APPLE__
+#include <mach/mach.h>
+#include <mach/mach_vm.h>
+static int external_pager(void *base){
+ mach_vm_address_t a=(uintptr_t)base;mach_vm_size_t size=0;natural_t depth=0;
+ for(unsigned tries=0;tries<16;tries++){
+  vm_region_submap_info_data_64_t info;mach_msg_type_number_t count=VM_REGION_SUBMAP_INFO_COUNT_64;
+  assert(mach_vm_region_recurse(mach_task_self(),&a,&size,&depth,(vm_region_recurse_info_t)&info,&count)==KERN_SUCCESS);
+  assert(a<=(uintptr_t)base && (uintptr_t)base-a<size);
+  if(info.is_submap){depth++;continue;}return info.external_pager;
+ }assert(0);return -1;
+}
+#endif
+'''
 setup=ns['setup'].replace('reserved_areas=NULL;release_ok=1;','')+r'''
 #define P MD_CHURN_PAGE
 #define N (2u<<20)
@@ -74,7 +91,17 @@ static void *decommit(size_t offset,size_t n){
 #else
  result=anon_mmap_fixed(base,n,PROT_READ|PROT_WRITE,0);
 #endif
- if(result==base)++native_replacements;
+ if(result==base){
+  ++native_replacements;
+  /* Model the production release_range ledger step after this actual fresh
+   * native replacement. These fixtures remove complete file extents only. */
+  for(size_t i=offset/page_size;i<(offset+n)/page_size;i++)file[i]=0;
+  for(unsigned i=0;i<ios_swap_n;){
+   uintptr_t a=(uintptr_t)ios_swap_ext[i].va,b=a+ios_swap_ext[i].len;
+   if(a>=(uintptr_t)base && b<=(uintptr_t)base+n){ios_swap_ext[i]=ios_swap_ext[--ios_swap_n];continue;}
+   assert(b<=(uintptr_t)base || a>=(uintptr_t)base+n);++i;
+  }
+ }
  for(size_t i=offset/page_size;i<(offset+n)/page_size;i++)guest[i]&=~VPROT_COMMITTED;
  return result;
 }
@@ -137,7 +164,13 @@ int main(void){
  CHECK(MD_CHURN_GET(held)==(4u<<20)-MD_CHURN_MIN);
  CHECK(!md_churn_retained_zero(owner,lease,view.ios_evidence_id,reservation,4u<<20));
  puts("PASS host-aligned partial zero/recommit preserves live neighbors; native file replacement refunds exact charged pages");
- fresh();for(unsigned i=0;i<8;i++)CHECK(!commit(i*(4u<<20),4u<<20));
+ fresh();for(unsigned i=0;i<8;i++){
+  /* Installed-era charged whole-view commitments remain authoritative. New
+   * direct lane distribution is tested separately through the normal caller. */
+  struct md_churn_view *v=md_churn_begin(owner,lease,view.ios_evidence_id,reservation+i*(4u<<20),4u<<20,++now,0);
+  CHECK(v);md_churn_classes[v->class_index].young=64;uint64_t a,f;extern int madeira_private_commit_budget(uint64_t*,uint64_t*);CHECK(madeira_private_commit_budget(&a,&f));CHECK(md_churn_admit(v,a,f));
+  for(size_t page=i*(4u<<20)/page_size;page<(i+1)*(4u<<20)/page_size;page++)guest[page]=3|VPROT_COMMITTED;
+ }
  CHECK(MD_CHURN_GET(held)==MD_CHURN_CAP);CHECK(decommit(0,N)==bytes());CHECK(!commit(0,N));
  CHECK(MD_CHURN_GET(held)==MD_CHURN_CAP&&MD_CHURN_GET(peak)==MD_CHURN_CAP&&MD_CHURN_GET(bypasses)==8);
  CHECK(MD_CHURN_GET(retained_reuses)==1&&query_calls==9&&!maps);
@@ -163,6 +196,28 @@ int main(void){
  for(size_t i=0;i<P;i++)CHECK(bytes()[i]==0x4c);
  CHECK(MD_CHURN_GET(held)==N&&!maps&&MD_CHURN_GET(retained_bytes)==N-P);
  puts("PASS mixed recommit excludes the whole previously committed host page and preserves every sentinel byte");
+ fresh();const size_t o=128u<<20;
+ memset(bytes()+o-P,0x49,P);memset(bytes()+o+(4u<<20),0x6c,P);
+ CHECK(!commit(o,4u<<20));CHECK(MD_CHURN_GET(stream_held)==(1u<<20)&&maps==1&&mapped_bytes==(3u<<20));
+#ifdef __APPLE__
+ CHECK(external_pager(bytes()+o)==0&&external_pager(bytes()+o+(1u<<20))==1);
+ puts("PASS Darwin actual region metadata: newly selected interior prefix has no external pager; file-backed remainder remains external; no footprint attribution");
+#endif
+ CHECK(zero_bytes(bytes()+o,4u<<20));
+ memset(bytes()+o,0x71,1u<<20);CHECK(decommit(o,1u<<20)==bytes()+o);memset(bytes()+o,0x82,1u<<20);
+ CHECK(!commit(o,1u<<20)&&zero_bytes(bytes()+o,1u<<20)&&maps==1&&MD_CHURN_GET(stream_held)==(1u<<20));
+ for(size_t i=0;i<P;i++)CHECK(bytes()[o-P+i]==0x49&&bytes()[o+(4u<<20)+i]==0x6c);
+ CHECK(decommit(o,4u<<20)==bytes()+o);memset(bytes()+o,0x83,4u<<20);
+ CHECK(!commit(o,4u<<20)&&zero_bytes(bytes()+o,4u<<20)&&MD_CHURN_GET(stream_held)==(1u<<20));
+ CHECK(MD_CHURN_GET(retained_reuses)==2); /* full request retains its shorter charged prefix */
+ puts("PASS actual owned mappings: interior stream prefix stays anonymous, untouched remainder takes real file backing; fresh recommit zeros and neighboring live sentinels preserved");
+ fresh();native_refuse=1;map_result=IOS_SW_MAPFAIL;
+ CHECK(!commit(o,N)&&!MD_CHURN_GET(held)&&!MD_CHURN_GET(active)&&MD_CHURN_GET(admission_map_failures)==1);
+ /* The original guest commit succeeded; neither optional producer succeeded.
+  * A later successful fresh producer must not reuse its old payload as zeros. */
+ memset(bytes()+o,0x91,N);native_refuse=0;CHECK(decommit(o,N)==bytes()+o);memset(bytes()+o,0xa2,N);
+ map_result=IOS_SW_BACKED;CHECK(!commit(o,N));CHECK(zero_bytes(bytes()+o,N));CHECK(MD_CHURN_GET(stream_held)==(1u<<20));
+ puts("PASS fresh admission zero producer precedes charge: refusal plus optional file failure leaves no charged/tracked receipt; later retry establishes real zeros");
  finish();return 0;
 #endif
 }
@@ -177,8 +232,8 @@ with tempfile.TemporaryDirectory(prefix='madeira-retained-zero-') as tmp:
         prefix=common
         body=base_commit.read_text() if label=='baseline' else function('static int __attribute__((noinline)) ios_churn_recommit_zero(')+function('static void ios_swap_commit(')
         if label=='baseline':prefix=prefix.replace('#include "cs2_churn_backing.h"','#include "'+str(base_header)+'"')
-        code=prefix+body+ns['mixed']+ns['caller']+(function('static void *__attribute__((noinline)) ios_churn_decommit_zero(') if label!='baseline' else '')+setup+witness
-        path=p/(label+'.c');path.write_text(code)
+        code=prefix+darwin+body+ns['mixed']+ns['caller']+(function('static void *__attribute__((noinline)) ios_churn_decommit_zero(') if label!='baseline' else '')+setup+witness
+        path=p/(label+'.c');path.write_text(code.replace('host_page_size','fixture_host_page_size'))
         for sanitized in (False,True):
             cc=os.getenv('CC','cc');binary=p/(label+('-san' if sanitized else ''))
             cmd=[cc,'-std=c11','-O1' if sanitized else '-O2','-g','-Wall','-Wextra','-Werror','-Wno-unused-function','-Wno-unused-variable','-I'+str(root/'build/ntdll-unix')]

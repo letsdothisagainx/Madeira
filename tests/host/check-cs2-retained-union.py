@@ -104,7 +104,15 @@ int main(void){
  CHECK(ios_swap_map(bytes()+O+M-P,2*P,3)==IOS_SW_BACKED);
  CHECK(MD_CHURN_GET(held)==2*M-2*P&&!md_churn_charged_range(reservation+O,2*M,view.ios_evidence_id));
  puts("PASS fresh conservative pressure gate, mixed pre-existing host page preservation, partial successful replacement and exact refund across record boundary");
- fresh();CHECK(!commit(0,2*M));CHECK(!commit(2*M,2*M));for(unsigned i=1;i<8;i++)CHECK(!commit(i*4*M,4*M));
+ fresh();CHECK(!commit(0,2*M));CHECK(!commit(2*M,2*M));
+ /* Existing charged commitments from the installed whole-view policy remain
+  * valid across the new direct-admission distribution. Seed their production
+  * learning/admission functions; new-lane cap is exercised in its own caller replay. */
+ for(unsigned i=1;i<8;i++){
+  struct md_churn_view *v=md_churn_begin(owner,lease,view.ios_evidence_id,reservation+i*4*M,4*M,++now,0);
+  CHECK(v);md_churn_classes[v->class_index].young=64;CHECK(md_churn_admit(v,native_available,native_floor));
+  for(size_t page=i*4*M/page_size;page<(i+1)*4*M/page_size;page++)guest[page]=3|VPROT_COMMITTED;
+ }
  CHECK(MD_CHURN_GET(held)==MD_CHURN_CAP);CHECK(decommit(0,4*M)==bytes());CHECK(!commit(0,4*M));
  CHECK(!maps&&MD_CHURN_GET(retained_union_reuses)==1&&MD_CHURN_GET(held)==MD_CHURN_CAP&&MD_CHURN_GET(peak)==MD_CHURN_CAP);
  CHECK(!commit(40*M,M)&&maps==1&&MD_CHURN_GET(cap_denied)==1&&MD_CHURN_GET(held)==MD_CHURN_CAP);
@@ -117,7 +125,9 @@ with tempfile.TemporaryDirectory(prefix='madeira-retained-union-') as tmp:
  p=Path(tmp);(p/'provider.c').write_text(n['provider'])
  for label in ('baseline','candidate'):
   code=common+witness
-  if label=='baseline':code=code.replace('#include "cs2_churn_backing.h"','#include "'+str(frozen)+'"')
+  if label=='baseline':
+   code=code.replace('#include "cs2_churn_backing.h"','#include "'+str(frozen)+'"')
+   code=code.replace(n['function']('static void ios_swap_commit(').replace('host_page_size','fixture_host_page_size'),(root/'tests/fixtures/cs2-allowance-cd40f520.c').read_text().replace('host_page_size','fixture_host_page_size'))
   src=p/(label+'.c');src.write_text(code)
   for san in (False,True):
    binary=p/(label+('-san' if san else ''));cmd=[os.getenv('CC','cc'),'-std=c11','-g','-O1' if san else '-O2','-Wall','-Wextra','-Werror','-Wno-unused-function','-Wno-unused-variable','-I'+str(root/'build/ntdll-unix')]

@@ -491,7 +491,8 @@ enum RunDiagnostics {
     }
 
     static func export(documents: URL, temporaryDirectory: URL, bundleInfo: [String: Any] = [:],
-                       limits: Limits = Limits(), cancelled: () -> Bool = { false }, evidenceFiles: [String: URL] = [:], evidenceAvailability: String = "not-requested") throws -> URL {
+                       limits: Limits = Limits(), cancelled: () -> Bool = { false }, evidenceFiles: [String: URL] = [:], evidenceAvailability: String = "not-requested",
+                       finalGraphics: (() -> Data?)? = nil) throws -> URL {
         guard limits.mainBytes > 0, limits.mainBytes <= 64 << 20, limits.consoleBytes > 0, limits.consoleBytes <= 8 << 20,
               limits.steamBytes > 0, limits.steamBytes <= 4 << 20, limits.totalBytes >= 4096, limits.totalBytes <= 96 << 20,
               limits.lines > 0, limits.lines <= 1_000_000, limits.lineBytes > 0, limits.lineBytes <= 16 << 10 else { throw Failure.unavailable }
@@ -523,7 +524,8 @@ enum RunDiagnostics {
         }
         let writer = SaveZipWriter(handle: FileHandle(fileDescriptor: fd, closeOnDealloc: true))
         var sources: [[String: Any]] = [], typedSources: [[String: Any]] = [], identities: [String: String] = [:], used = 0
-        let payloadBudget = max(0, limits.totalBytes - min(2 << 20, limits.totalBytes / 8))
+        let finalGraphicsBudget=finalGraphics == nil ? 0 : min(256<<10,limits.totalBytes/8)
+        let payloadBudget = max(0, limits.totalBytes - min(2 << 20, limits.totalBytes / 8) - finalGraphicsBudget)
         func add(_ name: String, _ data: Data) throws {
             try check()
             guard data.count <= limits.totalBytes - used else { throw Failure.stage("limiting run evidence", 0) }
@@ -549,7 +551,7 @@ enum RunDiagnostics {
             var info = stat()
             guard fstat(input, &info) == 0, info.st_uid == getuid(), info.st_mode & mode_t(S_IFMT) == mode_t(S_IFREG),
                   info.st_size >= 0, info.st_size <= 16 << 20,
-                  info.st_size <= max(0, payloadBudget - used), evidenceBytes + Int(info.st_size) <= 32 << 20 else {
+                  info.st_size <= max(0, payloadBudget - used), evidenceBytes + Int(info.st_size) <= (32 << 20)-finalGraphicsBudget else {
                 sources.append(["source": name, "state": "structured-evidence-budget-or-file-rejected"]); continue
             }
             try writer.add(name: name, file: file, size: UInt64(info.st_size), cancelled: cancelled)
@@ -617,6 +619,17 @@ enum RunDiagnostics {
             }
         }
         try check()
+        // Slow structured snapshot reconstruction and text sanitization may
+        // overlap new game failures. Take one owned native-only graphics copy
+        // now; do not relabel the earlier journal cutoff or replay old text.
+        var finalGraphicsState="not-requested"
+        if let finalGraphics {
+            try check()
+            if let tail=finalGraphics(),tail.count<=finalGraphicsBudget,tail.count<=limits.totalBytes-used {
+                try add("evidence/graphics-export-tail.jsonl",tail);evidenceBytes+=tail.count;finalGraphicsState="included-independent-final-cutoff"
+                sources.append(["source":"evidence/graphics-export-tail.jsonl","bytes":tail.count,"state":finalGraphicsState,"schema":"madeira-graphics-export-v1"])
+            } else {finalGraphicsState="unavailable-or-budget-rejected"}
+        }
         let now = Date(), uptime = DispatchTime.now().uptimeNanoseconds
         let markers: [[String: Any]] = CS2VACMarkers.snapshotLines().suffix(256).compactMap {
             guard let (tag, fields) = SteamGameDiagnostics.decode($0), tag == "cs2-user-marker-v1" else { return nil }
@@ -632,6 +645,7 @@ enum RunDiagnostics {
             "previousNativeLogIdentity": "immediately-preceding-app-log; match-to-structured-run-unverified; never-current-counters", "structuredEvidenceBytes": evidenceBytes, "structuredEvidenceState": ["not-requested","recorder-unavailable","snapshot-included","recorder-snapshot-failed-existing-logs-retained"].contains(evidenceAvailability) ? evidenceAvailability : "unavailable", "typedVACSnapshot": typedState, "typedVACEntries": typedSources,
             "excluded": ["account-and-authentication-files", "cookies-and-credentials", "configuration-databases", "arbitrary-files", "symlinks-and-special-files", "external-library-links", "chat-and-secret-bearing-rows", "non-ASCII-or-overlong-rows"],
             "sanitization": "secret-bearing-and-chat-rows-omitted; identifiers-and-opaque-values-redacted; source-text-never-copied-into-manifest",
+            "finalGraphicsState":finalGraphicsState,
             "runtimeCoverage": "broad-sanitized-Madeira-log-including-process-module-allocator-build-and-clock-rows-when-present; not-a-complete-live-inventory",
             "snapshot": "bounded-startup-and-latest-complete-rows; live-files-may-grow-or-rotate; source-size-sampled-once-per-file"]
         try add("metadata.json", json(metadata(bundleInfo, now: now, uptime: uptime)))

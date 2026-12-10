@@ -264,7 +264,13 @@ import Glibc
             let uiSnapshotBytes=try Data(contentsOf:uiSnapshot);assert(uiFirst==uiSnapshotBytes && uiSnapshotBytes.count<=128<<10)
             structured[prefix+"incident-prelaunch-ui-first.jsonl"]=uiSnapshot
         }
-        let archive = try RunDiagnostics.export(documents: documents, temporaryDirectory: output, bundleInfo: info, evidenceFiles:structured)
+        var finalCalls=0
+        let archive = try RunDiagnostics.export(documents: documents, temporaryDirectory: output, bundleInfo: info, evidenceFiles:structured,finalGraphics:{
+            finalCalls+=1
+            var w=[UInt64](repeating:0,count:48);w[0]=1;w[1]=14;w[9]=77;w[11]=77
+            return RunEvidenceSchema.graphicsExport(w,count:1,stats:[1,9,0,0,200,77,1,1,0],runID:currentRun,begin:100,end:200)
+        })
+        assert(finalCalls==1)
         // Small line/byte quotas must retain both provenance/start and the
         // recent failure end, with explicit omissions in the manifest.
         let boundedDocs = base.appendingPathComponent("BoundedDocuments", isDirectory: true)
@@ -275,6 +281,7 @@ import Glibc
         bounded.mainBytes = 4096; bounded.consoleBytes = 1024; bounded.steamBytes = 1024
         bounded.totalBytes = 256 << 10; bounded.lines = 4; bounded.lineBytes = 4096
         checkpoint("collect startup/recent four-row budget")
+        let rejectedTail = try RunDiagnostics.export(documents:boundedDocs,temporaryDirectory:output,limits:bounded,finalGraphics:{Data(repeating:65,count:257<<10)})
         let limited = try RunDiagnostics.collect(documents: boundedDocs, limits: bounded)
         let limitedText = text(limited, "sanitized/madeira-session.log")
         assert(limitedText.contains("STARTUP_ROW_PRESENT") && limitedText.contains("RECENT_END_PRESENT"))
@@ -331,7 +338,7 @@ import Glibc
         fails("linked Documents root") { _ = try RunDiagnostics.collect(documents: docsLink) }
         for (name, bytes) in originals { assert(try Data(contentsOf: documents.appendingPathComponent(name)) == bytes) }
         assert(try fm.destinationOfSymbolicLink(atPath: linked.path) == external.appendingPathComponent("logs/bootstrap_log.txt").path)
-        let result: [String: Any] = ["archive": archive.path, "retry": retry.path, "totalUncompressed": entries.reduce(0) { $0 + $1.data.count }]
+        let result: [String: Any] = ["archive": archive.path, "retry": retry.path,"rejectedTail":rejectedTail.path, "totalUncompressed": entries.reduce(0) { $0 + $1.data.count }]
         try JSONSerialization.data(withJSONObject: result, options: [.sortedKeys]).write(to: base.appendingPathComponent("result.json"))
         print("PASS actual run diagnostics: broad runtime/real console/Steam retention, fixed-source nofollow reads, metadata clocks and typed VAC, bounded startup/recent evidence, cancellation cleanup/retry, input preservation")
     }
@@ -370,6 +377,10 @@ with tempfile.TemporaryDirectory(prefix='madeira-run-export-') as temporary:
                'PRIVATE_CHAT_NAME', 'PRIVATE_CHAT_BODY', 'PRIVATE_CONSOLE_CHAT', 'PRIVATE_CONSOLE_MESSAGE',
                'PRIVATE_ALL_CHAT', 'PRIVATE_TEAM_CHAT', 'ABCDEFGHIJKLMNOPQRSTUVWX0123456789', 'd' * 64,
                'PRIVATE_CONFIG_CONTENT_DONT_READ', 'PRIVATE_EXTERNAL_LINK_CONTENT', 'PRIVATE_BUNDLE_FIELD', 'PRIVATE_PROVENANCE_FIELD']
+    with zipfile.ZipFile(result['rejectedTail']) as rejected:
+        assert 'evidence/graphics-export-tail.jsonl' not in rejected.namelist()
+        assert json.loads(rejected.read('manifest.json'))['finalGraphicsState']=='unavailable-or-budget-rejected'
+        assert sum(x.file_size for x in rejected.infolist()) <= 256<<10
     for filename in ['archive', 'retry']:
         path = Path(result[filename])
         assert stat.S_IMODE(path.stat().st_mode) == 0o600
@@ -377,6 +388,10 @@ with tempfile.TemporaryDirectory(prefix='madeira-run-export-') as temporary:
         with zipfile.ZipFile(path) as archive:
             assert archive.testzip() is None
             if filename == 'archive':
+                final=[json.loads(line) for line in archive.read('evidence/graphics-export-tail.jsonl').splitlines()]
+                assert final[0]['policy']=='final-owned-native-graphics-v1' and final[0]['endNS']=='200'
+                assert final[1]['outOfMemoryResults']==77
+                assert json.loads(archive.read('manifest.json'))['finalGraphicsState']=='included-independent-final-cutoff'
                 for prefix in ['evidence/','evidence/previous/00112233-4455-6677-8899-AABBCCDDEEFF/']:
                     for name in ['resource-failures.jsonl','resource-failures-first.jsonl','input-path.jsonl','incident-first.jsonl']:
                         assert json.loads(archive.read(prefix+name))['source']==prefix+name

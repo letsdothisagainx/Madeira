@@ -8,6 +8,8 @@ with tempfile.TemporaryDirectory() as d:
     t=Path(d)
     subprocess.run([os.getenv('CC','cc'),'-std=c11','-O2','-Wall','-Wextra','-Werror','-pthread','-I'+str(r/'build/ntdll-unix'),str(r/'tests/host/run_evidence_ring_test.c'),'-o',str(t/'ring')],check=True)
     subprocess.run([str(t/'ring')],check=True)
+    subprocess.run([os.getenv('CC','cc'),'-std=c11','-O1','-g','-fsanitize=address,undefined','-fno-omit-frame-pointer','-pthread','-I'+str(r/'build/ntdll-unix'),str(r/'tests/host/run_evidence_ring_test.c'),'-o',str(t/'ring-san')],check=True)
+    subprocess.run([str(t/'ring-san')],check=True)
     subprocess.run([os.getenv('CC','cc'),'-std=c11','-O2','-Wall','-Wextra','-Werror','-pthread','-I'+str(r/'build/ntdll-unix'),str(r/'tests/host/runtime_progress_test.c'),'-o',str(t/'runtime')],check=True)
     subprocess.run([str(t/'runtime')],check=True)
     source=(r/'build/ntdll-unix/virtual_ios.c').read_text()
@@ -39,6 +41,17 @@ func verify(_ ok:@autoclosure ()->Bool,_ file:StaticString=#file,_ line:Int=#lin
 @main struct Check {
  static func main() { do { try run() } catch { print("FAIL recorder fixture: \(error)"); exit(1) } }
  static func run() throws {
+  var counter=[UInt64](repeating:0,count:48);counter[0]=1;counter[1]=14;counter[9]=77;counter[11]=77
+  var failed=[UInt64](repeating:0,count:48);failed[0]=1;failed[1]=13;failed[2]=9;failed[4]=1;failed[5]=2;failed[8]=77;failed[9]=2;failed[25]=0x8007000e
+  let finalStats:[UInt64]=[1,9,0,0,20,77,3,3,0]
+  let tail=RunEvidenceSchema.graphicsExport(counter+failed+failed,count:3,stats:finalStats,runID:"10213243-5465-7687-98A9-BACBDCEDFE0F",begin:10,end:20)
+  let finalRows=try tail.split(separator:10).map{try JSONSerialization.jsonObject(with:Data($0)) as! [String:Any]}
+  try verify(finalRows.count==3 && (finalRows[0]["duplicatesSuppressed"] as? Int)==1 && finalRows[1]["event"] as? String=="resource-request-counters")
+  try verify(finalRows[2]["owner"] as? String=="0x1" && finalRows[2]["lease"] as? String=="2" && tail.count<=256<<10)
+  let busy=RunEvidenceSchema.graphicsExport([],count:0,stats:[UInt64](repeating:0,count:9),runID:"test",begin:10,end:20)
+  let busyRow=try JSONSerialization.jsonObject(with:Data(busy.dropLast())) as! [String:Any]
+  try verify(busyRow["status"] as? String=="try-lock-busy" && busyRow["nativeRequestsObserved"] is NSNull)
+  print("PASS final export schema: native identity, request deduplication, independent clock boundary, byte cap and unavailable is not zero")
   let root=URL(fileURLWithPath:CommandLine.arguments[1]); let fm=FileManager.default
   let retention=root.appendingPathComponent("retention-fixture")
   try fm.createDirectory(at:retention,withIntermediateDirectories:true)

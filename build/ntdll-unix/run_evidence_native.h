@@ -164,3 +164,32 @@ unsigned madeira_evidence_poll(uint64_t *out, unsigned records, uint64_t *stats)
     __atomic_store_n(&ios_ev_lock,0,__ATOMIC_RELEASE);
     return n;
 }
+
+/* Explicit export only. Copy owned first/recent graphics metadata even if the
+ * regular recorder has already drained it. This never consumes the queue,
+ * queries a guest object, waits for its lock or changes collection frequency.
+ * Counters come first, so bounded detail loss never erases the failure total.
+ */
+unsigned madeira_evidence_graphics_snapshot(uint64_t *out,unsigned records,uint64_t *stats)
+{
+    unsigned expected=0,n=0;int saved=errno;
+    if(!stats){errno=saved;return 0;}
+    memset(stats,0,9*sizeof(*stats));
+    if(!out || !records || records>129){stats[0]=2;errno=saved;return 0;}
+    if(!__atomic_compare_exchange_n(&ios_ev_lock,&expected,1,0,__ATOMIC_ACQUIRE,__ATOMIC_RELAXED))
+    {errno=saved;return 0;}
+    struct ios_evidence_record r={{0}};r.w[0]=1;r.w[1]=14;r.w[3]=ios_evidence_now();
+    for(unsigned i=0;i<16;i++)r.w[9+i]=__atomic_load_n(&ios_ev_resource_stats[i],__ATOMIC_RELAXED);
+    memcpy(out+n++*IOS_EVIDENCE_WORDS,&r,sizeof(r));
+    for(unsigned i=0;i<ios_ev_fail_first_count && n<records;i++)
+        memcpy(out+n++*IOS_EVIDENCE_WORDS,&ios_ev_fail_first[i],sizeof(r));
+    uint64_t recent=ios_ev_fail_head<96?ios_ev_fail_head:96;
+    for(uint64_t i=ios_ev_fail_head-recent;i<ios_ev_fail_head && n<records;i++)
+        memcpy(out+n++*IOS_EVIDENCE_WORDS,&ios_ev_fail_recent[i%96],sizeof(r));
+    stats[0]=1;stats[1]=ios_ev_sequence;
+    stats[2]=__atomic_load_n(&ios_ev_resource_stats[11],__ATOMIC_RELAXED);
+    stats[3]=__atomic_load_n(&ios_ev_resource_stats[12],__ATOMIC_RELAXED);
+    stats[4]=ios_evidence_now();stats[5]=__atomic_load_n(&ios_ev_resource_next,__ATOMIC_RELAXED);
+    stats[6]=1+ios_ev_fail_first_count+recent;stats[7]=n;
+    __atomic_store_n(&ios_ev_lock,0,__ATOMIC_RELEASE);errno=saved;return n;
+}

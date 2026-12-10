@@ -155,9 +155,9 @@ int main(void){
  CHECK(mapped_bytes+MD_CHURN_GET(held)==(128u<<20));
  puts("PASS large fresh commit: full bounded 4-MiB prefix charged, exact aligned remainder goes through ordinary file producer");
  reset();for(unsigned i=0;i<8;i++)CHECK(!commit((size_t)i*(8u<<20),4u<<20));
- CHECK(MD_CHURN_GET(held)==MD_CHURN_CAP&&MD_CHURN_GET(peak)==MD_CHURN_CAP&&query_calls==8);
- CHECK(!commit(80u<<20,4u<<20));CHECK(query_calls==8&&maps==1&&MD_CHURN_GET(cap_denied)==1);
- puts("PASS aggregate 32-MiB cap across reservation subranges, no budget query past cap");
+ CHECK(MD_CHURN_GET(held)==MD_CHURN_GENERAL_CAP&&query_calls==2&&maps==6&&MD_CHURN_GET(active)==2);
+ CHECK(!commit(80u<<20,4u<<20));CHECK(query_calls==3&&maps==7&&MD_CHURN_GET(stream_held)==MD_CHURN_STREAM_SLICE);
+ puts("PASS startup direct ceiling reserves capacity for growing interior subcommits; rejected direct rows do not remain tracked");
  reset();native_available=2*native_floor+(2u<<20)-1;CHECK(!commit(0,2u<<20));
  CHECK(!MD_CHURN_GET(held)&&maps==1&&MD_CHURN_GET(pressure_denied)==1);
  reset();budget_valid=0;CHECK(!commit(0,2u<<20));CHECK(maps==1&&!MD_CHURN_GET(held)&&MD_CHURN_GET(budget_unavailable)==1);

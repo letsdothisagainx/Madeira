@@ -55,10 +55,10 @@ def mach_retry_contract(data, symbols, functions):
 
 def retained_zero_contract(data, symbols, functions):
     for marker in (b'[swap-retained-zero-v1]', b'policy=retained-zero-v1', b'cs2-retained-zero-recommit-v1',
-                   b'cs2-retained-zero-union-v1',b'coverage=live-zero-union-v1'):
+                   b'cs2-retained-zero-union-v1',b'coverage=live-zero-union-v1',b'cs2-reservation-fair-v1',b'[swap-distribution-v1]'):
         if marker not in data:
             raise ValueError('retained zero recommit policy missing: '+marker.decode())
-    for producer in ('_ios_churn_decommit_zero','_ios_churn_recommit_zero','_md_churn_reuse_zero','_madeira_private_commit_budget','_md_churn_coverage'):
+    for producer in ('_ios_churn_decommit_zero','_ios_churn_recommit_zero','_md_churn_reuse_zero','_madeira_private_commit_budget','_md_churn_coverage','_md_churn_select','_md_churn_abort_direct'):
         if not any(name == producer and kind & 0xe == 0xe and not kind & 0xe0 and section and address
                    for name,kind,section,address in symbols):
             raise ValueError('retained zero producer is not linked: '+producer)
@@ -85,7 +85,14 @@ def retained_zero_contract(data, symbols, functions):
                         if target.startswith('_md_churn_') and target not in seen)
         raise ValueError('compiled retained-zero root does not reach union coverage: '+root)
     paths=[coverage_path('_md_churn_reuse_zero'),coverage_path('_ios_churn_recommit_zero')]
-    return dict(policy='retained-zero-v1',coverage='live-zero-union-v1',coveragePaths=paths,
+    for name in ('_md_churn_select','_md_churn_abort_direct','_md_churn_coverage'):
+        if name not in functions:raise ValueError('policy provider is not executable text: '+name)
+    select=[name for name,calls in functions.items() if name=='_ios_swap_commit' and any(t=='_md_churn_select' for _,t in calls)]
+    abort=[name for name,calls in functions.items() if name=='_ios_swap_commit' and any(t=='_md_churn_abort_direct' for _,t in calls)]
+    admission_zero=[target for _,target in functions.get('_ios_swap_commit',[]) if 'mmap' in target]
+    if not select or not abort or not admission_zero:raise ValueError('compiled distribution selector/zero producer/rollback is not reached by actual commit caller')
+    return dict(distribution='reservation-fair-v1',selectionCallers=select,abortCallers=abort,freshAdmissionProducer=admission_zero,
+                policy='retained-zero-v1',coverage='live-zero-union-v1',coveragePaths=paths,
                 decommitCallers=decommit,recommitCallers=recommit,nativeProducer=native,recommitFreshProducer=fresh,recommitBudgetChecked=budget)
 
 
