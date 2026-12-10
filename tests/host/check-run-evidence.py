@@ -48,8 +48,8 @@ func verify(_ ok:@autoclosure ()->Bool,_ file:StaticString=#file,_ line:Int=#lin
   let finalRows=try tail.split(separator:10).map{try JSONSerialization.jsonObject(with:Data($0)) as! [String:Any]}
   try verify(finalRows.count==3 && (finalRows[0]["duplicatesSuppressed"] as? Int)==1 && finalRows[1]["event"] as? String=="resource-request-counters")
   try verify(finalRows[2]["owner"] as? String=="0x1" && finalRows[2]["lease"] as? String=="2" && tail.count<=256<<10)
-  let busy=RunEvidenceSchema.graphicsExport([],count:0,stats:[UInt64](repeating:0,count:9),runID:"test",begin:10,end:20)
-  let busyRow=try JSONSerialization.jsonObject(with:Data(busy.dropLast())) as! [String:Any]
+  let exportBusyTail=RunEvidenceSchema.graphicsExport([],count:0,stats:[UInt64](repeating:0,count:9),runID:"test",begin:10,end:20)
+  let busyRow=try JSONSerialization.jsonObject(with:Data(exportBusyTail.dropLast())) as! [String:Any]
   try verify(busyRow["status"] as? String=="try-lock-busy" && busyRow["nativeRequestsObserved"] is NSNull)
   print("PASS final export schema: native identity, request deduplication, independent clock boundary, byte cap and unavailable is not zero")
   let root=URL(fileURLWithPath:CommandLine.arguments[1]); let fm=FileManager.default
