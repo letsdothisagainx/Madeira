@@ -91,7 +91,7 @@ int main(void){
 with tempfile.TemporaryDirectory(prefix='madeira-interior-') as tmp:
  p=Path(tmp);(p/'provider.c').write_text('#include <stdint.h>\nextern uint64_t native_available,native_floor,query_calls;extern int budget_valid;\nint madeira_private_commit_budget(uint64_t*a,uint64_t*f){++query_calls;*a=native_available;*f=native_floor;return budget_valid==2?!!(query_calls&1):budget_valid;}\n')
  for label in ('baseline','premature','candidate'):
-  c=code+(old_c.read_text() if label=='baseline' else n['function']('static void ios_swap_commit('))+n['mixed']+n['caller']+n['unmap_adapters']+n['setup']+setup
+  c=code+(old_c.read_text() if label=='baseline' else (root/'tests/fixtures/cs2-adaptive-commit-fcd44fc9.c').read_text() if label=='premature' else n['function']('static void ios_swap_commit('))+n['mixed']+n['caller']+n['unmap_adapters']+n['setup']+setup
   if label=='baseline':c=c.replace('#include "cs2_churn_backing.h"','#include "'+str(old_h)+'"')
   if label=='premature':c=c.replace('#include "cs2_churn_backing.h"','#include "'+str(premature_h)+'"')
   src=p/(label+'.c');src.write_text(c)

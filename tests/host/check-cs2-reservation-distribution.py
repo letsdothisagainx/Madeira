@@ -89,11 +89,11 @@ int main(void){
 #else
  CHECK(late==24&&late_backed==72*M&&MD_CHURN_GET(stream_held)==24*M&&MD_CHURN_GET(held)==32*M);
  CHECK(MD_CHURN_GET(peak)==32*M&&MD_CHURN_GET(active)==32);
- /* Persistent busy allowance does not allocate tracking rows or query native
-  * headroom. Rejected records cannot steal capacity or a successor lifetime. */
+ /* The new tier queries fresh headroom even after the old lane fills, but
+  * a below-threshold result must not allocate a tracking row. Rejected records cannot steal capacity or a successor lifetime. */
  uint64_t queries=query_calls,tracked=MD_CHURN_GET(active);
  for(unsigned i=0;i<1000;i++){choose(7);CHECK(!commit((i<600?i:599)*M,M));clear_guest((i<600?i:599)*M,M);memset(file,0,sizeof(file));ios_swap_n=0;}
- CHECK(query_calls==queries&&MD_CHURN_GET(active)==tracked&&!MD_CHURN_GET(tracking_denied));
+ CHECK(query_calls==queries+1000&&MD_CHURN_GET(active)==tracked&&!MD_CHURN_GET(tracking_denied));
  /* Sustained actual native retirement/reallocation, same process and region.
   * The FIFO of charged rows must recycle without exceeding any lane cap. */
  choose(0);
@@ -121,7 +121,7 @@ int main(void){
  /* Same address with a foreign view generation cannot inherit a live record.
   * Optional backing failure keeps the guest status and old owned charge. */
  choose(1);clear_guest(64*M,M);memset(file+(64*M/page_size),0,M/page_size);ios_swap_n=0;view.ios_evidence_id=++generation;
- native_available=UINT64_C(1024)<<20;map_result=IOS_SW_MAPFAIL;uint64_t held=MD_CHURN_GET(held);
+ native_available=UINT64_C(512)<<20;map_result=IOS_SW_MAPFAIL;uint64_t held=MD_CHURN_GET(held);
  CHECK(!commit(64*M,M)&&MD_CHURN_GET(held)==held);map_result=IOS_SW_BACKED;
  /* A later owned lifetime starts only after authoritative native release. */
  md_churn_unmapped(reservation,view.size,++now);memset(guest,0,sizeof(guest));memset(file,0,sizeof(file));ios_swap_n=0;
@@ -135,8 +135,8 @@ int main(void){
   for(unsigned band=2;band<6;band++)CHECK(!commit(band*64*M,M));
   CHECK(MD_CHURN_GET(stream_held)==4*M&&MD_CHURN_GET(active)==4);
   uint64_t q=query_calls,vdeny=MD_CHURN_GET(view_denied),bdeny=MD_CHURN_GET(band_denied);
-  CHECK(!commit(6*64*M,M)&&query_calls==q&&MD_CHURN_GET(view_denied)==vdeny+1);
-  CHECK(!commit(128*M+4*M,M)&&query_calls==q&&MD_CHURN_GET(band_denied)==bdeny+1);
+  CHECK(!commit(6*64*M,M)&&query_calls==q+1&&MD_CHURN_GET(view_denied)==vdeny+1);
+  CHECK(!commit(128*M+4*M,M)&&query_calls==q+2&&MD_CHURN_GET(band_denied)==bdeny+1);
   actual_release(0,view.size);CHECK(!MD_CHURN_GET(held)&&!MD_CHURN_GET(active));
  }
  unsigned lane;uint64_t region;
@@ -148,7 +148,7 @@ int main(void){
  for(unsigned i=0;i<4;i++)CHECK(!pthread_join(workers[i],NULL));
  CHECK(!MD_CHURN_GET(held)&&!MD_CHURN_GET(active)&&!MD_CHURN_GET(stream_held));
  puts("PASS four concurrent direct allocators through serialized production decisions, release and owner-lifetime changes; all lane/commitment balances return to zero");
- puts("PASS 128 repeated owner/lease/view lifetimes; exact native retirement, per-view/per-region ceilings and same-region fallback without querying or retaining rejected rows");
+ puts("PASS 128 repeated owner/lease/view lifetimes; exact native retirement, per-view/per-region ceilings and same-region fallback with bounded fresh headroom queries and no retained rejected rows");
  puts("PASS actual production selection/caller/planner: distributed fresh interior backing, sustained releases, lane/view/region caps, pressure rollback, partial decommit and lifetime isolation; logical coverage, not measured physical savings");return 0;
 #endif
 }

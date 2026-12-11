@@ -23,6 +23,10 @@
 #define MD_CHURN_STREAM_SLICE (UINT64_C(1) << 20)
 #define MD_CHURN_BULK_MIN (UINT64_C(8) << 20)
 #define MD_CHURN_BULK_VIEW_CAP (UINT64_C(12) << 20)
+#define MD_CHURN_ADAPTIVE_CAP (UINT64_C(256) << 20)
+#define MD_CHURN_ADAPTIVE_MIN (UINT64_C(1) << 20)
+#define MD_CHURN_ADAPTIVE_BULK_MIN (UINT64_C(64) << 20)
+#define MD_CHURN_ADAPTIVE_PREFIX (UINT64_C(2) << 20)
 #define MD_CHURN_YOUNG_NS UINT64_C(3000000000)
 
 struct md_churn_class {
@@ -34,7 +38,7 @@ struct md_churn_view {
     uint64_t bytes, generation, born, pages[4];
     uintptr_t owner;
     uint64_t lease, zero_ready[4];
-    unsigned class_index, charged, learned, direct, streaming, bulk;
+    unsigned class_index, charged, learned, direct, streaming, bulk, adaptive;
     uint64_t band;
 };
 static struct md_churn_class md_churn_classes[MD_CHURN_CLASSES];
@@ -46,11 +50,52 @@ struct md_churn_counters {
              zero_replacements, zero_bytes, retained_reuses, retained_bytes, retained_pressure_denied, retained_map_failures, retained_union_reuses, retained_union_bytes,
              general_held, stream_held, general_denied, stream_denied, view_denied, band_denied,
              direct_aborted, stream_bypasses, stream_bytes, distribution_clips, admission_map_failures,
-             interior_plans, interior_selected, interior_grants, interior_bytes, interior_reuses;
+             interior_plans, interior_selected, interior_grants, interior_bytes, interior_reuses,
+             adaptive_held, adaptive_peak, adaptive_grants, adaptive_bytes, adaptive_pressure_denied,
+             adaptive_cap_denied, adaptive_map_failures, adaptive_small, adaptive_prefix;
 };
 static struct md_churn_counters md_churn_stats;
 #define MD_CHURN_ADD(field,n) __atomic_add_fetch(&md_churn_stats.field,(uint64_t)(n),__ATOMIC_RELAXED)
 #define MD_CHURN_GET(field) __atomic_load_n(&md_churn_stats.field,__ATOMIC_RELAXED)
+
+/* A separate headroom-dependent tier, never extra credit in the old 32-MiB
+ * allowance. Small complete fresh ranges avoid a pager for their entire body;
+ * large mostly-cold ranges keep file backing except for a bounded frontier.
+ * No sampled address, instruction, generation, time or payload selects bytes.
+ * The 1-MiB minimum limits ordinary whole-range record growth. Partial native
+ * releases retain their exact bitmap/charge; the fixed 512-entry table still
+ * fails closed if fragmented surviving lifetimes exhaust its storage. */
+static uint64_t __attribute__((noinline)) md_churn_adaptive_size(uint64_t bytes)
+{
+    static const volatile char policy[]="cs2-headroom-private-v1";
+    (void)policy[0];
+    if(bytes&(MD_CHURN_PAGE-1))return 0;
+    if(bytes>=MD_CHURN_ADAPTIVE_MIN && bytes<=MD_CHURN_MAX)return bytes;
+    return bytes>=MD_CHURN_ADAPTIVE_BULK_MIN ? MD_CHURN_ADAPTIVE_PREFIX:0;
+}
+
+/* Budget is a fresh native reading AFTER outstanding graphics reservations.
+ * Require four safety floors before NEW adaptive admission, and leave two
+ * floors plus the entire old commitment and TWICE the next adaptive charge.
+ * Charge includes resident/compressed pages and prospective untouched pages;
+ * this intentionally double counts residency, never calls compression free,
+ * and grants at most half the remaining conservative physical headroom.
+ * No waiting or reclamation occurs here. virtual_mutex owns all mutations. */
+static int __attribute__((noinline)) md_churn_adaptive_can_admit(
+    const struct md_churn_view *v,uint64_t available,uint64_t floor)
+{
+    uint64_t held=MD_CHURN_GET(adaptive_held),legacy=MD_CHURN_GET(held),next;
+    if(!v || !v->adaptive || !v->direct || v->charged || !v->owner || !v->lease || !v->generation ||
+       v->bytes<MD_CHURN_ADAPTIVE_MIN || v->bytes>MD_CHURN_MAX ||
+       held>MD_CHURN_ADAPTIVE_CAP || v->bytes>MD_CHURN_ADAPTIVE_CAP-held || legacy>MD_CHURN_CAP)return 0;
+    next=held+v->bytes;
+    if(!floor || floor>UINT64_MAX/4 || available<4*floor ||
+       legacy>UINT64_MAX-2*floor || next>(UINT64_MAX-2*floor-legacy)/2 ||
+       available<2*floor+legacy+2*next) {
+        MD_CHURN_ADD(adaptive_pressure_denied,1);return 0;
+    }
+    return 1;
+}
 
 static int md_churn_hot(const struct md_churn_view *v)
 {
@@ -241,6 +286,13 @@ static struct md_churn_view *md_churn_begin(uintptr_t owner, uint64_t lease,
 static int md_churn_needs_budget(struct md_churn_view *v)
 {
     if (!v || !md_churn_hot(v)) return 0;
+    if(v->adaptive) {
+        uint64_t held=MD_CHURN_GET(adaptive_held);
+        if(held>MD_CHURN_ADAPTIVE_CAP || v->bytes>MD_CHURN_ADAPTIVE_CAP-held) {
+            MD_CHURN_ADD(adaptive_cap_denied,1);return 0;
+        }
+        return 1;
+    }
     MD_CHURN_ADD(hot,1);
     if (v->bytes > MD_CHURN_CAP - MD_CHURN_GET(held)) { MD_CHURN_ADD(cap_denied,1); return 0; }
     return 1;
@@ -253,11 +305,14 @@ static int md_churn_needs_budget(struct md_churn_view *v)
  */
 static int md_churn_can_admit(const struct md_churn_view *v, uint64_t available, uint64_t floor)
 {
-    uint64_t held = MD_CHURN_GET(held), next;
+    uint64_t held = MD_CHURN_GET(held), adaptive=MD_CHURN_GET(adaptive_held), next;
+    if(v && v->adaptive)return md_churn_adaptive_can_admit(v,available,floor);
     if (!v || v->charged || held>MD_CHURN_CAP || !md_churn_hot(v) || v->bytes > MD_CHURN_CAP - held) return 0;
     if(v->direct && md_churn_room_limit(v->owner,v->lease,v->generation,v->streaming,v->band,v->bulk,NULL)<v->bytes) return 0;
     next = held + v->bytes;
-    if (!floor || floor > UINT64_MAX / 2 || next > UINT64_MAX - 2 * floor || available < 2 * floor + next) {
+    if (!floor || floor > UINT64_MAX / 2 || adaptive>MD_CHURN_ADAPTIVE_CAP ||
+        next > UINT64_MAX - 2 * floor || adaptive>(UINT64_MAX-2*floor-next)/2 ||
+        available < 2 * floor + next + 2*adaptive) {
         MD_CHURN_ADD(pressure_denied,1); return 0;
     }
     return 1;
@@ -265,6 +320,14 @@ static int md_churn_can_admit(const struct md_churn_view *v, uint64_t available,
 static int md_churn_admit(struct md_churn_view *v,uint64_t available,uint64_t floor)
 {
     if(!md_churn_can_admit(v,available,floor))return 0;
+    if(v->adaptive) {
+        v->charged=v->learned=1;
+        uint64_t adaptive=MD_CHURN_ADD(adaptive_held,v->bytes);
+        MD_CHURN_ADD(adaptive_bytes,v->bytes);MD_CHURN_ADD(adaptive_grants,1);
+        if(v->bulk)MD_CHURN_ADD(adaptive_prefix,1);else MD_CHURN_ADD(adaptive_small,1);
+        if(adaptive>MD_CHURN_GET(adaptive_peak))__atomic_store_n(&md_churn_stats.adaptive_peak,adaptive,__ATOMIC_RELAXED);
+        return 1;
+    }
     uint64_t next=MD_CHURN_GET(held)+v->bytes;
     v->charged = 1;
     v->learned = 1;
@@ -301,8 +364,9 @@ static void md_churn_removed(uintptr_t base, uint64_t bytes, uint64_t now, int c
             if (v->pages[p / 64] & bit) { v->pages[p / 64] &= ~bit; removed += MD_CHURN_PAGE; }
         }
         if (v->charged && removed) {
-            __atomic_sub_fetch(&md_churn_stats.held,removed,__ATOMIC_RELAXED);
-            if(v->direct) {
+            if(v->adaptive)__atomic_sub_fetch(&md_churn_stats.adaptive_held,removed,__ATOMIC_RELAXED);
+            else __atomic_sub_fetch(&md_churn_stats.held,removed,__ATOMIC_RELAXED);
+            if(v->direct && !v->adaptive) {
                 if(v->streaming) __atomic_sub_fetch(&md_churn_stats.stream_held,removed,__ATOMIC_RELAXED);
                 else __atomic_sub_fetch(&md_churn_stats.general_held,removed,__ATOMIC_RELAXED);
             }
@@ -325,7 +389,7 @@ static void md_churn_unmapped(uintptr_t base, uint64_t bytes, uint64_t now)
  * receipt. Uncharged learning observations for the new file map stay live. */
 static void md_churn_replaced(uintptr_t base, uint64_t bytes, uint64_t now)
 {
-    if (MD_CHURN_GET(held)) md_churn_removed(base,bytes,now,1);
+    if (MD_CHURN_GET(held) || MD_CHURN_GET(adaptive_held)) md_churn_removed(base,bytes,now,1);
 }
 
 /* Guest decommit is not a release. Invalidate any earlier zero receipt before
@@ -467,10 +531,11 @@ static int __attribute__((noinline)) md_churn_reuse_zero(uintptr_t owner, uint64
     uint64_t generation, uintptr_t base, uint64_t bytes, uint64_t available, uint64_t floor)
 {
     struct md_churn_view *v = md_churn_retained_zero(owner,lease,generation,base,bytes);
-    uint64_t held = MD_CHURN_GET(held);
-    if (!v || held > MD_CHURN_CAP || bytes > held) return 0;
+    uint64_t held = MD_CHURN_GET(held),adaptive=MD_CHURN_GET(adaptive_held);
+    if (!v || held > MD_CHURN_CAP || adaptive>MD_CHURN_ADAPTIVE_CAP || bytes > held+adaptive) return 0;
     if (!floor || floor > UINT64_MAX / 2 || held > UINT64_MAX - bytes ||
-        held + bytes > UINT64_MAX - 2 * floor || available < 2 * floor + held + bytes) {
+        held + bytes > UINT64_MAX - 2 * floor || adaptive>(UINT64_MAX-2*floor-held-bytes)/2 ||
+        available < 2 * floor + held + bytes + 2*adaptive) {
         MD_CHURN_ADD(pressure_denied,1); MD_CHURN_ADD(retained_pressure_denied,1); return 0;
     }
     return 1;

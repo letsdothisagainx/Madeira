@@ -24693,6 +24693,12 @@ void ios_swap_stats_line( void )
         (unsigned long long)MD_CHURN_GET(interior_grants),(unsigned long long)MD_CHURN_GET(interior_bytes),
         (unsigned long long)MD_CHURN_GET(interior_reuses),(unsigned long long)MD_CHURN_GET(held),
         (unsigned long long)MD_CHURN_GET(peak));
+    dprintf(2,"[swap-adaptive-v1] policy=headroom-private-v1 ceiling=%llu held=%llu peak=%llu grants=%llu bytes=%llu small=%llu frontier=%llu pressure-denied=%llu cap-denied=%llu map-failures=%llu budget=graphics-adjusted-two-floor-double-charge scope=logical-commitments physical-freed=unmeasured\n",
+        (unsigned long long)MD_CHURN_ADAPTIVE_CAP,(unsigned long long)MD_CHURN_GET(adaptive_held),
+        (unsigned long long)MD_CHURN_GET(adaptive_peak),(unsigned long long)MD_CHURN_GET(adaptive_grants),
+        (unsigned long long)MD_CHURN_GET(adaptive_bytes),(unsigned long long)MD_CHURN_GET(adaptive_small),
+        (unsigned long long)MD_CHURN_GET(adaptive_prefix),(unsigned long long)MD_CHURN_GET(adaptive_pressure_denied),
+        (unsigned long long)MD_CHURN_GET(adaptive_cap_denied),(unsigned long long)MD_CHURN_GET(adaptive_map_failures));
     ios_swap_fresh_stats_line();
     /* ml1221: the census (bytes by reason) with every stats line, ~10 s, not only
      * after its own 30 s: Ori and the Will of the Wisps was jetsammed at 26 s and never printed one. */
@@ -24852,12 +24858,79 @@ static int __attribute__((noinline)) ios_churn_interior_commit(void *base,size_t
     return 1;
 }
 
+/* One fresh native snapshot per commit decision. It never escapes virtual_mutex
+ * or this invocation; only failed/no-op adaptive selection shares it with the
+ * legacy fallback. A successful grant returns before another decision. */
+struct ios_churn_budget {uint64_t available,floor;int queried,valid;};
+static int ios_churn_budget_query(struct ios_churn_budget *budget)
+{
+    extern int madeira_private_commit_budget(uint64_t *,uint64_t *) __attribute__((weak));
+    if(!budget->queried) {
+        budget->queried=1;
+        if(madeira_private_commit_budget) {
+            uint64_t t0=ios_swap_now_ns();
+            budget->valid=madeira_private_commit_budget(&budget->available,&budget->floor);
+            MD_CHURN_ADD(queries,1);MD_CHURN_ADD(query_ns,ios_swap_now_ns()-t0);
+        }
+        if(!budget->valid)MD_CHURN_ADD(budget_unavailable,1);
+    }
+    return budget->valid;
+}
+
+/* Fully validated caller only; the pre-mutation plan and virtual_mutex remain
+ * authoritative. This does not adopt an existing file extent or live payload.
+ * Unknown/busy native budgets and every optional failure keep the old path.
+ * Small complete commits and large fresh frontiers have distinct geometry;
+ * the cold remainder uses the exact existing file producer/accounting. */
+static int __attribute__((noinline)) ios_churn_adaptive_commit(void *base,size_t size,unsigned vprot,
+    struct file_view *view,uintptr_t owner,uint64_t lease,struct ios_churn_budget *budget)
+{
+    uint64_t selected=md_churn_adaptive_size(size),available,floor;
+    struct md_churn_view *v,*receipt;
+    int done=0,retained;
+    if(!selected)return 0;
+    receipt=md_churn_retained_zero(owner,lease,view->ios_evidence_id,(uintptr_t)base,selected);
+    if(receipt && !receipt->adaptive)return 0; /* Existing receipt uses its original single attempt. */
+    retained=!!receipt;
+    if(!retained && (MD_CHURN_GET(adaptive_held)>MD_CHURN_ADAPTIVE_CAP ||
+       selected>MD_CHURN_ADAPTIVE_CAP-MD_CHURN_GET(adaptive_held))) {
+        MD_CHURN_ADD(adaptive_cap_denied,1);return 0;
+    }
+    if(!ios_churn_budget_query(budget))return 0;
+    available=budget->available;floor=budget->floor;
+    if(retained)done=ios_churn_recommit_zero(owner,lease,view->ios_evidence_id,base,selected,vprot,available,floor);
+    else {
+        /* Avoid even a tracking row below the entry threshold. Admission does
+         * its full checked cost test again before and after native success. */
+        if(!floor || floor>UINT64_MAX/4 || available<4*floor) {
+            MD_CHURN_ADD(adaptive_pressure_denied,1);return 0;
+        }
+        v=md_churn_begin(owner,lease,view->ios_evidence_id,(uintptr_t)base,selected,ios_swap_now_ns(),1);
+        if(!v)return 0;
+        v->adaptive=1;v->bulk=size>=MD_CHURN_ADAPTIVE_BULK_MIN;
+        if(md_churn_can_admit(v,available,floor)) {
+            void *zero=anon_mmap_fixed(base,selected,get_unix_prot(vprot|VPROT_COMMITTED),0);
+            int saved=errno;
+            if(zero==base && zero!=MAP_FAILED)done=md_churn_admit(v,available,floor);
+            else MD_CHURN_ADD(adaptive_map_failures,1);
+            errno=saved;
+        }
+        if(!v->charged)md_churn_abort_direct(v);
+    }
+    if(!done)return retained ? -1:0;
+    ios_swap_note(IOS_SW_CHURN,selected);
+    if(selected<size)ios_swap_note(ios_swap_map((char*)base+selected,size-selected,
+        get_unix_prot(vprot|VPROT_COMMITTED)),size-selected);
+    return 1;
+}
+
 enum ios_swap_fresh_commit { IOS_SWAP_NOT_FRESH, IOS_SWAP_FRESH_VIEW, IOS_SWAP_FRESH_SUBCOMMIT };
 static void ios_swap_commit( void *base, size_t size, unsigned int vprot, struct file_view *view,
                              enum ios_swap_fresh_commit fresh )
 {
     int why;
     struct md_churn_view *churn = NULL;
+    struct ios_churn_budget budget={0};
     if (ios_swap_fd < 0) return;
     if (!ios_swap_v2) { if (ios_swap_eligible( base, size, vprot, view )) ios_swap_back( base, size, vprot ); return; }
     MD_CHURN_ADD(decisions,1);
@@ -24871,7 +24944,8 @@ static void ios_swap_commit( void *base, size_t size, unsigned int vprot, struct
      * bytes take the ordinary file path. No live bytes are migrated. */
     if (why == IOS_SW_BACKED && ios_swap_wide && host_page_size == MD_CHURN_PAGE &&
         (fresh == IOS_SWAP_FRESH_VIEW || fresh == IOS_SWAP_FRESH_SUBCOMMIT) &&
-        (fresh != IOS_SWAP_FRESH_VIEW || (view->base == base && view->size == size && size <= MD_CHURN_MAX)) &&
+        (fresh != IOS_SWAP_FRESH_VIEW || (view->base == base && view->size == size &&
+            (size <= MD_CHURN_MAX || md_churn_adaptive_size(size)))) &&
         size >= MD_CHURN_MIN && !((uintptr_t)base & host_page_mask) && !(size & host_page_mask) &&
         (uintptr_t)base >= (uintptr_t)view->base && size <= view->size &&
         (uintptr_t)base - (uintptr_t)view->base <= view->size - size &&
@@ -24892,6 +24966,13 @@ static void ios_swap_commit( void *base, size_t size, unsigned int vprot, struct
             __atomic_store_n(&md_churn_stats.owner,owner,__ATOMIC_RELAXED);
             __atomic_store_n(&md_churn_stats.lease,lease,__ATOMIC_RELAXED);
             __atomic_store_n(&md_churn_stats.decision_ns,ios_swap_now_ns(),__ATOMIC_RELAXED);
+            int adaptive=ios_churn_adaptive_commit(base,size,vprot,view,owner,lease,&budget);
+            if(adaptive>0)return;
+            if(adaptive<0) {ios_swap_note(ios_swap_map(base,size,get_unix_prot(vprot|VPROT_COMMITTED)),size);return;}
+            /* Whole-view legacy learning remains limited to its old range. */
+            if(fresh==IOS_SWAP_FRESH_VIEW && size>MD_CHURN_MAX) {
+                ios_swap_note(ios_swap_map(base,size,get_unix_prot(vprot|VPROT_COMMITTED)),size);return;
+            }
             /* A successful decommit can have replaced these exact charged
              * pages with fresh anonymous zeros. They still consume the full
              * allowance. Do not reject their own record as a foreign overlap
@@ -24906,10 +24987,8 @@ static void ios_swap_commit( void *base, size_t size, unsigned int vprot, struct
             {
                 if (madeira_private_commit_budget)
                 {
-                    uint64_t available=0,floor=0,t0=ios_swap_now_ns();
-                    int valid=madeira_private_commit_budget(&available,&floor);
-                    MD_CHURN_ADD(queries,1); MD_CHURN_ADD(query_ns,ios_swap_now_ns()-t0);
-                    if (!valid) MD_CHURN_ADD(budget_unavailable,1);
+                    int valid=ios_churn_budget_query(&budget);
+                    uint64_t available=budget.available,floor=budget.floor;
                     if (valid && ios_churn_recommit_zero(owner,lease,view->ios_evidence_id,
                                                        base,selected,vprot,available,floor))
                     {
@@ -24940,10 +25019,8 @@ static void ios_swap_commit( void *base, size_t size, unsigned int vprot, struct
         else MD_CHURN_ADD(excluded,1);
         if (md_churn_needs_budget(churn) && madeira_private_commit_budget)
         {
-            uint64_t available=0,floor=0,t0=ios_swap_now_ns();
-            int valid=madeira_private_commit_budget(&available,&floor);
-            MD_CHURN_ADD(queries,1); MD_CHURN_ADD(query_ns,ios_swap_now_ns()-t0);
-            if (!valid) MD_CHURN_ADD(budget_unavailable,1);
+            int valid=ios_churn_budget_query(&budget);
+            uint64_t available=budget.available,floor=budget.floor;
             if (valid && md_churn_can_admit(churn,available,floor))
             {
                 /* Dropped direct rejections must not become accidental zero
@@ -25455,7 +25532,7 @@ static NTSTATUS decommit_pages_evidence_impl( struct file_view *view, char *base
 
     /* Invalidate before every decommit attempt, including non-remap branches.
      * A failed replacement must never reuse an earlier successful receipt. */
-    if (MD_CHURN_GET(held)) md_churn_zero_begin((uintptr_t)base,size,view->ios_evidence_id);
+    if (MD_CHURN_GET(held) || MD_CHURN_GET(adaptive_held)) md_churn_zero_begin((uintptr_t)base,size,view->ios_evidence_id);
 
     /* ml610 [dc-census] BEFORE sample. Large ranges only (the 16MB callret
      * stacks and the LookupCache clears — the small-decommit flood would drown

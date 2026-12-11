@@ -53,6 +53,7 @@ jobs:
           python3 tests/host/check-cs2-reservation-distribution.py
           python3 tests/host/check-cs2-interior-backing.py
           python3 tests/host/check-cs2-interior-mapped.py
+          python3 tests/host/check-cs2-adaptive-backing.py
           python3 tests/host/check-cs2-mixed-fresh.py
           python3 tests/host/check-swap-coverage.py
           python3 tests/host/check-swap-decommit-remap.py

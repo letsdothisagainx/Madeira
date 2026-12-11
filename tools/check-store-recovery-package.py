@@ -56,7 +56,8 @@ def mach_retry_contract(data, symbols, functions):
 def retained_zero_contract(data, symbols, functions):
     for marker in (b'[swap-retained-zero-v1]', b'policy=retained-zero-v1', b'cs2-retained-zero-recommit-v1',
                    b'cs2-retained-zero-union-v1',b'coverage=live-zero-union-v1',b'cs2-reservation-fair-v1',b'[swap-distribution-v1]',
-                   b'cs2-interior-borrow-v1',b'[swap-interior-v1]',b'growth=second-half'):
+                   b'cs2-interior-borrow-v1',b'[swap-interior-v1]',b'growth=second-half',
+                   b'cs2-headroom-private-v1',b'[swap-adaptive-v1]',b'budget=graphics-adjusted-two-floor-double-charge'):
         if marker not in data:
             raise ValueError('retained zero recommit policy missing: '+marker.decode())
     for producer in ('_ios_churn_decommit_zero','_ios_churn_recommit_zero','_md_churn_reuse_zero','_madeira_private_commit_budget','_md_churn_coverage','_md_churn_select','_md_churn_abort_direct'):
@@ -102,7 +103,27 @@ def retained_zero_contract(data, symbols, functions):
     fresh_interior=[t for t in targets if 'mmap' in t]
     if planner not in targets or '_md_churn_abort_direct' not in targets or not fresh_interior:
         raise ValueError('interior producer lacks planner, native zero producer or rollback')
-    return dict(distribution='reservation-fair-v1',selectionCallers=select,abortCallers=abort,freshAdmissionProducer=admission_zero,
+    adaptive='_ios_churn_adaptive_commit'
+    for provider in (adaptive,'_md_churn_adaptive_size','_md_churn_adaptive_can_admit'):
+        if provider not in functions or not any(name==provider and kind & 0xe==0xe and not kind & 0xe0 and section and address for name,kind,section,address in symbols):
+            raise ValueError('adaptive provider is not compiled executable text: '+provider)
+    if not any(t==adaptive for _,t in functions.get('_ios_swap_commit',[])):
+        raise ValueError('actual fresh commit does not reach adaptive producer')
+    def adaptive_path(target):
+        todo=[(adaptive,[adaptive])];seen=set()
+        while todo:
+            name,path=todo.pop(0)
+            if name==target:return path
+            if name in seen or len(path)>8:continue
+            seen.add(name)
+            todo.extend((t,path+[t]) for _,t in functions.get(name,[]) if t not in seen and
+                (t.startswith(('_md_churn_','_ios_churn_')) or t==target))
+        raise ValueError('adaptive compiled path does not reach '+target)
+    adaptive_paths=[adaptive_path(t) for t in ('_md_churn_adaptive_size','_md_churn_adaptive_can_admit','_madeira_private_commit_budget','_md_churn_abort_direct')]
+    adaptive_zero=[t for _,t in functions[adaptive] if 'mmap' in t]
+    if not adaptive_zero:raise ValueError('adaptive producer lacks compiled fresh anonymous mapping')
+    return dict(adaptivePolicy='headroom-private-v1',adaptivePaths=adaptive_paths,adaptiveFreshProducer=adaptive_zero,adaptiveCeilingBytes=268435456,legacyCeilingBytes=33554432,
+                distribution='reservation-fair-v1',selectionCallers=select,abortCallers=abort,freshAdmissionProducer=admission_zero,
                 interiorPolicy='interior-borrow-v1',interiorGrowth='second-half',interiorCallers=['_ios_swap_commit'],interiorPlanner=planner,interiorFreshProducer=fresh_interior,
                 policy='retained-zero-v1',coverage='live-zero-union-v1',coveragePaths=paths,
                 decommitCallers=decommit,recommitCallers=recommit,nativeProducer=native,recommitFreshProducer=fresh,recommitBudgetChecked=budget)
@@ -206,7 +227,7 @@ def inspect(data, require_pressure_boundary=False, require_recovery_scope=False,
     for name, kind, index, address in symbols:
         selected = name.startswith('_ios_stuck_store_') or (require_wow_common_cleanup and
                    name in ('_wine_ios_child_main', '_ios_wow_reclaim_dead_windows')) or (require_mach_retry and
-                   (name.startswith(('_ios_mach_deliver_guest_exception','_ios_mach_exception_thread','_bus_handler')) or name=='_ios_fault_retry_note')) or (require_retained_zero and name.startswith(('_ios_swap_', '_ios_commit_existing_view', '_allocate_virtual_memory', '_decommit_pages', '_NtAllocateVirtualMemory', '_NtFreeVirtualMemory', '_ios_churn_decommit_zero', '_ios_churn_recommit_zero', '_ios_churn_interior_commit', '_md_churn_')))
+                   (name.startswith(('_ios_mach_deliver_guest_exception','_ios_mach_exception_thread','_bus_handler')) or name=='_ios_fault_retry_note')) or (require_retained_zero and name.startswith(('_ios_swap_', '_ios_commit_existing_view', '_allocate_virtual_memory', '_decommit_pages', '_NtAllocateVirtualMemory', '_NtFreeVirtualMemory', '_ios_churn_', '_md_churn_')))
         if not selected or kind & 0xe != 0xe or kind & 0xe0 or not index:
             continue
         section = sections[index - 1]

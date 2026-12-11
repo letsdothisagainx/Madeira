@@ -48,7 +48,7 @@ static int ios_swap_map(void*b,size_t n,int prot){
 pre=pre.replace('static int get_unix_prot(unsigned p){last_flags=p;return p;}',
                 'typedef unsigned char BYTE;\n'+function('static int get_unix_prot('))
 producer=function('void *anon_mmap_fixed(')
-common=pre+producer+ns['decoder']+ns['protection']+ns['enum']+function('static int ios_swap_why(')+'\n'
+common=pre+producer+ns['decoder']+ns['protection']+ns['enum']+function('static int ios_swap_why(')+'\n#ifdef MD_CHURN_ADAPTIVE_CAP\nstatic int ios_churn_recommit_zero(uintptr_t,uint64_t,uint64_t,void*,size_t,unsigned,uint64_t,uint64_t);\n'+ns['adaptive']+'\n#endif\n'
 darwin=r'''
 #ifdef __APPLE__
 #include <mach/mach.h>

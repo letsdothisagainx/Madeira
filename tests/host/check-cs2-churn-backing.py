@@ -47,7 +47,7 @@ static int ios_alloc_ec_code;
 #define FORCE_EXEC_AT(p) 0
 static uint64_t ios_swap_churn_skips, now=1, map_calls, query_calls;
 static uintptr_t user_space_limit=UINTPTR_MAX-16384, current_owner=1;
-static uint64_t current_lease=34, native_available=UINT64_C(1024)<<20, native_floor=UINT64_C(192)<<20;
+static uint64_t current_lease=34, native_available=UINT64_C(512)<<20, native_floor=UINT64_C(192)<<20;
 static int fixture_is_cs2=1,fixture_budget_valid=1,fixture_alias=0;
 static unsigned last_reason;
 static int ios_swap_eligible(void*a,size_t n,unsigned p,struct file_view*v){(void)a;(void)n;(void)p;(void)v;return 0;}
@@ -63,7 +63,7 @@ static void ios_swap_note(int why,size_t n){(void)n;last_reason=why;}
 static uint64_t ios_swap_now_ns(void){return now;}
 int ios_cs2_current_private_owner(uintptr_t p){return fixture_is_cs2 && p==current_owner;}
 int ios_native_current_process_identity(uintptr_t*o,uint64_t*l,unsigned*p){*o=current_owner;*l=current_lease;*p=1;return 1;}
-''' + source[source.index('enum ios_swap_fresh_commit {'):source.index('static void ios_swap_commit(')] + function('static void ios_churn_unmap_note(') + '\n' + function('static int ios_swap_why(') + '\n' + function('static int __attribute__((noinline)) ios_churn_recommit_zero(') + function('static int __attribute__((noinline)) ios_churn_interior_commit(') + function('static void ios_swap_commit(') + r'''
+''' + source[source.index('enum ios_swap_fresh_commit {'):source.index('static void ios_swap_commit(')] + function('static void ios_churn_unmap_note(') + '\n' + function('static int ios_swap_why(') + '\n' + function('static int __attribute__((noinline)) ios_churn_recommit_zero(') + function('static int __attribute__((noinline)) ios_churn_interior_commit(') + source[source.index('/* One fresh native snapshot per commit decision.'):source.index('enum ios_swap_fresh_commit {')] + function('static void ios_swap_commit(') + r'''
 static uint64_t generation;
 static struct file_view commit(uintptr_t base,size_t bytes){
  struct file_view v={(void*)base,bytes,VPROT_READ|VPROT_WRITE|VPROT_COMMITTED,0,current_owner,++generation};
@@ -73,7 +73,7 @@ static void reset(void){
  memset(md_churn_classes,0,sizeof(md_churn_classes));memset(md_churn_views,0,sizeof(md_churn_views));
  memset(&md_churn_stats,0,sizeof(md_churn_stats));now=1;map_calls=query_calls=0;
  current_owner=1;current_lease=34;fixture_is_cs2=fixture_budget_valid=1;fixture_alias=0;host_page_size=MD_CHURN_PAGE;
- native_available=UINT64_C(1024)<<20;ios_swap_wide=ios_swap_v2=1;
+ native_available=UINT64_C(512)<<20;ios_swap_wide=ios_swap_v2=1;
 }
 static void warm_n(size_t bytes,unsigned count){
  int valid=fixture_budget_valid;fixture_budget_valid=0;
@@ -81,7 +81,7 @@ static void warm_n(size_t bytes,unsigned count){
  fixture_budget_valid=valid;
  assert(map_calls==count && MD_CHURN_GET(held)==0);
 }
-static void warm(size_t bytes){warm_n(bytes,8);assert(!query_calls);}
+static void warm(size_t bytes){warm_n(bytes,8);assert(query_calls==(bytes>=MD_CHURN_ADAPTIVE_MIN?8u:0u));}
 static uint64_t ns(void){struct timespec t;clock_gettime(CLOCK_MONOTONIC,&t);return(uint64_t)t.tv_sec*1000000000+t.tv_nsec;}
 static pthread_mutex_t vm=PTHREAD_MUTEX_INITIALIZER;
 static void *worker(void *arg){
@@ -233,6 +233,7 @@ assert 'md_churn_charged_range' in function('static void ios_verify_commit_zero(
 assert 'churn-anonymous-zero' in function('static NTSTATUS decommit_pages_evidence_impl(')
 decision=function('static void ios_swap_commit(')
 assert 'IOS_SWAP_FRESH_SUBCOMMIT' in decision and 'view->size - size' in decision
-assert 'madeira_private_commit_budget(&available,&floor)' in decision
+assert 'ios_churn_budget_query(&budget)' in decision
+assert 'madeira_private_commit_budget(&budget->available,&budget->floor)' in function('static int ios_churn_budget_query(')
 assert 'mmap(' not in decision and 'memcpy(' not in decision and 'mprotect(' not in decision
 print('PASS actual production eligibility/decision and safe native-unmap hooks; no iPhone paging or FPS improvement inferred')
