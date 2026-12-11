@@ -21,6 +21,8 @@
 #define MD_CHURN_STREAM_VIEW_CAP (UINT64_C(4) << 20)
 #define MD_CHURN_STREAM_BAND (UINT64_C(64) << 20)
 #define MD_CHURN_STREAM_SLICE (UINT64_C(1) << 20)
+#define MD_CHURN_BULK_MIN (UINT64_C(8) << 20)
+#define MD_CHURN_BULK_VIEW_CAP (UINT64_C(12) << 20)
 #define MD_CHURN_YOUNG_NS UINT64_C(3000000000)
 
 struct md_churn_class {
@@ -32,7 +34,7 @@ struct md_churn_view {
     uint64_t bytes, generation, born, pages[4];
     uintptr_t owner;
     uint64_t lease, zero_ready[4];
-    unsigned class_index, charged, learned, direct, streaming;
+    unsigned class_index, charged, learned, direct, streaming, bulk;
     uint64_t band;
 };
 static struct md_churn_class md_churn_classes[MD_CHURN_CLASSES];
@@ -43,7 +45,8 @@ struct md_churn_counters {
              active, learning_evicted, decisions, eligible, excluded, subcommits, owner, lease, decision_ns,
              zero_replacements, zero_bytes, retained_reuses, retained_bytes, retained_pressure_denied, retained_map_failures, retained_union_reuses, retained_union_bytes,
              general_held, stream_held, general_denied, stream_denied, view_denied, band_denied,
-             direct_aborted, stream_bypasses, stream_bytes, distribution_clips, admission_map_failures;
+             direct_aborted, stream_bypasses, stream_bytes, distribution_clips, admission_map_failures,
+             interior_plans, interior_selected, interior_grants, interior_bytes, interior_reuses;
 };
 static struct md_churn_counters md_churn_stats;
 #define MD_CHURN_ADD(field,n) __atomic_add_fetch(&md_churn_stats.field,(uint64_t)(n),__ATOMIC_RELAXED)
@@ -65,10 +68,12 @@ static int md_churn_hot(const struct md_churn_view *v)
  * identifies a stream, and no live mapping is changed by selection.
  * All readers/mutators hold virtual_mutex. Census counters are atomic copies.
  */
-static uint64_t md_churn_room(uintptr_t owner, uint64_t lease, uint64_t generation,
-                             int streaming, uint64_t band, unsigned *denied)
+static uint64_t md_churn_room_limit(uintptr_t owner, uint64_t lease, uint64_t generation,
+                             int streaming, uint64_t band, int bulk, unsigned *denied)
 {
     uint64_t held=MD_CHURN_GET(held), lane, room, view=0, region=0;
+    uint64_t view_cap=bulk ? MD_CHURN_BULK_VIEW_CAP : MD_CHURN_STREAM_VIEW_CAP;
+    uint64_t band_cap=bulk ? MD_CHURN_BULK_VIEW_CAP : MD_CHURN_STREAM_SLICE;
     unsigned i,p;
     if(denied)*denied=0;
     if (held>MD_CHURN_CAP) {if(denied)*denied=16;return 0;}
@@ -86,18 +91,57 @@ static uint64_t md_churn_room(uintptr_t owner, uint64_t lease, uint64_t generati
             v->lease!=lease || v->generation!=generation) continue;
         uint64_t live=0;
         for(p=0;p<4;p++) live+=(uint64_t)__builtin_popcountll(v->pages[p])*MD_CHURN_PAGE;
-        if (live>MD_CHURN_STREAM_VIEW_CAP-view) return 0;
+        if (live>view_cap-view) return 0;
         view+=live;
         if(v->band==band) {
-            if(live>MD_CHURN_STREAM_SLICE-region) return 0;
+            if(live>band_cap-region) return 0;
             region+=live;
         }
     }
-    if(denied && MD_CHURN_STREAM_VIEW_CAP-view<MD_CHURN_MIN)*denied|=4;
-    if(denied && MD_CHURN_STREAM_SLICE-region<MD_CHURN_MIN)*denied|=8;
-    if(room>MD_CHURN_STREAM_VIEW_CAP-view) room=MD_CHURN_STREAM_VIEW_CAP-view;
-    if(room>MD_CHURN_STREAM_SLICE-region) room=MD_CHURN_STREAM_SLICE-region;
+    if(denied && view_cap-view<MD_CHURN_MIN)*denied|=4;
+    if(denied && band_cap-region<MD_CHURN_MIN)*denied|=8;
+    if(room>view_cap-view) room=view_cap-view;
+    if(room>band_cap-region) room=band_cap-region;
     return room;
+}
+
+static uint64_t md_churn_room(uintptr_t owner,uint64_t lease,uint64_t generation,
+    int streaming,uint64_t band,unsigned *denied)
+{return md_churn_room_limit(owner,lease,generation,streaming,band,0,denied);}
+
+/* Large fresh requests may borrow otherwise stranded streaming capacity.
+ * Two equal windows are centered in the two halves of the ACTUAL fresh
+ * request. No region-query boundary, instruction, address or time is an input.
+ * At most 8 MiB/request, 4 MiB/window, 12 MiB/view and 24 MiB streaming overall.
+ * Small direct requests keep the original 4-MiB/view and 1-MiB/band limits.
+ * Geometry does not depend on free credit: a recommit can find its old receipt
+ * even at a full cap. Admission/physical checks remain separate per window.
+ */
+struct md_churn_interior {uintptr_t base;uint64_t bytes,band;};
+static unsigned __attribute__((noinline)) md_churn_interior_plan(uintptr_t view_base,uint64_t view_bytes,
+    uintptr_t base,uint64_t bytes,struct md_churn_interior plan[2])
+{
+    static const volatile char policy[]="cs2-interior-borrow-v1";
+    (void)policy[0];
+    if(view_bytes<2*MD_CHURN_STREAM_BAND || bytes<MD_CHURN_BULK_MIN ||
+       view_base>UINTPTR_MAX-view_bytes || base<view_base || bytes>view_bytes ||
+       base-view_base>view_bytes-bytes || base-view_base<MD_CHURN_STREAM_BAND ||
+       (base&(MD_CHURN_PAGE-1)) || (bytes&(MD_CHURN_PAGE-1)))return 0;
+    uint64_t half=(bytes/2)&~(uint64_t)(MD_CHURN_PAGE-1);
+    uint64_t window=(bytes/8)&~(uint64_t)(MD_CHURN_PAGE-1);
+    if(window>MD_CHURN_MAX)window=MD_CHURN_MAX;
+    if(window<MD_CHURN_MIN)return 0;
+    for(unsigned i=0;i<2;i++) {
+        uint64_t offset=(half-window)/2;
+        offset&=~(uint64_t)(MD_CHURN_PAGE-1);
+        offset+=i*half;
+        plan[i].base=base+offset;plan[i].bytes=window;
+        uint64_t relative=plan[i].base-view_base;
+        plan[i].band=relative/MD_CHURN_STREAM_BAND;
+        if(window>MD_CHURN_STREAM_BAND-relative%MD_CHURN_STREAM_BAND)return 0;
+    }
+    MD_CHURN_ADD(interior_plans,1);MD_CHURN_ADD(interior_selected,2*window);
+    return 2;
 }
 
 static size_t __attribute__((noinline)) md_churn_select(uintptr_t owner,uint64_t lease,uint64_t generation,
@@ -208,7 +252,7 @@ static int md_churn_can_admit(const struct md_churn_view *v, uint64_t available,
 {
     uint64_t held = MD_CHURN_GET(held), next;
     if (!v || v->charged || held>MD_CHURN_CAP || !md_churn_hot(v) || v->bytes > MD_CHURN_CAP - held) return 0;
-    if(v->direct && md_churn_room(v->owner,v->lease,v->generation,v->streaming,v->band,NULL)<v->bytes) return 0;
+    if(v->direct && md_churn_room_limit(v->owner,v->lease,v->generation,v->streaming,v->band,v->bulk,NULL)<v->bytes) return 0;
     next = held + v->bytes;
     if (!floor || floor > UINT64_MAX / 2 || next > UINT64_MAX - 2 * floor || available < 2 * floor + next) {
         MD_CHURN_ADD(pressure_denied,1); return 0;
@@ -225,6 +269,7 @@ static int md_churn_admit(struct md_churn_view *v,uint64_t available,uint64_t fl
     if(v->direct) {
         if(v->streaming) { MD_CHURN_ADD(stream_held,v->bytes);MD_CHURN_ADD(stream_bypasses,1);MD_CHURN_ADD(stream_bytes,v->bytes); }
         else MD_CHURN_ADD(general_held,v->bytes);
+        if(v->bulk) {MD_CHURN_ADD(interior_grants,1);MD_CHURN_ADD(interior_bytes,v->bytes);}
     }
     if (next > MD_CHURN_GET(peak)) __atomic_store_n(&md_churn_stats.peak,next,__ATOMIC_RELAXED);
     return 1;

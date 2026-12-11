@@ -24687,6 +24687,12 @@ void ios_swap_stats_line( void )
         (unsigned long long)MD_CHURN_GET(stream_denied),(unsigned long long)MD_CHURN_GET(view_denied),
         (unsigned long long)MD_CHURN_GET(band_denied),(unsigned long long)MD_CHURN_GET(direct_aborted),
         (unsigned long long)MD_CHURN_GET(distribution_clips),(unsigned long long)MD_CHURN_GET(admission_map_failures));
+    dprintf(2,"[swap-interior-v1] policy=interior-borrow-v1 request-min=%llu view-cap=%llu plans=%llu selected=%llu grants=%llu bytes=%llu reuses=%llu held=%llu peak=%llu scope=logical-commitments physical-freed=unmeasured\n",
+        (unsigned long long)MD_CHURN_BULK_MIN,(unsigned long long)MD_CHURN_BULK_VIEW_CAP,
+        (unsigned long long)MD_CHURN_GET(interior_plans),(unsigned long long)MD_CHURN_GET(interior_selected),
+        (unsigned long long)MD_CHURN_GET(interior_grants),(unsigned long long)MD_CHURN_GET(interior_bytes),
+        (unsigned long long)MD_CHURN_GET(interior_reuses),(unsigned long long)MD_CHURN_GET(held),
+        (unsigned long long)MD_CHURN_GET(peak));
     ios_swap_fresh_stats_line();
     /* ml1221: the census (bytes by reason) with every stats line, ~10 s, not only
      * after its own 30 s: Ori and the Will of the Wisps was jetsammed at 26 s and never printed one. */
@@ -24796,6 +24802,56 @@ static int __attribute__((noinline)) ios_churn_recommit_zero(uintptr_t owner, ui
     return reused;
 }
 
+/* Called only inside the fully validated fresh private-data branch, under
+ * virtual_mutex. Both planned windows are wholly inside the pre-mutation
+ * freshness interval. Failed optional backing preserves the guest commit. */
+static int __attribute__((noinline)) ios_churn_interior_commit(void *base,size_t size,unsigned vprot,
+    struct file_view *view,uintptr_t owner,uint64_t lease)
+{
+    extern int madeira_private_commit_budget(uint64_t *,uint64_t *) __attribute__((weak));
+    struct md_churn_interior plan[2];unsigned count,done[2]={0,0};
+    count=md_churn_interior_plan((uintptr_t)view->base,view->size,(uintptr_t)base,size,plan);
+    if(!count)return 0;
+    for(unsigned i=0;i<count;i++) {
+        struct md_churn_view *v=NULL;
+        int retained=!!md_churn_retained_zero(owner,lease,view->ios_evidence_id,plan[i].base,plan[i].bytes);
+        if(!retained) {
+            if(md_churn_room_limit(owner,lease,view->ios_evidence_id,1,plan[i].band,1,NULL)<plan[i].bytes)continue;
+            v=md_churn_begin(owner,lease,view->ios_evidence_id,plan[i].base,plan[i].bytes,ios_swap_now_ns(),1);
+            if(!v)continue;
+            v->streaming=1;v->bulk=1;v->band=plan[i].band;
+        }
+        if(madeira_private_commit_budget && (retained || md_churn_needs_budget(v))) {
+            uint64_t available=0,floor=0,t0=ios_swap_now_ns();
+            int valid=madeira_private_commit_budget(&available,&floor);
+            MD_CHURN_ADD(queries,1);MD_CHURN_ADD(query_ns,ios_swap_now_ns()-t0);
+            if(!valid)MD_CHURN_ADD(budget_unavailable,1);
+            if(valid && retained && ios_churn_recommit_zero(owner,lease,view->ios_evidence_id,
+                (void *)plan[i].base,plan[i].bytes,vprot,available,floor)) {
+                done[i]=1;MD_CHURN_ADD(interior_reuses,1);
+            } else if(valid && !retained && md_churn_can_admit(v,available,floor)) {
+                void *zero=anon_mmap_fixed((void *)plan[i].base,plan[i].bytes,get_unix_prot(vprot|VPROT_COMMITTED),0);
+                int saved=errno;
+                if(zero==(void *)plan[i].base && zero!=MAP_FAILED && md_churn_admit(v,available,floor))done[i]=1;
+                if(zero!=(void *)plan[i].base || zero==MAP_FAILED)MD_CHURN_ADD(admission_map_failures,1);
+                errno=saved;
+            }
+        } else if(!madeira_private_commit_budget)MD_CHURN_ADD(budget_unavailable,1);
+        if(v && !v->charged)md_churn_abort_direct(v);
+    }
+    /* Coalesce refused windows into their surrounding file range. No file
+     * offset is allocated over a successful anonymous window. Native mapping
+     * failures remain optional and never forge a successful guest allocation. */
+    uintptr_t cursor=(uintptr_t)base,end=cursor+size;
+    for(unsigned i=0;i<count;i++)if(done[i]) {
+        if(plan[i].base>cursor)ios_swap_note(ios_swap_map((void *)cursor,plan[i].base-cursor,
+            get_unix_prot(vprot|VPROT_COMMITTED)),plan[i].base-cursor);
+        ios_swap_note(IOS_SW_CHURN,plan[i].bytes);cursor=plan[i].base+plan[i].bytes;
+    }
+    if(cursor<end)ios_swap_note(ios_swap_map((void *)cursor,end-cursor,get_unix_prot(vprot|VPROT_COMMITTED)),end-cursor);
+    return 1;
+}
+
 enum ios_swap_fresh_commit { IOS_SWAP_NOT_FRESH, IOS_SWAP_FRESH_VIEW, IOS_SWAP_FRESH_SUBCOMMIT };
 static void ios_swap_commit( void *base, size_t size, unsigned int vprot, struct file_view *view,
                              enum ios_swap_fresh_commit fresh )
@@ -24810,8 +24866,9 @@ static void ios_swap_commit( void *base, size_t size, unsigned int vprot, struct
     why = ios_swap_why( base, size, vprot, view );
     /* Freshness is established BEFORE set_protection by the commit caller,
      * not inferred from protection flags (get_vprot_flags omits COMMITTED).
-     * Keep only a bounded host-aligned prefix anonymous; the remaining fresh
-     * bytes take exactly the ordinary file path. No live bytes are migrated. */
+     * Small requests retain the bounded prefix path; eligible large direct
+     * requests may use two bounded interior windows. All remaining fresh
+     * bytes take the ordinary file path. No live bytes are migrated. */
     if (why == IOS_SW_BACKED && ios_swap_wide && host_page_size == MD_CHURN_PAGE &&
         (fresh == IOS_SWAP_FRESH_VIEW || fresh == IOS_SWAP_FRESH_SUBCOMMIT) &&
         (fresh != IOS_SWAP_FRESH_VIEW || (view->base == base && view->size == size && size <= MD_CHURN_MAX)) &&
@@ -24867,6 +24924,7 @@ static void ios_swap_commit( void *base, size_t size, unsigned int vprot, struct
             }
             else
             {
+                if(fresh==IOS_SWAP_FRESH_SUBCOMMIT && ios_churn_interior_commit(base,size,vprot,view,owner,lease))return;
                 unsigned streaming;uint64_t band;
                 size_t candidate=md_churn_select(owner,lease,view->ios_evidence_id,(uintptr_t)view->base,
                     view->size,(uintptr_t)base,size,fresh == IOS_SWAP_FRESH_SUBCOMMIT,&streaming,&band);

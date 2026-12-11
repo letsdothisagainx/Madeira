@@ -55,7 +55,8 @@ def mach_retry_contract(data, symbols, functions):
 
 def retained_zero_contract(data, symbols, functions):
     for marker in (b'[swap-retained-zero-v1]', b'policy=retained-zero-v1', b'cs2-retained-zero-recommit-v1',
-                   b'cs2-retained-zero-union-v1',b'coverage=live-zero-union-v1',b'cs2-reservation-fair-v1',b'[swap-distribution-v1]'):
+                   b'cs2-retained-zero-union-v1',b'coverage=live-zero-union-v1',b'cs2-reservation-fair-v1',b'[swap-distribution-v1]',
+                   b'cs2-interior-borrow-v1',b'[swap-interior-v1]'):
         if marker not in data:
             raise ValueError('retained zero recommit policy missing: '+marker.decode())
     for producer in ('_ios_churn_decommit_zero','_ios_churn_recommit_zero','_md_churn_reuse_zero','_madeira_private_commit_budget','_md_churn_coverage','_md_churn_select','_md_churn_abort_direct'):
@@ -91,7 +92,18 @@ def retained_zero_contract(data, symbols, functions):
     abort=[name for name,calls in functions.items() if name=='_ios_swap_commit' and any(t=='_md_churn_abort_direct' for _,t in calls)]
     admission_zero=[target for _,target in functions.get('_ios_swap_commit',[]) if 'mmap' in target]
     if not select or not abort or not admission_zero:raise ValueError('compiled distribution selector/zero producer/rollback is not reached by actual commit caller')
+    interior='_ios_churn_interior_commit';planner='_md_churn_interior_plan'
+    for provider in (interior,planner):
+        if provider not in functions:raise ValueError('interior provider is not executable text: '+provider)
+        if not any(name==provider and kind & 0xe==0xe and not kind & 0xe0 and section and address for name,kind,section,address in symbols):
+            raise ValueError('interior provider is not defined: '+provider)
+    if not any(t==interior for _,t in functions.get('_ios_swap_commit',[])):raise ValueError('actual commit does not reach interior producer')
+    calls=functions[interior];targets=[t for _,t in calls]
+    fresh_interior=[t for t in targets if 'mmap' in t]
+    if planner not in targets or '_md_churn_abort_direct' not in targets or not fresh_interior:
+        raise ValueError('interior producer lacks planner, native zero producer or rollback')
     return dict(distribution='reservation-fair-v1',selectionCallers=select,abortCallers=abort,freshAdmissionProducer=admission_zero,
+                interiorPolicy='interior-borrow-v1',interiorCallers=['_ios_swap_commit'],interiorPlanner=planner,interiorFreshProducer=fresh_interior,
                 policy='retained-zero-v1',coverage='live-zero-union-v1',coveragePaths=paths,
                 decommitCallers=decommit,recommitCallers=recommit,nativeProducer=native,recommitFreshProducer=fresh,recommitBudgetChecked=budget)
 

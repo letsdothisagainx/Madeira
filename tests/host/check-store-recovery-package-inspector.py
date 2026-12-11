@@ -186,21 +186,23 @@ assert report['machCallers']==['_ios_mach_exception_thread'] and report['posixCa
 print('PASS compiled retry caller contract preserves Mach-server inlining and cold POSIX fragments')
 
 # Metadata-only call graph fixtures for the actual newly required native path.
-zero_data=b'[swap-retained-zero-v1] policy=retained-zero-v1 cs2-retained-zero-recommit-v1 cs2-retained-zero-union-v1 coverage=live-zero-union-v1 cs2-reservation-fair-v1 [swap-distribution-v1]'
-zero_symbols=[(name,0xe,1,0x1000+i*16) for i,name in enumerate(('_ios_churn_decommit_zero','_ios_churn_recommit_zero','_md_churn_reuse_zero','_madeira_private_commit_budget','_md_churn_coverage','_md_churn_select','_md_churn_abort_direct'))]
+zero_data=b'[swap-retained-zero-v1] policy=retained-zero-v1 cs2-retained-zero-recommit-v1 cs2-retained-zero-union-v1 coverage=live-zero-union-v1 cs2-reservation-fair-v1 [swap-distribution-v1] cs2-interior-borrow-v1 [swap-interior-v1]'
+zero_symbols=[(name,0xe,1,0x1000+i*16) for i,name in enumerate(('_ios_churn_decommit_zero','_ios_churn_recommit_zero','_md_churn_reuse_zero','_madeira_private_commit_budget','_md_churn_coverage','_md_churn_select','_md_churn_abort_direct','_ios_churn_interior_commit','_md_churn_interior_plan'))]
 zero_calls={'_decommit_pages_evidence_impl':[(0x2000,'_ios_churn_decommit_zero')],
-            '_ios_swap_commit':[(0x3000,'_ios_churn_recommit_zero'),(0x3010,'_md_churn_select'),(0x3020,'_md_churn_abort_direct'),(0x3030,'_anon_mmap_fixed')],
+            '_ios_swap_commit':[(0x3000,'_ios_churn_recommit_zero'),(0x3010,'_md_churn_select'),(0x3020,'_md_churn_abort_direct'),(0x3030,'_anon_mmap_fixed'),(0x3040,'_ios_churn_interior_commit')],
             '_ios_churn_recommit_zero':[(0x3100,'_md_churn_reuse_zero'),(0x3200,'_anon_mmap_fixed')],
             '_ios_churn_decommit_zero':[(0x4000,'_anon_mmap_fixed')],
             '_md_churn_reuse_zero':[(0x5000,'_md_churn_coverage')],
-            '_md_churn_coverage':[],'_md_churn_select':[],'_md_churn_abort_direct':[]}
+            '_md_churn_coverage':[],'_md_churn_select':[],'_md_churn_abort_direct':[],
+            '_ios_churn_interior_commit':[(0x6000,'_md_churn_interior_plan'),(0x6010,'_md_churn_abort_direct'),(0x6020,'_mmap')],
+            '_md_churn_interior_plan':[]}
 assert module.retained_zero_contract(zero_data,zero_symbols,zero_calls)['policy']=='retained-zero-v1'
 # A marker and quota calls without the new fresh-zero producer are insufficient.
 no_admission_zero=dict(zero_calls);no_admission_zero['_ios_swap_commit']=[(p,t) for p,t in zero_calls['_ios_swap_commit'] if 'mmap' not in t]
 try:module.retained_zero_contract(zero_data,zero_symbols,no_admission_zero)
 except ValueError:pass
 else:raise AssertionError('new distribution without a fresh admission producer accepted')
-for missing in ('_md_churn_coverage','_md_churn_reuse_zero','_md_churn_select','_md_churn_abort_direct'):
+for missing in ('_md_churn_coverage','_md_churn_reuse_zero','_md_churn_select','_md_churn_abort_direct','_ios_churn_interior_commit','_md_churn_interior_plan'):
     calls={k:[(pc,t) for pc,t in rows if t!=missing] for k,rows in zero_calls.items()}
     try:module.retained_zero_contract(zero_data,zero_symbols,calls)
     except ValueError:pass

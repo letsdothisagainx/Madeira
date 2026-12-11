@@ -95,7 +95,7 @@ static NTSTATUS set_protection(struct file_view*v,void*b,size_t n,ULONG p){
 '''
 enum=source[source.index('enum ios_swap_fresh_commit {'):source.index('static void ios_swap_commit(')]
 mixed=source[source.index('/* mixed-fresh core begin:'):source.index('/* mixed-fresh core end */')]
-common=pre+decoder+protection+enum+function('static int __attribute__((noinline)) ios_churn_recommit_zero(')+function('static int ios_swap_why(')+'\n'
+common=pre+decoder+protection+enum+function('static int __attribute__((noinline)) ios_churn_recommit_zero(')+function('static int ios_swap_why(')+'\n#ifdef MD_CHURN_BULK_MIN\n'+function('static int __attribute__((noinline)) ios_churn_interior_commit(')+'\n#endif\n'
 caller=function('static NTSTATUS ios_commit_existing_view(')
 unmap_adapters=r'''
 typedef uintptr_t UINT_PTR;

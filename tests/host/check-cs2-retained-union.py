@@ -11,7 +11,7 @@ n={'__file__':str(base)}
 exec(compile(base.read_text().split("with tempfile.TemporaryDirectory(prefix='madeira-retained-zero-')")[0],str(base),'exec'),n)
 frozen=root/'tests/fixtures/cs2-retained-union-9435b860.h'
 assert hashlib.sha256(frozen.read_bytes()).hexdigest()=='16485cbd109757aed99d0d4be793d10b579c97e9f752034a5ad58b09b0c51262'
-common=n['common']+n['function']('static int __attribute__((noinline)) ios_churn_recommit_zero(')+n['function']('static void ios_swap_commit(')+n['ns']['mixed']+n['ns']['caller']+n['function']('static void *__attribute__((noinline)) ios_churn_decommit_zero(')+n['setup']
+common=n['common']+n['function']('static int __attribute__((noinline)) ios_churn_recommit_zero(')+'\n#ifdef MD_CHURN_BULK_MIN\n'+n['function']('static int __attribute__((noinline)) ios_churn_interior_commit(')+'\n#endif\n'+n['function']('static void ios_swap_commit(')+n['ns']['mixed']+n['ns']['caller']+n['function']('static void *__attribute__((noinline)) ios_churn_decommit_zero(')+n['setup']
 # Unlike metadata-only callers, real mmap must receive the production native
 # protection translation, not the guest COMMITTED bit in an adapter value.
 common=common.replace('static int get_unix_prot(unsigned p){last_flags=p;return p;}',

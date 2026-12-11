@@ -230,7 +230,7 @@ with tempfile.TemporaryDirectory(prefix='madeira-retained-zero-') as tmp:
     p=Path(tmp);(p/'provider.c').write_text(provider)
     for label in ('baseline','candidate'):
         prefix=common
-        body=base_commit.read_text() if label=='baseline' else function('static int __attribute__((noinline)) ios_churn_recommit_zero(')+function('static void ios_swap_commit(')
+        body=base_commit.read_text() if label=='baseline' else function('static int __attribute__((noinline)) ios_churn_recommit_zero(')+function('static int __attribute__((noinline)) ios_churn_interior_commit(')+function('static void ios_swap_commit(')
         if label=='baseline':prefix=prefix.replace('#include "cs2_churn_backing.h"','#include "'+str(base_header)+'"')
         code=prefix+darwin+body+ns['mixed']+ns['caller']+(function('static void *__attribute__((noinline)) ios_churn_decommit_zero(') if label!='baseline' else '')+setup+witness
         path=p/(label+'.c');path.write_text(code.replace('host_page_size','fixture_host_page_size'))
