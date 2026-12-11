@@ -3,19 +3,21 @@ on:
   workflow_dispatch:
   push:
     branches: [codex/cs2-live-memory-upload-reuse-20261116]
-    paths: [.github/workflows/private-pager-pressure.yml, tests/host/check-private-pager-pressure.py]
+    paths: [.github/workflows/private-pager-pressure.yml, tests/host/check-private-pager-pressure.py, tests/host/check-cs2-large-coverage.py]
 permissions:
   contents: read
 jobs:
   darwin-pager:
     runs-on: xcode-27
-    timeout-minutes: 12
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
       - name: Real production map/zero/advice producers under bounded normal dirty turnover
         run: python3 tests/host/check-private-pager-pressure.py --require-darwin --output private-pager-pressure
       - name: Separately labelled live dirty-page writeback control
         run: python3 tests/host/check-private-pager-pressure.py --require-darwin --writeback-control --output private-pager-pressure/writeback-control
+      - name: Installed Source01 versus reservation coverage with real three-minute retention
+        run: python3 tests/host/check-cs2-large-coverage.py --require-darwin --hold-seconds 180 --output private-pager-pressure/large-reservations
       - uses: actions/upload-artifact@v4
         if: always()
         with:

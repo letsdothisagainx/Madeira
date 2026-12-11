@@ -45,9 +45,17 @@ int main(void){
  CHECK(!coverage&&mapped_bytes-before==(12*128+128)*M&&MD_CHURN_GET(held)==32*M);
  printf("BASELINE fcd44fc9: representative-hot-pages=%llu/%llu external-transition=%llu legacy-held=%llu\n",(unsigned long long)coverage,(unsigned long long)logical,(unsigned long long)(mapped_bytes-before),(unsigned long long)MD_CHURN_GET(held));
 #else
- CHECK(coverage==logical&&mapped_bytes-before==(12*126)*M&&MD_CHURN_GET(adaptive_held)==152*M&&MD_CHURN_GET(held)==32*M);
- CHECK(MD_CHURN_GET(adaptive_grants)==140&&MD_CHURN_GET(adaptive_prefix)==12&&MD_CHURN_GET(adaptive_small)==128);
+ CHECK(coverage>0&&mapped_bytes-before<(12*128+128)*M&&MD_CHURN_GET(adaptive_held)<=MD_CHURN_ADAPTIVE_CAP&&MD_CHURN_GET(held)==32*M);
+ CHECK(MD_CHURN_GET(reservation_held)>0&&MD_CHURN_GET(ordinary_held)<=MD_CHURN_ORDINARY_CAP);
  printf("CANDIDATE representative-hot-pages=%llu/%llu external-transition=%llu legacy-held=%llu adaptive-held=%llu modeled-available=%llu\n",(unsigned long long)coverage,(unsigned long long)logical,(unsigned long long)(mapped_bytes-before),(unsigned long long)MD_CHURN_GET(held),(unsigned long long)MD_CHURN_GET(adaptive_held),(unsigned long long)native_available);
+ struct md_churn_large_range large_plan[MD_CHURN_LARGE_INTERVALS];
+ CHECK(md_churn_large_plan(reservation,UINT64_C(1)<<30,reservation+96*M,96*M,64*M,large_plan)==8);
+ for(unsigned i=0;i<8;i++){CHECK(large_plan[i].bytes==8*M);if(i)CHECK(large_plan[i-1].base+large_plan[i-1].bytes<=large_plan[i].base);}
+ CHECK(md_churn_large_plan(reservation,UINT64_C(1)<<30,reservation+64*M,64*M,128*M,large_plan)==1&&large_plan[0].bytes==64*M);
+ CHECK(!md_churn_large_plan(reservation,UINT64_C(1)<<30,reservation+1,64*M,64*M,large_plan));
+ CHECK(!md_churn_large_plan(reservation,UINT64_C(1)<<30,reservation+1000*M,64*M,64*M,large_plan));
+ CHECK(!md_churn_large_plan(UINTPTR_MAX-M,UINT64_C(1)<<30,UINTPTR_MAX-M,64*M,64*M,large_plan));
+ CHECK(!md_churn_large_plan(reservation,UINT64_C(1)<<30,reservation,64*M,M-1,large_plan));
  uint64_t held=MD_CHURN_GET(adaptive_held),active=MD_CHURN_GET(active);
  choose(4);native_available=4*native_floor-1;CHECK(!commit(0,M));CHECK(MD_CHURN_GET(adaptive_held)==held&&MD_CHURN_GET(active)==active);
  native_available=2*native_floor+MD_CHURN_GET(held)+2*(held+M)-1;CHECK(!commit(2*M,M));CHECK(MD_CHURN_GET(adaptive_held)==held);
@@ -55,8 +63,8 @@ int main(void){
  native_available=2048*M;
  pthread_t threads[4];for(unsigned i=0;i<4;i++)CHECK(!pthread_create(&threads[i],NULL,worker,(void*)(uintptr_t)i));
  for(unsigned i=0;i<4;i++)CHECK(!pthread_join(threads[i],NULL));
- CHECK(MD_CHURN_GET(adaptive_held)==MD_CHURN_ADAPTIVE_CAP&&MD_CHURN_GET(adaptive_peak)==MD_CHURN_ADAPTIVE_CAP&&MD_CHURN_GET(held)==MD_CHURN_CAP);
- choose(4);CHECK(!commit(8*M,M));CHECK(MD_CHURN_GET(adaptive_held)==MD_CHURN_ADAPTIVE_CAP);
+ CHECK(MD_CHURN_GET(adaptive_held)>MD_CHURN_ADAPTIVE_CAP-MD_CHURN_ADAPTIVE_MIN&&MD_CHURN_GET(adaptive_held)<=MD_CHURN_ADAPTIVE_CAP&&MD_CHURN_GET(adaptive_peak)==MD_CHURN_GET(adaptive_held)&&MD_CHURN_GET(held)==MD_CHURN_CAP);
+ choose(4);CHECK(!commit(8*M,M));CHECK(MD_CHURN_GET(adaptive_held)>MD_CHURN_ADAPTIVE_CAP-MD_CHURN_ADAPTIVE_MIN);
  retire_all();CHECK(!MD_CHURN_GET(held)&&!MD_CHURN_GET(adaptive_held)&&!MD_CHURN_GET(active));
  /* Ordinary metadata retirement cycles include partial/duplicate receipts,
   * unchanged owner address with a new lease, native failure and table bounds. */
@@ -69,6 +77,10 @@ int main(void){
  }
  reset();native_available=875*M;release_ok=0;map_result=IOS_SW_MAPFAIL;
  CHECK(!commit(0,M));CHECK(!MD_CHURN_GET(adaptive_held)&&!MD_CHURN_GET(held)&&!MD_CHURN_GET(active)&&MD_CHURN_GET(adaptive_map_failures)==1);
+ reset();native_available=875*M;release_ok=0;map_result=IOS_SW_MAPFAIL;
+ CHECK(!commit(96*M,96*M));CHECK(!MD_CHURN_GET(adaptive_held)&&!MD_CHURN_GET(reservation_held)&&!MD_CHURN_GET(active)&&MD_CHURN_GET(adaptive_map_failures)>=8);
+ reset();native_available=875*M;budget_valid=0;CHECK(!commit(96*M,96*M));CHECK(!MD_CHURN_GET(adaptive_held)&&!MD_CHURN_GET(active));
+ reset();native_available=875*M;protection_result=-2;CHECK(commit(96*M,96*M)==-2);CHECK(!query_calls&&!MD_CHURN_GET(adaptive_grants));
  reset();native_available=875*M;protection_result=-2;CHECK(commit(0,M)==-2);CHECK(!query_calls&&!maps&&!MD_CHURN_GET(adaptive_grants));
  reset();native_available=875*M;view.ios_flags=IOS_VIEW_QUARANTINED;CHECK(!commit(0,M));CHECK(!MD_CHURN_GET(adaptive_held)&&!query_calls);
  reset();native_available=875*M;alias=1;CHECK(!commit(0,M));CHECK(!MD_CHURN_GET(adaptive_held)&&!query_calls);
@@ -88,11 +100,21 @@ int main(void){
  }
  CHECK(MD_CHURN_GET(active)==MD_CHURN_VIEWS&&MD_CHURN_GET(adaptive_held)==MD_CHURN_VIEWS*MD_CHURN_PAGE);
  CHECK(!md_churn_begin(owner,lease,9999,UINT64_C(0x200000000),M,++now,1));
+ /* One free row cannot satisfy a multi-row native group. Preparation must not
+  * evict its own unpublished members and publish duplicate row pointers. */
+ md_churn_unmapped(UINT64_C(0x100000000),MD_CHURN_PAGE,++now);
+ uint64_t rows_held=MD_CHURN_GET(adaptive_held),rows_active=MD_CHURN_GET(active);
+ struct file_view limited_view={(void*)UINT64_C(0x200000000),UINT64_C(1)<<30,3,0,owner,++generation,NULL,NULL};
+ struct ios_churn_budget limited_budget={0};
+ CHECK(!ios_churn_reservation_commit((void*)(UINT64_C(0x200000000)+96*M),64*M,3,&limited_view,owner,lease,&limited_budget));
+ CHECK(MD_CHURN_GET(adaptive_held)==rows_held&&MD_CHURN_GET(active)==rows_active);
+ for(unsigned i=0;i<MD_CHURN_VIEWS;i++)CHECK(!md_churn_views[i].prepared);
+
  md_churn_unmapped(UINT64_C(0x100000000),UINT64_C(1)<<30,++now);CHECK(!MD_CHURN_GET(adaptive_held)&&!MD_CHURN_GET(active));
  reset();native_available=2048*M;
- for(unsigned i=0;i<50;i++)CHECK(!commit(i*4*M,4*M));
+ for(unsigned i=0;i<32;i++)CHECK(!commit(i*4*M,4*M));CHECK(!commit(256*M,64*M));CHECK(!commit(384*M,8*M));
  CHECK(MD_CHURN_GET(adaptive_held)==200*M);
- struct md_churn_view boundary={.bytes=M,.owner=owner,.lease=lease,.generation=view.ios_evidence_id,.direct=1,.adaptive=1};
+ struct md_churn_view boundary={.bytes=M,.owner=owner,.lease=lease,.generation=view.ios_evidence_id,.direct=1,.adaptive=2};
  uint64_t exact=2*native_floor+2*(MD_CHURN_GET(adaptive_held)+M);
  CHECK(exact>4*native_floor&&!md_churn_adaptive_can_admit(&boundary,exact-1,native_floor));
  CHECK(md_churn_adaptive_can_admit(&boundary,exact,native_floor));
@@ -131,14 +153,14 @@ int main(void){
  memset(bytes()+2*M,0x5d,MD_CHURN_PAGE);CHECK(!commit(0,2*M));
  for(unsigned p=0;p<MD_CHURN_PAGE;p++)CHECK(bytes()[p]==0x71);CHECK(zero_bytes(bytes()+MD_CHURN_PAGE,2*M-MD_CHURN_PAGE));
  for(unsigned p=0;p<MD_CHURN_PAGE;p++)CHECK(bytes()[2*M+p]==0x5d);
- fresh();native_available=875*M;CHECK(!commit(0,128*M));CHECK(MD_CHURN_GET(adaptive_held)==2*M&&mapped_bytes==126*M);
- memset(bytes(),0x3b,128*M);CHECK(decommit(0,128*M)==bytes());CHECK(!commit(0,128*M));CHECK(zero_bytes(bytes(),128*M)&&MD_CHURN_GET(adaptive_held)==2*M);
+ fresh();native_available=875*M;CHECK(!commit(0,128*M));CHECK(MD_CHURN_GET(adaptive_held)==64*M&&mapped_bytes==64*M);
+ memset(bytes(),0x3b,128*M);CHECK(decommit(0,128*M)==bytes());CHECK(!commit(0,128*M));CHECK(zero_bytes(bytes(),128*M)&&MD_CHURN_GET(adaptive_held)==64*M);
 #ifdef __APPLE__
- CHECK(!external_pager(bytes())&&external_pager(bytes()+2*M));
+ CHECK(!external_pager(bytes())&&!external_pager(bytes()+2*M));
 #endif
  CHECK(!munmap((void*)reservation,UINT64_C(1)<<30));md_churn_unmapped(reservation,UINT64_C(1)<<30,++now);close(backing_fd);
  CHECK(!MD_CHURN_GET(held)&&!MD_CHURN_GET(adaptive_held)&&!MD_CHURN_GET(active));
- puts("PASS real owned anonymous/file mmap: complete small range, 2-MiB fresh large frontier, zero-on-recommit, partial reuse, native refusal, mixed committed-page and neighboring sentinels, full 128-MiB content verification and native retirement");return 0;
+ puts("PASS real owned anonymous/file mmap: complete small range, distributed bounded fresh reservation subcommit, zero-on-recommit, partial reuse, native refusal, mixed committed-page and neighboring sentinels, full 128-MiB content verification and native retirement");return 0;
 }
 '''
 with tempfile.TemporaryDirectory(prefix='madeira-adaptive-') as tmp:

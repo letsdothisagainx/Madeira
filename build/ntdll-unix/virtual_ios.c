@@ -24699,6 +24699,14 @@ void ios_swap_stats_line( void )
         (unsigned long long)MD_CHURN_GET(adaptive_bytes),(unsigned long long)MD_CHURN_GET(adaptive_small),
         (unsigned long long)MD_CHURN_GET(adaptive_prefix),(unsigned long long)MD_CHURN_GET(adaptive_pressure_denied),
         (unsigned long long)MD_CHURN_GET(adaptive_cap_denied),(unsigned long long)MD_CHURN_GET(adaptive_map_failures));
+    dprintf(2,"[swap-large-v1] policy=reservation-coverage-v1 ordinary-cap=%llu view-cap=%llu large-cap=%llu request-cap=%llu ordinary-held=%llu reservation-held=%llu plans=%llu selected=%llu maps=%llu bytes=%llu full=%llu partial=%llu reuses=%llu reuse-bytes=%llu scope=logical-commitments physical-freed=unmeasured\n",
+        (unsigned long long)MD_CHURN_ORDINARY_CAP,(unsigned long long)MD_CHURN_RESERVATION_CAP,
+        (unsigned long long)MD_CHURN_LARGE_CAP,(unsigned long long)MD_CHURN_REQUEST_CAP,
+        (unsigned long long)MD_CHURN_GET(ordinary_held),(unsigned long long)MD_CHURN_GET(reservation_held),
+        (unsigned long long)MD_CHURN_GET(reservation_plans),(unsigned long long)MD_CHURN_GET(reservation_selected),
+        (unsigned long long)MD_CHURN_GET(reservation_maps),(unsigned long long)MD_CHURN_GET(reservation_bytes),
+        (unsigned long long)MD_CHURN_GET(reservation_full),(unsigned long long)MD_CHURN_GET(reservation_partial),
+        (unsigned long long)MD_CHURN_GET(reservation_reuses),(unsigned long long)MD_CHURN_GET(reservation_reuse_bytes));
     ios_swap_fresh_stats_line();
     /* ml1221: the census (bytes by reason) with every stats line, ~10 s, not only
      * after its own 30 s: Ori and the Will of the Wisps was jetsammed at 26 s and never printed one. */
@@ -24877,6 +24885,80 @@ static int ios_churn_budget_query(struct ios_churn_budget *budget)
     return budget->valid;
 }
 
+/* The caller has already validated freshness and lifetime under virtual_mutex.
+ * Prepare bounded accounting rows before changing a mapping. One contiguous
+ * native operation can then publish many <=4-MiB rows without a partial-charge
+ * failure. Partial coverage uses <=8 request-local intervals; refused intervals
+ * remain ordinary file backing and never change guest commit status. */
+static int __attribute__((noinline)) ios_churn_reservation_commit(void *base,size_t size,unsigned vprot,
+    struct file_view *view,uintptr_t owner,uint64_t lease,struct ios_churn_budget *budget)
+{
+    struct md_churn_large_range plan[MD_CHURN_LARGE_INTERVALS];
+    unsigned done[MD_CHURN_LARGE_INTERVALS]={0},count,completed=0;
+    uint64_t selected=0;
+    if(!ios_churn_budget_query(budget))return 0;
+    if(md_churn_reservation_zero(owner,lease,view->ios_evidence_id,(uintptr_t)base,size)) {
+        if(ios_churn_recommit_zero(owner,lease,view->ios_evidence_id,base,size,vprot,budget->available,budget->floor)) {
+            MD_CHURN_ADD(reservation_reuses,1);MD_CHURN_ADD(reservation_reuse_bytes,size);ios_swap_note(IOS_SW_CHURN,size);return 1;
+        }
+        return -1;
+    }
+    uint64_t room=md_churn_adaptive_room(owner,lease,view->ios_evidence_id,2,budget->available,budget->floor);
+    count=md_churn_large_ready_plan(owner,lease,view->ios_evidence_id,(uintptr_t)base,size,plan);
+    if(!count)count=md_churn_large_plan((uintptr_t)view->base,view->size,(uintptr_t)base,size,room,plan);
+    if(!count)return 0;
+    MD_CHURN_ADD(reservation_plans,1);
+    for(unsigned i=0;i<count;i++)selected+=plan[i].bytes;
+    MD_CHURN_ADD(reservation_selected,selected);
+    for(unsigned i=0;i<count;i++) {
+        struct md_churn_view *rows[MD_CHURN_LARGE_RECORDS];unsigned records=0;
+        if(i) {budget->queried=budget->valid=0;budget->available=budget->floor=0;}
+        if(!ios_churn_budget_query(budget))continue;
+        if(md_churn_reservation_zero(owner,lease,view->ios_evidence_id,plan[i].base,plan[i].bytes)) {
+            if(ios_churn_recommit_zero(owner,lease,view->ios_evidence_id,(void*)plan[i].base,plan[i].bytes,vprot,budget->available,budget->floor)) {
+                done[i]=1;completed++;MD_CHURN_ADD(reservation_reuses,1);MD_CHURN_ADD(reservation_reuse_bytes,plan[i].bytes);
+            }
+            continue;
+        }
+        if(plan[i].bytes>md_churn_adaptive_room(owner,lease,view->ios_evidence_id,2,budget->available,budget->floor))continue;
+        uintptr_t cursor=plan[i].base;uint64_t remaining=plan[i].bytes;
+        while(remaining && records<MD_CHURN_LARGE_RECORDS) {
+            uint64_t bytes=remaining>MD_CHURN_MAX ? MD_CHURN_MAX:remaining;
+            if(remaining>MD_CHURN_MAX && remaining-MD_CHURN_MAX<MD_CHURN_ADAPTIVE_MIN)
+                bytes=(remaining/2)&~(uint64_t)(MD_CHURN_PAGE-1);
+            struct md_churn_view *v=md_churn_begin(owner,lease,view->ios_evidence_id,cursor,bytes,ios_swap_now_ns(),1);
+            if(!v)break;
+            /* Unpublished group members cannot be evicted as old learning
+             * observations while the remaining rows are being prepared. */
+            v->adaptive=2;v->bulk=1;v->prepared=1;rows[records++]=v;cursor+=bytes;remaining-=bytes;
+        }
+        if(!remaining) {
+            void *zero=anon_mmap_fixed((void*)plan[i].base,plan[i].bytes,get_unix_prot(vprot|VPROT_COMMITTED),0);
+            int saved=errno;
+            if(zero==(void*)plan[i].base && zero!=MAP_FAILED) {
+                /* The complete group cost, every row and its identity were
+                 * validated before the native map, with no lock release or
+                 * callbacks. Publishing has no new admission/failure step. */
+                for(unsigned r=0;r<records;r++)md_churn_publish_admission(rows[r]);
+                done[i]=1;completed++;MD_CHURN_ADD(reservation_maps,1);MD_CHURN_ADD(reservation_bytes,plan[i].bytes);
+            } else MD_CHURN_ADD(adaptive_map_failures,1);
+            errno=saved;
+        }
+        for(unsigned r=0;r<records;r++)if(!rows[r]->charged)md_churn_abort_direct(rows[r]);
+    }
+    if(!completed)return 0;
+    if(completed==1 && count==1 && plan[0].bytes==size)MD_CHURN_ADD(reservation_full,1);
+    else MD_CHURN_ADD(reservation_partial,1);
+    uintptr_t cursor=(uintptr_t)base,end=cursor+size;
+    for(unsigned i=0;i<count;i++)if(done[i]) {
+        if(plan[i].base>cursor)ios_swap_note(ios_swap_map((void*)cursor,plan[i].base-cursor,
+            get_unix_prot(vprot|VPROT_COMMITTED)),plan[i].base-cursor);
+        ios_swap_note(IOS_SW_CHURN,plan[i].bytes);cursor=plan[i].base+plan[i].bytes;
+    }
+    if(cursor<end)ios_swap_note(ios_swap_map((void*)cursor,end-cursor,get_unix_prot(vprot|VPROT_COMMITTED)),end-cursor);
+    return 1;
+}
+
 /* Fully validated caller only; the pre-mutation plan and virtual_mutex remain
  * authoritative. This does not adopt an existing file extent or live payload.
  * Unknown/busy native budgets and every optional failure keep the old path.
@@ -24885,6 +24967,8 @@ static int ios_churn_budget_query(struct ios_churn_budget *budget)
 static int __attribute__((noinline)) ios_churn_adaptive_commit(void *base,size_t size,unsigned vprot,
     struct file_view *view,uintptr_t owner,uint64_t lease,struct ios_churn_budget *budget)
 {
+    if(view->size>=MD_CHURN_LARGE_VIEW && size>=MD_CHURN_LARGE_MIN && size<view->size)
+        return ios_churn_reservation_commit(base,size,vprot,view,owner,lease,budget);
     uint64_t selected=md_churn_adaptive_size(size),available,floor;
     struct md_churn_view *v,*receipt;
     int done=0,retained;

@@ -56,9 +56,9 @@ int main(void){
  CHECK(covered==4&&mapped_bytes-before==24*M&&MD_CHURN_GET(stream_held)==24*M&&MD_CHURN_GET(held)==32*M);
  CHECK(MD_CHURN_GET(interior_grants)==2&&MD_CHURN_GET(interior_bytes)==8*M);
  printf("CANDIDATE representative-writes=%u/6 file-transition=%llu held=%llu peak=%llu\n",covered,(unsigned long long)(mapped_bytes-before),(unsigned long long)MD_CHURN_GET(held),(unsigned long long)MD_CHURN_GET(peak));
- /* Busy cap, unchanged keys: no query or new rows. Later owner receives real
+ /* Busy legacy cap: the large tier probes and refuses the low budget, with no new rows. Later owner receives real
   * capacity only after an authoritative native retirement, never migration. */
- choose(4);q=query_calls;CHECK(!commit(768*M,32*M)&&query_calls==q);release(768*M,32*M);
+ choose(4);q=query_calls;CHECK(!commit(768*M,32*M)&&query_calls==q+1);release(768*M,32*M);
  choose(0);release(768*M,32*M);CHECK(MD_CHURN_GET(stream_held)==16*M);
  choose(4);CHECK(!commit(768*M,32*M)&&MD_CHURN_GET(stream_held)==24*M);release(768*M,32*M);
  choose(0);
@@ -70,8 +70,8 @@ int main(void){
  release(768*M,32*M);budget_valid=1;
  /* Refused physical sample must not retain either row or charge. */
  native_available=2*native_floor+MD_CHURN_GET(held);q=query_calls;uint64_t active=MD_CHURN_GET(active);
- CHECK(!commit(768*M,32*M)&&query_calls==q+2&&MD_CHURN_GET(active)==active&&MD_CHURN_GET(held)==24*M);release(768*M,32*M);
- native_available=UINT64_C(1024)<<20;budget_valid=0;CHECK(!commit(768*M,32*M)&&MD_CHURN_GET(active)==active);release(768*M,32*M);budget_valid=1;
+ CHECK(!commit(768*M,32*M)&&query_calls==q+3&&MD_CHURN_GET(active)==active&&MD_CHURN_GET(held)==24*M);release(768*M,32*M);
+ native_available=UINT64_C(1024)<<20;budget_valid=0;CHECK(!commit(768*M,32*M)&&MD_CHURN_GET(active)==active);release(768*M,32*M);budget_valid=1;native_available=UINT64_C(512)<<20;
  /* Zero producer refusal and file failure preserve the original commit
   * result, no successful charge, and no unowned tracking row. */
  release_ok=0;map_result=IOS_SW_MAPFAIL;CHECK(!commit(768*M,32*M)&&MD_CHURN_GET(held)==24*M&&MD_CHURN_GET(active)==active);release_ok=1;map_result=IOS_SW_BACKED;release(768*M,32*M);
@@ -89,7 +89,7 @@ int main(void){
 }
 '''
 with tempfile.TemporaryDirectory(prefix='madeira-interior-') as tmp:
- p=Path(tmp);(p/'provider.c').write_text('#include <stdint.h>\nextern uint64_t native_available,native_floor,query_calls;extern int budget_valid;\nint madeira_private_commit_budget(uint64_t*a,uint64_t*f){++query_calls;*a=native_available;*f=native_floor;return budget_valid==2?!!(query_calls&1):budget_valid;}\n')
+ p=Path(tmp);(p/'provider.c').write_text('#include <stdint.h>\nextern uint64_t native_available,native_floor,query_calls;extern int budget_valid;\nint madeira_private_commit_budget(uint64_t*a,uint64_t*f){++query_calls;*a=native_available;*f=native_floor;return budget_valid==2?(query_calls<=2):budget_valid;}\n')
  for label in ('baseline','premature','candidate'):
   c=code+(old_c.read_text() if label=='baseline' else (root/'tests/fixtures/cs2-adaptive-commit-fcd44fc9.c').read_text() if label=='premature' else n['function']('static void ios_swap_commit('))+n['mixed']+n['caller']+n['unmap_adapters']+n['setup']+setup
   if label=='baseline':c=c.replace('#include "cs2_churn_backing.h"','#include "'+str(old_h)+'"')
