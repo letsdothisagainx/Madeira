@@ -24687,7 +24687,7 @@ void ios_swap_stats_line( void )
         (unsigned long long)MD_CHURN_GET(stream_denied),(unsigned long long)MD_CHURN_GET(view_denied),
         (unsigned long long)MD_CHURN_GET(band_denied),(unsigned long long)MD_CHURN_GET(direct_aborted),
         (unsigned long long)MD_CHURN_GET(distribution_clips),(unsigned long long)MD_CHURN_GET(admission_map_failures));
-    dprintf(2,"[swap-interior-v1] policy=interior-borrow-v1 request-min=%llu view-cap=%llu plans=%llu selected=%llu grants=%llu bytes=%llu reuses=%llu held=%llu peak=%llu scope=logical-commitments physical-freed=unmeasured\n",
+    dprintf(2,"[swap-interior-v1] policy=interior-borrow-v1 growth=second-half request-min=%llu view-cap=%llu plans=%llu selected=%llu grants=%llu bytes=%llu reuses=%llu held=%llu peak=%llu scope=logical-commitments physical-freed=unmeasured\n",
         (unsigned long long)MD_CHURN_BULK_MIN,(unsigned long long)MD_CHURN_BULK_VIEW_CAP,
         (unsigned long long)MD_CHURN_GET(interior_plans),(unsigned long long)MD_CHURN_GET(interior_selected),
         (unsigned long long)MD_CHURN_GET(interior_grants),(unsigned long long)MD_CHURN_GET(interior_bytes),

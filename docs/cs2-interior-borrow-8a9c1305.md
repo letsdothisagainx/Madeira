@@ -47,7 +47,7 @@ preserves 35,689 nonfailure results and zero failures; it is retained unchanged.
 ## Functional change
 
 Small/direct and learned-whole behavior is preserved. An eligible actual fresh
-subcommit of at least 8 MiB in the established interior large-view class can
+subcommit of at least 8 MiB in the second half of an established large view can
 borrow unused streaming capacity, up to 12 MiB per view and band. Small requests
 cannot use that enlarged limit. The global streaming cap stays 24 MiB, general
 8 MiB, aggregate 32 MiB; learned whole views still share the aggregate cap.
@@ -73,7 +73,9 @@ mapping; it does not promise fewer syscalls. Existing release receipts and
 bitmap accounting retire exact pages and recover charge only on real native
 removal. Partial readiness and foreign overlap fall back conservatively.
 
-A new low-frequency swap-interior-v1 census reports planned logical coverage,
+Relative position is not proof of write heat, dense commitment or chronological
+growth. An early high-half allocation can still borrow; no universal late-phase
+guarantee is claimed. A new low-frequency swap-interior-v1 census reports planned logical coverage,
 actual grants, reuse and current/peak charge, never physical RAM freed. No live
 recorder rate or ring capacity changes. Native package gates require executable
 planner and producer definitions and their actual commit, mapper and rollback
@@ -84,10 +86,14 @@ call paths; adding strings to an old binary is insufficient.
 The hash-frozen installed header/caller and candidate execute the same actual
 protection decoder, pre-mutation freshness planner and commit caller. Four
 large views first receive mixed 512-KiB commits in multiple bands: 8 MiB general
-and 16 MiB streaming. A later skewed 32-MiB fresh request is wholly file-backed
+and 16 MiB streaming. Four earlier 32-MiB commits remain live in the first half of those reservations.
+A later skewed 32-MiB fresh request in the second half is wholly file-backed
 in the installed implementation. Candidate uses two 4-MiB interior windows:
 file transitions decrease 32→24 MiB and four of six representative store pages
-become anonymous instead of zero of six. This is 66.7% sampled-site coverage,
+become anonymous instead of zero of six. The rejected first candidate lends those 8 MiB to an earlier 32-MiB commit and
+still covers zero later sites. A hash-frozen production header reproduces that
+miss; second-half eligibility preserves the loan for later reservation growth.
+This is 66.7% sampled-site coverage,
 not a measurement of traffic-weighted phone faults or saved RAM. An unknown
 real commit layout may produce different coverage.
 

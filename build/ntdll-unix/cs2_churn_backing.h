@@ -110,6 +110,8 @@ static uint64_t md_churn_room(uintptr_t owner,uint64_t lease,uint64_t generation
 {return md_churn_room_limit(owner,lease,generation,streaming,band,0,denied);}
 
 /* Large fresh requests may borrow otherwise stranded streaming capacity.
+ * Loans start only in the second half of a reservation: earlier bulk commits
+ * keep the small/direct limits instead of exhausting the later-growth loan.
  * Two equal windows are centered in the two halves of the ACTUAL fresh
  * request. No region-query boundary, instruction, address or time is an input.
  * At most 8 MiB/request, 4 MiB/window, 12 MiB/view and 24 MiB streaming overall.
@@ -126,6 +128,7 @@ static unsigned __attribute__((noinline)) md_churn_interior_plan(uintptr_t view_
     if(view_bytes<2*MD_CHURN_STREAM_BAND || bytes<MD_CHURN_BULK_MIN ||
        view_base>UINTPTR_MAX-view_bytes || base<view_base || bytes>view_bytes ||
        base-view_base>view_bytes-bytes || base-view_base<MD_CHURN_STREAM_BAND ||
+       base-view_base<view_bytes/2 ||
        (base&(MD_CHURN_PAGE-1)) || (bytes&(MD_CHURN_PAGE-1)))return 0;
     uint64_t half=(bytes/2)&~(uint64_t)(MD_CHURN_PAGE-1);
     uint64_t window=(bytes/8)&~(uint64_t)(MD_CHURN_PAGE-1);

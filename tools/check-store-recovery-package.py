@@ -56,7 +56,7 @@ def mach_retry_contract(data, symbols, functions):
 def retained_zero_contract(data, symbols, functions):
     for marker in (b'[swap-retained-zero-v1]', b'policy=retained-zero-v1', b'cs2-retained-zero-recommit-v1',
                    b'cs2-retained-zero-union-v1',b'coverage=live-zero-union-v1',b'cs2-reservation-fair-v1',b'[swap-distribution-v1]',
-                   b'cs2-interior-borrow-v1',b'[swap-interior-v1]'):
+                   b'cs2-interior-borrow-v1',b'[swap-interior-v1]',b'growth=second-half'):
         if marker not in data:
             raise ValueError('retained zero recommit policy missing: '+marker.decode())
     for producer in ('_ios_churn_decommit_zero','_ios_churn_recommit_zero','_md_churn_reuse_zero','_madeira_private_commit_budget','_md_churn_coverage','_md_churn_select','_md_churn_abort_direct'):
@@ -103,7 +103,7 @@ def retained_zero_contract(data, symbols, functions):
     if planner not in targets or '_md_churn_abort_direct' not in targets or not fresh_interior:
         raise ValueError('interior producer lacks planner, native zero producer or rollback')
     return dict(distribution='reservation-fair-v1',selectionCallers=select,abortCallers=abort,freshAdmissionProducer=admission_zero,
-                interiorPolicy='interior-borrow-v1',interiorCallers=['_ios_swap_commit'],interiorPlanner=planner,interiorFreshProducer=fresh_interior,
+                interiorPolicy='interior-borrow-v1',interiorGrowth='second-half',interiorCallers=['_ios_swap_commit'],interiorPlanner=planner,interiorFreshProducer=fresh_interior,
                 policy='retained-zero-v1',coverage='live-zero-union-v1',coveragePaths=paths,
                 decommitCallers=decommit,recommitCallers=recommit,nativeProducer=native,recommitFreshProducer=fresh,recommitBudgetChecked=budget)
 
