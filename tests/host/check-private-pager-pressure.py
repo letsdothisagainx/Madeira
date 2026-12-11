@@ -1,0 +1,132 @@
+#!/usr/bin/env python3
+"""Production native map/zero/advice producers, ordinary owned RW workloads.
+Adapters: VM metadata/identity/observation hooks and serialized map setup. No
+page revocation, discard, protected accesses, forced faults, or guest execution.
+"""
+from pathlib import Path
+import argparse,os,subprocess,tempfile,json
+root=Path(__file__).resolve().parents[2]
+p=argparse.ArgumentParser();p.add_argument('--require-darwin',action='store_true');p.add_argument('--output',type=Path);a=p.parse_args()
+harness=root/'tests/host/check-cs2-retained-recommit.py';n={'__file__':str(harness)}
+exec(compile(harness.read_text().split('with tempfile.TemporaryDirectory')[0],str(harness),'exec'),n)
+vm=(root/'build/ntdll-unix/virtual_ios.c').read_text()
+pre=n['pre']+n['producer']
+# The benchmark directly invokes the real mmap producer rather than the fixture
+# bookkeeping map used by the separate full guest-commit regression harness.
+pre+=r'''
+#include <stdatomic.h>
+#include <time.h>
+#include <sys/resource.h>
+#include <pthread.h>
+#ifdef __APPLE__
+#include <mach/mach.h>
+#include <mach/mach_vm.h>
+#include <libproc.h>
+#include <sys/resource.h>
+#else
+#include <linux/falloc.h>
+#endif
+static uint64_t ios_swap_random_attempts,ios_swap_random_success,ios_swap_random_failures,ios_swap_random_bytes,ios_ev_vm_generation;
+static int ios_swap_random_last_error;
+static struct file_view view;
+static struct file_view *find_view(void*b,size_t n){return(uintptr_t)b>=reservation && n<=view.size && (uintptr_t)b-reservation<=view.size-n?&view:NULL;}
+static uint64_t ios_runtime_begin(unsigned k,uint64_t op){(void)k;(void)op;return 0;}
+static void ios_runtime_end(unsigned k,uint64_t start){(void)k;(void)start;}
+static uint64_t ios_evidence_begin(unsigned o,uintptr_t b,uint64_t n,uint64_t off,unsigned f){(void)o;(void)b;(void)n;(void)off;(void)f;return 0;}
+static void ios_evidence_end(uint64_t t,int status,int e){(void)t;(void)status;(void)e;}
+'''
+pre+=n['function']('static void ios_swap_private_pager_advice(')+n['function']('static void *ios_ev_swap_map(')
+code=pre+r'''
+#define M ((size_t)1<<20)
+#define P MD_CHURN_PAGE
+static pthread_mutex_t vm_lock=PTHREAD_MUTEX_INITIALIZER;
+static int fds[2],mode;static atomic_int go,stop;
+static atomic_uint_fast64_t pressure_cycles,pressure_bytes,punches;
+static unsigned workload;
+static uint64_t ns(void){struct timespec t;assert(!clock_gettime(CLOCK_MONOTONIC,&t));return(uint64_t)t.tv_sec*1000000000+t.tv_nsec;}
+struct counters{uint64_t user,kernel,faults,pageins,reads,writes,footprint,resident,compressed,internal,external,pc,pbytes,punched;};
+static struct counters counters(void){struct counters c={0};struct rusage r;assert(!getrusage(RUSAGE_SELF,&r));c.faults=r.ru_minflt+r.ru_majflt;c.pageins=r.ru_majflt;
+#ifdef __APPLE__
+ thread_basic_info_data_t t;mach_msg_type_number_t tc=THREAD_BASIC_INFO_COUNT;assert(thread_info(pthread_mach_thread_np(pthread_self()),THREAD_BASIC_INFO,(thread_info_t)&t,&tc)==KERN_SUCCESS);c.user=(uint64_t)t.user_time.seconds*1000000+t.user_time.microseconds;c.kernel=(uint64_t)t.system_time.seconds*1000000+t.system_time.microseconds;
+ struct rusage_info_v4 ri;assert(!proc_pid_rusage(getpid(),RUSAGE_INFO_V4,(rusage_info_t*)&ri));c.reads=ri.ri_diskio_bytesread;c.writes=ri.ri_diskio_byteswritten;
+ task_vm_info_data_t v;mach_msg_type_number_t count=TASK_VM_INFO_COUNT;assert(task_info(mach_task_self(),TASK_VM_INFO,(task_info_t)&v,&count)==KERN_SUCCESS);c.footprint=v.phys_footprint;c.resident=v.resident_size;c.compressed=v.compressed;c.internal=v.internal;c.external=v.external;
+#else
+ c.user=(uint64_t)r.ru_utime.tv_sec*1000000+r.ru_utime.tv_usec;c.kernel=(uint64_t)r.ru_stime.tv_sec*1000000+r.ru_stime.tv_usec;c.reads=r.ru_inblock*512;c.writes=r.ru_oublock*512;c.resident=r.ru_maxrss*1024;
+#endif
+ c.pc=atomic_load(&pressure_cycles);c.pbytes=atomic_load(&pressure_bytes);c.punched=atomic_load(&punches);return c;}
+static int cmp(const void*a,const void*b){uint64_t x=*(const uint64_t*)a,y=*(const uint64_t*)b;return(x>y)-(x<y);}
+static void result(const char*stage,size_t bytes,struct counters b,struct counters e,uint64_t*lat,unsigned count,uint64_t logical){qsort(lat,count,sizeof(*lat),cmp);printf("PAGER mode=%s stage=%s workload=%u bytes=%zu samples=%u p50-ns=%llu p95-ns=%llu max-ns=%llu main-user-us=%llu main-kernel-us=%llu process-faults=%llu process-pageins=%llu process-read-bytes=%llu process-write-bytes=%llu logical-store-bytes=%llu footprint=%llu resident=%llu compressed=%llu internal=%llu external=%llu pressure-cycles=%llu pressure-dirty-bytes=%llu punches=%llu\n",mode==0?"shared-one":mode==1?"shared-isolated":"anonymous",stage,workload,bytes,count,(unsigned long long)lat[count/2],(unsigned long long)lat[count*95/100],(unsigned long long)lat[count-1],(unsigned long long)(e.user-b.user),(unsigned long long)(e.kernel-b.kernel),(unsigned long long)(e.faults-b.faults),(unsigned long long)(e.pageins-b.pageins),(unsigned long long)(e.reads-b.reads),(unsigned long long)(e.writes-b.writes),(unsigned long long)logical,(unsigned long long)e.footprint,(unsigned long long)e.resident,(unsigned long long)e.compressed,(unsigned long long)e.internal,(unsigned long long)e.external,(unsigned long long)(e.pc-b.pc),(unsigned long long)(e.pbytes-b.pbytes),(unsigned long long)(e.punched-b.punched));fflush(stdout);}
+static void map_at(unsigned char*b,size_t bytes,int pressure){assert(!pthread_mutex_lock(&vm_lock));if(mode==2&&!pressure)assert(anon_mmap_fixed(b,bytes,PROT_READ|PROT_WRITE,0)==b);else{unsigned file_index=pressure&&mode==1?1:0;size_t off=pressure?256*M+((uintptr_t)b-reservation-512*M):0;ios_swap_fd=fds[file_index];assert(ios_ev_swap_map(b,bytes,PROT_READ|PROT_WRITE,off)==b);ios_swap_private_pager_advice(b,bytes);}assert(!pthread_mutex_unlock(&vm_lock));}
+static void punch(int fd,size_t off,size_t bytes){
+#ifdef __APPLE__
+ struct fpunchhole p={0};p.fp_offset=off;p.fp_length=bytes;assert(!fcntl(fd,F_PUNCHHOLE,&p));atomic_fetch_add(&punches,1);
+#else
+ assert(!fallocate(fd,FALLOC_FL_KEEP_SIZE|FALLOC_FL_PUNCH_HOLE,off,bytes));atomic_fetch_add(&punches,1);
+#endif
+}
+static void *pressure(void*arg){(void)arg;unsigned char*base=(void*)(reservation+512*M);unsigned live[4]={0},cycle=0;
+ while(!atomic_load(&go))sched_yield();
+ while(!atomic_load(&stop)&&cycle<8){unsigned slot=cycle%4;unsigned char*b=base+slot*32*M;
+ if(live[slot]){assert(anon_mmap_fixed(b,32*M,PROT_READ|PROT_WRITE,0)==b);punch(fds[mode==1?1:0],256*M+slot*32*M,32*M);}
+ map_at(b,32*M,1);live[slot]=1;
+ for(size_t i=0;i<32*M;i+=P)atomic_store_explicit((_Atomic uint64_t*)(b+i),UINT64_C(0xc18e5),memory_order_release);
+ for(size_t i=0;i<32*M;i+=P){assert(atomic_load_explicit((_Atomic uint64_t*)(b+i),memory_order_relaxed)==UINT64_C(0xc18e5));}
+ atomic_fetch_add(&pressure_cycles,1);atomic_fetch_add(&pressure_bytes,32*M);cycle++;
+ }
+ for(unsigned slot=0;slot<4;slot++)if(live[slot]){unsigned char*b=base+slot*32*M;assert(anon_mmap_fixed(b,32*M,PROT_READ|PROT_WRITE,0)==b);punch(fds[mode==1?1:0],256*M+slot*32*M,32*M);}
+ return NULL;}
+static void run(size_t bytes,unsigned pattern){workload=pattern;unsigned char*b=(void*)reservation;map_at(b,bytes,0);uint64_t lat[512],populated_stores=0;struct counters begin=counters();
+ /* Initial population is separate. No full zero verification prefaults it. */
+ for(unsigned r=0;r<32;r++){uint64_t t=ns();size_t populated=pattern==1?((11*M)/10):bytes;populated&=~(P-1);size_t lo=(populated/32)*r,hi=(populated/32)*(r+1);for(size_t i=lo;i<hi;i+=P){atomic_store_explicit((_Atomic uint64_t*)(b+i),1,memory_order_release);populated_stores+=8;}lat[r]=ns()-t;}
+ struct counters end=counters();result("populate",bytes,begin,end,lat,32,populated_stores);
+ for(unsigned phase=0;phase<2;phase++){
+  pthread_t worker;if(phase){atomic_store(&stop,0);atomic_store(&go,0);assert(!pthread_create(&worker,NULL,pressure,NULL));atomic_store(&go,1);}
+  begin=counters();uint64_t logical=0;
+  for(unsigned r=0;r<512;r++){
+   uint64_t t=ns();size_t span=(pattern==1||pattern==4)?((11*M)/10):bytes;if(span>bytes)span=bytes;
+   for(unsigned i=0;i<32768;i++){
+    size_t at=((uint64_t)i*7919*P+(r%7)*P)%span;at&=~(size_t)15;if(at+16>bytes)at=bytes-16;
+    if(pattern==2){at=((i%6==0?5808136:i%6==1?8804368:i%6==2?7524360:i%6==3?9975816:i%6==4?8117848:16515080)+r*P)%bytes;at&=~(size_t)15;}
+    if(pattern==3){at=((at/P)*P)+P-8;if(at+16>bytes)at=bytes-P-8;uint64_t words[2]={UINT64_C(0x3141592653589793),UINT64_C(0x2718281828459045)};memcpy(b+at,words,16);uint64_t verify[2];memcpy(verify,b+at,16);assert(verify[0]==words[0]&&verify[1]==words[1]);logical+=16;}
+    else if(i&1){atomic_store_explicit((_Atomic uint32_t*)(b+at),UINT32_C(0x12345678),memory_order_release);assert(atomic_load_explicit((_Atomic uint32_t*)(b+at),memory_order_relaxed)==UINT32_C(0x12345678));logical+=4;}
+    else{atomic_store_explicit((_Atomic uint64_t*)(b+at),UINT64_C(0x1234567812345678),memory_order_release);assert(atomic_load_explicit((_Atomic uint64_t*)(b+at),memory_order_relaxed)==UINT64_C(0x1234567812345678));logical+=8;}
+   }lat[r]=ns()-t;
+  }
+  end=counters();if(phase){atomic_store(&stop,1);assert(!pthread_join(worker,NULL));}
+  result(phase?"dirty-turnover-pressure":"resident",bytes,begin,end,lat,512,logical);
+ }
+ /* Full verification is outside the measured intervals. Every word must
+  * match an allowed initialized value; pressure-thread payload is forbidden. */
+ for(size_t i=0;i<bytes;i+=8){uint64_t v=atomic_load_explicit((_Atomic uint64_t*)(b+i),memory_order_relaxed);assert(v==0||v==1||v==UINT64_C(0x12345678)||v==UINT64_C(0x1234567812345678)||v==UINT64_C(0x3141592653589793)||v==UINT64_C(0x2718281828459045));}
+ assert(anon_mmap_fixed(b,bytes,PROT_READ|PROT_WRITE,0)==b);if(mode!=2)punch(fds[0],0,bytes);
+}
+int main(int argc,char**argv){assert(argc==2);mode=atoi(argv[1]);assert(mode>=0&&mode<=2);
+#ifdef REQUIRE_DARWIN
+#ifndef __APPLE__
+#error Actual Darwin benchmark required
+#endif
+#endif
+ printf("PAGER_IDENTITY platform=%s pointer-bits=%zu workset-limit=128MiB pressure-live=128MiB pressure-dirty-span-limit=256MiB-per-phase file-cap=512MiB mapping-producers=production zero-producer=production IO-scope=process-not-thread-or-physical-device\n",
+#ifdef __APPLE__
+ "Darwin",
+#else
+ "Linux-no-Darwin-performance-claim",
+#endif
+ sizeof(void*)*8);
+ void*area=mmap(NULL,(UINT64_C(1)<<30)+P,PROT_READ|PROT_WRITE,MAP_PRIVATE|MAP_ANON,-1,0);assert(area!=MAP_FAILED);reservation=((uintptr_t)area+P-1)&~(uintptr_t)(P-1);size_t lead=reservation-(uintptr_t)area;if(lead)assert(!munmap(area,lead));if(P>lead)assert(!munmap((void*)(reservation+(UINT64_C(1)<<30)),P-lead));view=(struct file_view){(void*)reservation,UINT64_C(1)<<30,3,0,owner,1,NULL,NULL};
+ for(unsigned i=0;i<2;i++){char name[]="/tmp/madeira-pager-pressure-XXXXXX";fds[i]=mkstemp(name);assert(fds[i]>=0);assert(!unlink(name));assert(!ftruncate(fds[i],512*M));}
+ /* Warm clock/counter imports outside every measured interval. */
+ for(unsigned i=0;i<32;i++){(void)ns();(void)counters();}
+ run(M,0);run(128*M,1);run(128*M,4);run(32*M,2);run(M,3);
+ assert(!munmap((void*)reservation,UINT64_C(1)<<30));for(unsigned i=0;i<2;i++)assert(!close(fds[i]));puts("PASS normal owned RW release/crossing stores, separate initial/resident/pressure intervals, retired-only punching and complete teardown");return 0;
+}
+'''
+with tempfile.TemporaryDirectory(prefix='madeira-pager-pressure-') as tmp:
+ code=code.replace('host_page_size','fixture_host_page_size')
+ p=Path(tmp);src=p/'bench.c';src.write_text(code);binary=p/'bench';cmd=[os.getenv('CC','cc'),'-std=c11','-O2','-g','-pthread','-Wall','-Wextra','-Werror','-Wno-unused-function','-Wno-unused-variable','-I'+str(root/'build/ntdll-unix')]
+ if a.require_darwin:cmd+=['-DREQUIRE_DARWIN=1']
+ subprocess.run(cmd+[str(src),'-o',str(binary)],check=True)
+ if a.output:a.output.mkdir(parents=True,exist_ok=True)
+ for trial,mode in enumerate((0,1,2,2,1,0)):
+  r=subprocess.run([str(binary),str(mode)],check=True,timeout=180,text=True,stdout=subprocess.PIPE);print(r.stdout,end='')
+  if a.output:(a.output/f'trial-{trial}-mode-{mode}.log').write_text(r.stdout)

@@ -1,0 +1,19 @@
+name: Measure private pager architecture
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  darwin-pager:
+    runs-on: xcode-27
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - name: Real production map/zero/advice producers under bounded normal dirty turnover
+        run: python3 tests/host/check-private-pager-pressure.py --require-darwin --output private-pager-pressure
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Private-pager-pressure-measurements
+          path: private-pager-pressure/
+          retention-days: 30
