@@ -206,7 +206,7 @@ def inspect(data, require_pressure_boundary=False, require_recovery_scope=False,
     for name, kind, index, address in symbols:
         selected = name.startswith('_ios_stuck_store_') or (require_wow_common_cleanup and
                    name in ('_wine_ios_child_main', '_ios_wow_reclaim_dead_windows')) or (require_mach_retry and
-                   (name.startswith(('_ios_mach_deliver_guest_exception','_ios_mach_exception_thread','_bus_handler')) or name=='_ios_fault_retry_note')) or (require_retained_zero and name.startswith(('_ios_swap_', '_ios_commit_existing_view', '_allocate_virtual_memory', '_decommit_pages', '_NtAllocateVirtualMemory', '_NtFreeVirtualMemory', '_ios_churn_decommit_zero', '_ios_churn_recommit_zero', '_md_churn_')))
+                   (name.startswith(('_ios_mach_deliver_guest_exception','_ios_mach_exception_thread','_bus_handler')) or name=='_ios_fault_retry_note')) or (require_retained_zero and name.startswith(('_ios_swap_', '_ios_commit_existing_view', '_allocate_virtual_memory', '_decommit_pages', '_NtAllocateVirtualMemory', '_NtFreeVirtualMemory', '_ios_churn_decommit_zero', '_ios_churn_recommit_zero', '_ios_churn_interior_commit', '_md_churn_')))
         if not selected or kind & 0xe != 0xe or kind & 0xe0 or not index:
             continue
         section = sections[index - 1]

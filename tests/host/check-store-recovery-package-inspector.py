@@ -219,3 +219,44 @@ try: module.inspect(image()+zero_data,require_retained_zero=True)
 except ValueError: pass
 else: raise AssertionError('old native image with new markers accepted')
 print('PASS retained-zero native package contract: defined producer, native mapper and compiled decommit/recommit callers; old marker-only implementation rejected')
+
+# Exercise the ENTIRE Mach-O parser and selection layer, not just the decoded
+# graph contract. This fails when a required new provider is omitted from the
+# inspector's selected-function list despite being defined in executable text.
+def complete_retained_image(omit=None):
+    graph=dict(zero_calls)
+    graph.update(_ios_stuck_store_check=[(0,'_ios_stuck_store_hot_check')],
+                 _ios_stuck_store_hot_check=[],
+                 _ios_stuck_store_recovery_poll=[(0,'_ios_stuck_store_check'),(4,'_clock_gettime')],
+                 _clock_gettime=[],_anon_mmap_fixed=[],_mmap=[],_madeira_private_commit_budget=[])
+    if omit:
+        graph={name:[(pc,t) for pc,t in calls if t!=omit] for name,calls in graph.items()}
+    names=list(graph);vm=0x100000000;text_size=64*len(names);text_offset=0x200;symoff=text_offset+text_size;stroff=symoff+16*len(names)
+    strings=bytearray(b'\0');offsets=[]
+    for name in names:offsets.append(len(strings));strings.extend(name.encode()+b'\0')
+    segment=struct.pack('<II16sQQQQIIII',0x19,152,b'__TEXT',vm,text_size,0,symoff,5,5,1,0)
+    segment+=struct.pack('<16s16sQQIIIIIIII',b'__text',b'__TEXT',vm,text_size,text_offset,2,0,0,0x80000400,0,0,0)
+    commands=segment+struct.pack('<6I',2,24,symoff,len(names),stroff,len(strings));data=bytearray(stroff+len(strings))
+    data[:32]=struct.pack('<8I',0xfeedfacf,0x100000c,0,6,2,len(commands),0,0);data[32:32+len(commands)]=commands
+    for i,name in enumerate(names):
+        struct.pack_into('<IBBHQ',data,symoff+16*i,offsets[i],0xe,1,0,vm+i*64)
+        for j in range(16):struct.pack_into('<I',data,text_offset+i*64+j*4,0xd503201f)
+        for j,(_,target) in enumerate(graph[name]):
+            delta=names.index(target)*64-(i*64+j*4);struct.pack_into('<I',data,text_offset+i*64+j*4,0x94000000|((delta//4)&0x3ffffff))
+    data[stroff:]=strings;data.extend(zero_data);return bytes(data)
+full_report={}
+module.inspect(complete_retained_image(),require_retained_zero=True,retained_report=full_report)
+assert full_report['interiorPolicy']=='interior-borrow-v1' and full_report['interiorFreshProducer']
+for missing in ('_ios_churn_interior_commit','_md_churn_interior_plan','_md_churn_abort_direct','_mmap'):
+    try:module.inspect(complete_retained_image(missing),require_retained_zero=True)
+    except ValueError:pass
+    else:raise AssertionError('complete parser accepted missing compiled interior dependency: '+missing)
+import hashlib
+frozen=root/'tests/fixtures/store-recovery-inspector-75c0e4fb.py'
+assert hashlib.sha256(frozen.read_bytes()).hexdigest()=='f5cecf033d1a22eef8c6913fe0dd20b034e032e72786fc5be6bec9740426964c'
+old_spec=importlib.util.spec_from_file_location('installed_package_inspector',frozen)
+old_module=importlib.util.module_from_spec(old_spec);old_spec.loader.exec_module(old_module)
+try:old_module.inspect(complete_retained_image(),require_retained_zero=True)
+except ValueError as error:assert 'interior provider is not executable text' in str(error)
+else:raise AssertionError('frozen old parser did not reproduce missing helper selection')
+print('PASS frozen old parser rejects defined interior helper; corrected complete Mach-O parsing accepts it and rejects missing compiled dependencies')
