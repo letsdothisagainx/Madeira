@@ -6,7 +6,7 @@ page revocation, discard, protected accesses, forced faults, or guest execution.
 from pathlib import Path
 import argparse,os,subprocess,tempfile,json
 root=Path(__file__).resolve().parents[2]
-p=argparse.ArgumentParser();p.add_argument('--require-darwin',action='store_true');p.add_argument('--output',type=Path);a=p.parse_args()
+p=argparse.ArgumentParser();p.add_argument('--require-darwin',action='store_true');p.add_argument('--output',type=Path);p.add_argument('--writeback-control',action='store_true');a=p.parse_args()
 harness=root/'tests/host/check-cs2-retained-recommit.py';n={'__file__':str(harness)}
 exec(compile(harness.read_text().split('with tempfile.TemporaryDirectory')[0],str(harness),'exec'),n)
 vm=(root/'build/ntdll-unix/virtual_ios.c').read_text()
@@ -40,11 +40,11 @@ code=pre+r'''
 #define M ((size_t)1<<20)
 #define P MD_CHURN_PAGE
 static pthread_mutex_t vm_lock=PTHREAD_MUTEX_INITIALIZER;
-static int fds[2],mode;static atomic_int go,stop;
+static int fds[2],mode;static char names[2][1024];static atomic_int go,stop;
 static atomic_uint_fast64_t pressure_cycles,pressure_bytes,punches;
-static unsigned workload;
+static unsigned workload;static size_t working_bytes;static atomic_uint_fast64_t flushes;
 static uint64_t ns(void){struct timespec t;assert(!clock_gettime(CLOCK_MONOTONIC,&t));return(uint64_t)t.tv_sec*1000000000+t.tv_nsec;}
-struct counters{uint64_t user,kernel,faults,pageins,reads,writes,footprint,resident,compressed,internal,external,pc,pbytes,punched;};
+struct counters{uint64_t user,kernel,faults,pageins,reads,writes,footprint,resident,compressed,internal,external,pc,pbytes,punched,flushed,wall;};
 static struct counters counters(void){struct counters c={0};struct rusage r;assert(!getrusage(RUSAGE_SELF,&r));c.faults=r.ru_minflt+r.ru_majflt;c.pageins=r.ru_majflt;
 #ifdef __APPLE__
  thread_basic_info_data_t t;mach_msg_type_number_t tc=THREAD_BASIC_INFO_COUNT;assert(thread_info(pthread_mach_thread_np(pthread_self()),THREAD_BASIC_INFO,(thread_info_t)&t,&tc)==KERN_SUCCESS);c.user=(uint64_t)t.user_time.seconds*1000000+t.user_time.microseconds;c.kernel=(uint64_t)t.system_time.seconds*1000000+t.system_time.microseconds;
@@ -53,9 +53,9 @@ static struct counters counters(void){struct counters c={0};struct rusage r;asse
 #else
  c.user=(uint64_t)r.ru_utime.tv_sec*1000000+r.ru_utime.tv_usec;c.kernel=(uint64_t)r.ru_stime.tv_sec*1000000+r.ru_stime.tv_usec;c.reads=r.ru_inblock*512;c.writes=r.ru_oublock*512;c.resident=r.ru_maxrss*1024;
 #endif
- c.pc=atomic_load(&pressure_cycles);c.pbytes=atomic_load(&pressure_bytes);c.punched=atomic_load(&punches);return c;}
+ c.pc=atomic_load(&pressure_cycles);c.pbytes=atomic_load(&pressure_bytes);c.punched=atomic_load(&punches);c.flushed=atomic_load(&flushes);c.wall=ns();return c;}
 static int cmp(const void*a,const void*b){uint64_t x=*(const uint64_t*)a,y=*(const uint64_t*)b;return(x>y)-(x<y);}
-static void result(const char*stage,size_t bytes,struct counters b,struct counters e,uint64_t*lat,unsigned count,uint64_t logical){qsort(lat,count,sizeof(*lat),cmp);printf("PAGER mode=%s stage=%s workload=%u bytes=%zu samples=%u p50-ns=%llu p95-ns=%llu max-ns=%llu main-user-us=%llu main-kernel-us=%llu process-faults=%llu process-pageins=%llu process-read-bytes=%llu process-write-bytes=%llu logical-store-bytes=%llu footprint=%llu resident=%llu compressed=%llu internal=%llu external=%llu pressure-cycles=%llu pressure-dirty-bytes=%llu punches=%llu\n",mode==0?"shared-one":mode==1?"shared-isolated":"anonymous",stage,workload,bytes,count,(unsigned long long)lat[count/2],(unsigned long long)lat[count*95/100],(unsigned long long)lat[count-1],(unsigned long long)(e.user-b.user),(unsigned long long)(e.kernel-b.kernel),(unsigned long long)(e.faults-b.faults),(unsigned long long)(e.pageins-b.pageins),(unsigned long long)(e.reads-b.reads),(unsigned long long)(e.writes-b.writes),(unsigned long long)logical,(unsigned long long)e.footprint,(unsigned long long)e.resident,(unsigned long long)e.compressed,(unsigned long long)e.internal,(unsigned long long)e.external,(unsigned long long)(e.pc-b.pc),(unsigned long long)(e.pbytes-b.pbytes),(unsigned long long)(e.punched-b.punched));fflush(stdout);}
+static void result(const char*stage,size_t bytes,struct counters b,struct counters e,uint64_t*lat,unsigned count,uint64_t logical){qsort(lat,count,sizeof(*lat),cmp);printf("PAGER mode=%s stage=%s workload=%u bytes=%zu samples=%u elapsed-ns=%llu p50-ns=%llu p95-ns=%llu max-ns=%llu main-user-us=%llu main-kernel-us=%llu process-faults=%llu process-pageins=%llu process-read-bytes=%llu process-write-bytes=%llu logical-store-bytes=%llu footprint=%llu resident=%llu compressed=%llu internal=%llu external=%llu pressure-cycles=%llu pressure-dirty-bytes=%llu punches=%llu explicit-flushes=%llu\n",mode==0?"shared-one":mode==1?"shared-isolated":"anonymous",stage,workload,bytes,count,(unsigned long long)(e.wall-b.wall),(unsigned long long)lat[count/2],(unsigned long long)lat[count*95/100],(unsigned long long)lat[count-1],(unsigned long long)(e.user-b.user),(unsigned long long)(e.kernel-b.kernel),(unsigned long long)(e.faults-b.faults),(unsigned long long)(e.pageins-b.pageins),(unsigned long long)(e.reads-b.reads),(unsigned long long)(e.writes-b.writes),(unsigned long long)logical,(unsigned long long)e.footprint,(unsigned long long)e.resident,(unsigned long long)e.compressed,(unsigned long long)e.internal,(unsigned long long)e.external,(unsigned long long)(e.pc-b.pc),(unsigned long long)(e.pbytes-b.pbytes),(unsigned long long)(e.punched-b.punched),(unsigned long long)(e.flushed-b.flushed));fflush(stdout);}
 static void map_at(unsigned char*b,size_t bytes,int pressure){assert(!pthread_mutex_lock(&vm_lock));if(mode==2&&!pressure)assert(anon_mmap_fixed(b,bytes,PROT_READ|PROT_WRITE,0)==b);else{unsigned file_index=pressure&&mode==1?1:0;size_t off=pressure?256*M+((uintptr_t)b-reservation-512*M):0;ios_swap_fd=fds[file_index];assert(ios_ev_swap_map(b,bytes,PROT_READ|PROT_WRITE,off)==b);ios_swap_private_pager_advice(b,bytes);}assert(!pthread_mutex_unlock(&vm_lock));}
 static void punch(int fd,size_t off,size_t bytes){
 #ifdef __APPLE__
@@ -71,11 +71,18 @@ static void *pressure(void*arg){(void)arg;unsigned char*base=(void*)(reservation
  map_at(b,32*M,1);live[slot]=1;
  for(size_t i=0;i<32*M;i+=P)atomic_store_explicit((_Atomic uint64_t*)(b+i),UINT64_C(0xc18e5),memory_order_release);
  for(size_t i=0;i<32*M;i+=P){assert(atomic_load_explicit((_Atomic uint64_t*)(b+i),memory_order_relaxed)==UINT64_C(0xc18e5));}
+#ifdef BENCH_WRITEBACK
+ /* Explicit normal writeback control, never attributed to the real app:
+  * isolate cleaning/re-dirtying of a live MAP_SHARED object. Anonymous pages
+  * have no file writeback. Background file traffic runs in every variant. */
+ if(mode!=2)assert(!msync((void*)reservation,working_bytes,MS_SYNC));
+ assert(!msync(b,32*M,MS_SYNC));atomic_fetch_add(&flushes,mode==2?1:2);
+#endif
  atomic_fetch_add(&pressure_cycles,1);atomic_fetch_add(&pressure_bytes,32*M);cycle++;
  }
  for(unsigned slot=0;slot<4;slot++)if(live[slot]){unsigned char*b=base+slot*32*M;assert(anon_mmap_fixed(b,32*M,PROT_READ|PROT_WRITE,0)==b);punch(fds[mode==1?1:0],256*M+slot*32*M,32*M);}
  return NULL;}
-static void run(size_t bytes,unsigned pattern){workload=pattern;unsigned char*b=(void*)reservation;map_at(b,bytes,0);uint64_t lat[512],populated_stores=0;struct counters begin=counters();
+static void run(size_t bytes,unsigned pattern){workload=pattern;working_bytes=bytes;unsigned char*b=(void*)reservation;map_at(b,bytes,0);uint64_t lat[512],populated_stores=0;struct counters begin=counters();
  /* Initial population is separate. No full zero verification prefaults it. */
  for(unsigned r=0;r<32;r++){uint64_t t=ns();size_t populated=pattern==1?((11*M)/10):bytes;populated&=~(P-1);size_t lo=(populated/32)*r,hi=(populated/32)*(r+1);for(size_t i=lo;i<hi;i+=P){atomic_store_explicit((_Atomic uint64_t*)(b+i),1,memory_order_release);populated_stores+=8;}lat[r]=ns()-t;}
  struct counters end=counters();result("populate",bytes,begin,end,lat,32,populated_stores);
@@ -106,27 +113,34 @@ int main(int argc,char**argv){assert(argc==2);mode=atoi(argv[1]);assert(mode>=0&
 #error Actual Darwin benchmark required
 #endif
 #endif
- printf("PAGER_IDENTITY platform=%s pointer-bits=%zu workset-limit=128MiB pressure-live=128MiB pressure-dirty-span-limit=256MiB-per-phase file-cap=512MiB mapping-producers=production zero-producer=production IO-scope=process-not-thread-or-physical-device\n",
+ printf("PAGER_IDENTITY platform=%s pointer-bits=%zu workset-limit=128MiB pressure-live=128MiB pressure-dirty-span-limit=256MiB-per-phase file-cap=512MiB mapping-producers=production zero-producer=production explicit-writeback=%u file-lifetime=named-until-retired IO-scope=process-not-thread-or-physical-device\n",
 #ifdef __APPLE__
  "Darwin",
 #else
  "Linux-no-Darwin-performance-claim",
 #endif
- sizeof(void*)*8);
+ sizeof(void*)*8,
+#ifdef BENCH_WRITEBACK
+ 1u
+#else
+ 0u
+#endif
+ );
  void*area=mmap(NULL,(UINT64_C(1)<<30)+P,PROT_READ|PROT_WRITE,MAP_PRIVATE|MAP_ANON,-1,0);assert(area!=MAP_FAILED);reservation=((uintptr_t)area+P-1)&~(uintptr_t)(P-1);size_t lead=reservation-(uintptr_t)area;if(lead)assert(!munmap(area,lead));if(P>lead)assert(!munmap((void*)(reservation+(UINT64_C(1)<<30)),P-lead));view=(struct file_view){(void*)reservation,UINT64_C(1)<<30,3,0,owner,1,NULL,NULL};
- for(unsigned i=0;i<2;i++){char name[]="/tmp/madeira-pager-pressure-XXXXXX";fds[i]=mkstemp(name);assert(fds[i]>=0);assert(!unlink(name));assert(!ftruncate(fds[i],512*M));}
+ for(unsigned i=0;i<2;i++){assert(snprintf(names[i],sizeof(names[i]),"%s/madeira-pager-pressure-XXXXXX",getenv("TMPDIR")?getenv("TMPDIR"):"/tmp")<(int)sizeof(names[i]));fds[i]=mkstemp(names[i]);assert(fds[i]>=0);assert(!ftruncate(fds[i],512*M));}
  /* Warm clock/counter imports outside every measured interval. */
  for(unsigned i=0;i<32;i++){(void)ns();(void)counters();}
  run(M,0);run(128*M,1);run(128*M,4);run(32*M,2);run(M,3);
- assert(!munmap((void*)reservation,UINT64_C(1)<<30));for(unsigned i=0;i<2;i++)assert(!close(fds[i]));puts("PASS normal owned RW release/crossing stores, separate initial/resident/pressure intervals, retired-only punching and complete teardown");return 0;
+ assert(!munmap((void*)reservation,UINT64_C(1)<<30));for(unsigned i=0;i<2;i++){assert(!close(fds[i]));assert(!unlink(names[i]));}puts("PASS normal owned RW release/crossing stores, separate initial/resident/pressure intervals, retired-only punching and complete teardown");return 0;
 }
 '''
 with tempfile.TemporaryDirectory(prefix='madeira-pager-pressure-') as tmp:
  code=code.replace('host_page_size','fixture_host_page_size')
  p=Path(tmp);src=p/'bench.c';src.write_text(code);binary=p/'bench';cmd=[os.getenv('CC','cc'),'-std=c11','-O2','-g','-pthread','-Wall','-Wextra','-Werror','-Wno-unused-function','-Wno-unused-variable','-I'+str(root/'build/ntdll-unix')]
  if a.require_darwin:cmd+=['-DREQUIRE_DARWIN=1']
+ if a.writeback_control:cmd+=['-DBENCH_WRITEBACK=1']
  subprocess.run(cmd+[str(src),'-o',str(binary)],check=True)
  if a.output:a.output.mkdir(parents=True,exist_ok=True)
- for trial,mode in enumerate((0,1,2,2,1,0)):
-  r=subprocess.run([str(binary),str(mode)],check=True,timeout=180,text=True,stdout=subprocess.PIPE);print(r.stdout,end='')
+ for trial,mode in enumerate((0,2,2,0) if a.writeback_control else (0,1,2,2,1,0)):
+  r=subprocess.run([str(binary),str(mode)],check=True,timeout=180,text=True,stdout=subprocess.PIPE,env=dict(os.environ,TMPDIR=str(p)));print(r.stdout,end='')
   if a.output:(a.output/f'trial-{trial}-mode-{mode}.log').write_text(r.stdout)
