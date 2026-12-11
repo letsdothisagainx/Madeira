@@ -1,6 +1,9 @@
 name: Measure private pager architecture
 on:
   workflow_dispatch:
+  push:
+    branches: [codex/cs2-live-memory-upload-reuse-20261116]
+    paths: [.github/workflows/private-pager-pressure.yml, tests/host/check-private-pager-pressure.py]
 permissions:
   contents: read
 jobs:
