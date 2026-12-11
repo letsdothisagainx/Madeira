@@ -13,7 +13,7 @@ permissions:
   contents: write
 
 concurrency:
-  group: publish-ipa-fcd44fc9
+  group: publish-ipa-01d9d636
   cancel-in-progress: false
 
 jobs:
@@ -22,20 +22,23 @@ jobs:
     timeout-minutes: 10
     env:
       GH_TOKEN: ${{ github.token }}
-      SOURCE_REVISION: fcd44fc96e2de4e50f050eb486a449fd3e16639b
-      SOURCE_RUN: '48717922561'
-      CHECKS_RUN: '48717907684'
-      UDP_RUN: '48717915231'
-      UDP_REFERENCE_RUN: '48717918817'
-      SOURCE_UUID: EF89EA4D-1CB4-3C38-BB44-5D35DFD66FA9
-      SOURCE_ARCHIVE_SHA256: 0b1f1c9b0a5559001c19debc9c7589b07d44f900915b83698de1d56a37e7b8c8
-      SOURCE_ARTIFACT_ID: '16489224671'
-      SYMBOL_ARTIFACT_ID: '16489234725'
-      SYMBOL_ARCHIVE_SHA256: bfbd01259d3fdff51af3758fe306015da8064c391ed8e0fac3c7a30b5babf2bd
-      METAL_RUN: '48717911473'
-      METAL_ARTIFACT_ID: '16489360094'
-      METAL_ARCHIVE_SHA256: 823b84b020b8b4a230dd015c67b203e3e223289c2b389c68ab597312ad6e6c35
-      RELEASE_TAG: ipa-fcd44fc9
+      SOURCE_REVISION: 01d9d63615b8b5a5acbda67c9050cfe8b620ee2c
+      SOURCE_RUN: '48819385506'
+      CHECKS_RUN: '48818924086'
+      UDP_RUN: '48818759606'
+      UDP_REFERENCE_RUN: '48818764647'
+      SOURCE_UUID: CD6770C8-893E-35DE-AACD-1A0640196EF8
+      SOURCE_ARCHIVE_SHA256: 68af2639652e6f160afb6bc30d75560e0ce56c8ea9a0ae61350b7c8e69237d7b
+      SOURCE_ARTIFACT_ID: '16545240384'
+      SYMBOL_ARTIFACT_ID: '16545165554'
+      SYMBOL_ARCHIVE_SHA256: 65bc87e3a31db58143bae5a29e2346576870b4e943b7bf4572679e5c3ddc4a6d
+      METAL_RUN: '48818754413'
+      METAL_ARTIFACT_ID: '16539603092'
+      METAL_ARCHIVE_SHA256: 367e827c035110d94badcfce3879f3bf7ecfc469cf297d3564a8c141595ef6b1
+      PAGER_RUN: '48818701141'
+      PAGER_ARTIFACT_ID: '16538134588'
+      PAGER_ARCHIVE_SHA256: 5fe637a9507039a5af0310a5bfc576918c49863553909b303414e1f4d054e362
+      RELEASE_TAG: ipa-01d9d636
     steps:
       - name: Require the exact successful build and artifact
         run: |
@@ -53,7 +56,7 @@ jobs:
           assert checks['status'] == 'completed' and checks['conclusion'] == 'success'
           assert checks['head_sha'] == os.environ['SOURCE_REVISION']
           assert checks['path'] == '.github/workflows/cs2-loading-inspect.yml'
-          for key, workflow in [('UDP_RUN','udp-send-compat.yml'),('UDP_REFERENCE_RUN','udp-destination-contract.yml'),('METAL_RUN','metal-small-buffers.yml')]:
+          for key, workflow in [('UDP_RUN','udp-send-compat.yml'),('UDP_REFERENCE_RUN','udp-destination-contract.yml'),('METAL_RUN','metal-small-buffers.yml'),('PAGER_RUN','private-pager-pressure.yml')]:
               focused=api('/actions/runs/'+os.environ[key])
               assert focused['status']=='completed' and focused['conclusion']=='success'
               assert focused['head_sha']==os.environ['SOURCE_REVISION']
@@ -106,7 +109,7 @@ jobs:
           PY
       - uses: actions/checkout@v4
         with:
-          ref: fcd44fc96e2de4e50f050eb486a449fd3e16639b
+          ref: 01d9d63615b8b5a5acbda67c9050cfe8b620ee2c
           persist-credentials: false
       - uses: actions/checkout@v4
         with:
@@ -338,6 +341,11 @@ jobs:
           assert package['retainedZeroRecommit']['interiorCallers']==['_ios_swap_commit']
           assert package['retainedZeroRecommit']['interiorPlanner']=='_md_churn_interior_plan'
           assert package['retainedZeroRecommit']['interiorFreshProducer']
+          assert package['retainedZeroRecommit']['adaptivePolicy']=='headroom-private-v1'
+          assert package['retainedZeroRecommit']['adaptiveCeilingBytes']==268435456
+          assert package['retainedZeroRecommit']['legacyCeilingBytes']==33554432
+          assert len(package['retainedZeroRecommit']['adaptivePaths'])==4
+          assert package['retainedZeroRecommit']['adaptiveFreshProducer']
           assert len(package['retainedZeroRecommit']['coveragePaths'])==2
           assert package['machRetryEpisodePolicy'] == 'mach-retry-episode-v1'
           assert package['machRetryCompiledCallers'] == ['Mach-delivery', 'POSIX-bus-repair']
@@ -348,24 +356,26 @@ jobs:
           assert package['loaderCleanupProtocol'] == 1
           from pathlib import Path
           import hashlib
-          assert hashlib.sha256(Path('build/ntdll-unix/virtual_ios.c').read_bytes()).hexdigest()=='1b9f2052e99aa39af83a854e44224f7d4035b06d8616d57a25e1d6289e012936'
-          assert hashlib.sha256(Path('build/ntdll-unix/cs2_churn_backing.h').read_bytes()).hexdigest()=='5b6f67959ea964e6bf635a96e8861319c49da9d5b33b4106d0a3ad6388faf985'
-          assert hashlib.sha256(Path('tools/check-store-recovery-package.py').read_bytes()).hexdigest()=='e841a05581251e83895a51475f1065a7cbc60bd6c37f4151fdcc90f84df7415b'
+          assert hashlib.sha256(Path('build/ntdll-unix/virtual_ios.c').read_bytes()).hexdigest()=='b01077290b0d95150282fb39c75cc1938cc781912256ed8fd56114c286af366d'
+          assert hashlib.sha256(Path('build/ntdll-unix/cs2_churn_backing.h').read_bytes()).hexdigest()=='4c2f20db3bfe977814591677b0b3fb9b5c8fffa769ae6eba4d2d293c279f7c7f'
+          assert hashlib.sha256(Path('tools/check-store-recovery-package.py').read_bytes()).hexdigest()=='d836defef254ec4931d620a1a865bb8089fe9989b9347511dcd27a2a39c42647'
           native=json.load(open('release-output/upload-batch-package.json'))['native']
-          receipt=dict(source=os.environ['SOURCE_REVISION'],build=os.environ['SOURCE_RUN'],nativeUUID=os.environ['SOURCE_UUID'],policy='live-zero-union-v1',compiledCoverage=package['retainedZeroRecommit'],nativeImageSHA256=native['nativeSHA256'],sourceSHA256={'build/ntdll-unix/virtual_ios.c': '1b9f2052e99aa39af83a854e44224f7d4035b06d8616d57a25e1d6289e012936', 'build/ntdll-unix/cs2_churn_backing.h': '5b6f67959ea964e6bf635a96e8861319c49da9d5b33b4106d0a3ad6388faf985', 'tools/check-store-recovery-package.py': 'e841a05581251e83895a51475f1065a7cbc60bd6c37f4151fdcc90f84df7415b'})
+          receipt=dict(source=os.environ['SOURCE_REVISION'],build=os.environ['SOURCE_RUN'],nativeUUID=os.environ['SOURCE_UUID'],policy='live-zero-union-v1',compiledCoverage=package['retainedZeroRecommit'],nativeImageSHA256=native['nativeSHA256'],sourceSHA256={'build/ntdll-unix/virtual_ios.c': 'b01077290b0d95150282fb39c75cc1938cc781912256ed8fd56114c286af366d', 'build/ntdll-unix/cs2_churn_backing.h': '4c2f20db3bfe977814591677b0b3fb9b5c8fffa769ae6eba4d2d293c279f7c7f', 'tools/check-store-recovery-package.py': 'd836defef254ec4931d620a1a865bb8089fe9989b9347511dcd27a2a39c42647'})
           Path('release-output/retained-union-package.json').write_text(json.dumps(receipt,sort_keys=True)+'\n')
-          assert hashlib.sha256(Path('build/ntdll-unix/virtual_ios.c').read_bytes()).hexdigest()=='1b9f2052e99aa39af83a854e44224f7d4035b06d8616d57a25e1d6289e012936'
-          assert hashlib.sha256(Path('build/ntdll-unix/cs2_churn_backing.h').read_bytes()).hexdigest()=='5b6f67959ea964e6bf635a96e8861319c49da9d5b33b4106d0a3ad6388faf985'
+          assert hashlib.sha256(Path('build/ntdll-unix/virtual_ios.c').read_bytes()).hexdigest()=='b01077290b0d95150282fb39c75cc1938cc781912256ed8fd56114c286af366d'
+          assert hashlib.sha256(Path('build/ntdll-unix/cs2_churn_backing.h').read_bytes()).hexdigest()=='4c2f20db3bfe977814591677b0b3fb9b5c8fffa769ae6eba4d2d293c279f7c7f'
           assert hashlib.sha256(Path('build/ntdll-unix/run_evidence_native.h').read_bytes()).hexdigest()=='cbac95a5c4664ce2766afff85c8c4bbaccbc87d25943b9a223f0350f40ceb9ca'
           assert hashlib.sha256(Path('app/Madeira/RunEvidence.swift').read_bytes()).hexdigest()=='ba1f6b8b65dedd629348524ebf7605916f2795ad900a8693c6c4a44870c274a6'
           assert hashlib.sha256(Path('app/Madeira/RunDiagnostics.swift').read_bytes()).hexdigest()=='c4b696d5b03b8b1b664b6e14a84bff149412231f1ea2ac8da1af3936e2aa8f0e'
           assert hashlib.sha256(Path('app/Madeira/LogStore.swift').read_bytes()).hexdigest()=='0696bf8e7b8a9de3ed4b1b0c0767455bb8c793efc639afe63f4fd69526204abf'
-          assert hashlib.sha256(Path('tools/check-store-recovery-package.py').read_bytes()).hexdigest()=='e841a05581251e83895a51475f1065a7cbc60bd6c37f4151fdcc90f84df7415b'
+          assert hashlib.sha256(Path('tools/check-store-recovery-package.py').read_bytes()).hexdigest()=='d836defef254ec4931d620a1a865bb8089fe9989b9347511dcd27a2a39c42647'
           assert hashlib.sha256(Path('tools/check-run-evidence-package.py').read_bytes()).hexdigest()=='dd91a1f533c944487aabb080d68168b32209e7fb85eaa004f57626222edf7e32'
-          distribution=dict(source=os.environ['SOURCE_REVISION'],build=os.environ['SOURCE_RUN'],nativeUUID=os.environ['SOURCE_UUID'],policy='reservation-fair-v1',compiledCoverage=package['retainedZeroRecommit'],nativeImageSHA256=native['nativeSHA256'],sourceSHA256={'build/ntdll-unix/virtual_ios.c': '1b9f2052e99aa39af83a854e44224f7d4035b06d8616d57a25e1d6289e012936', 'build/ntdll-unix/cs2_churn_backing.h': '5b6f67959ea964e6bf635a96e8861319c49da9d5b33b4106d0a3ad6388faf985', 'build/ntdll-unix/run_evidence_native.h': 'cbac95a5c4664ce2766afff85c8c4bbaccbc87d25943b9a223f0350f40ceb9ca', 'app/Madeira/RunEvidence.swift': 'ba1f6b8b65dedd629348524ebf7605916f2795ad900a8693c6c4a44870c274a6', 'app/Madeira/RunDiagnostics.swift': 'c4b696d5b03b8b1b664b6e14a84bff149412231f1ea2ac8da1af3936e2aa8f0e', 'app/Madeira/LogStore.swift': '0696bf8e7b8a9de3ed4b1b0c0767455bb8c793efc639afe63f4fd69526204abf', 'tools/check-store-recovery-package.py': 'e841a05581251e83895a51475f1065a7cbc60bd6c37f4151fdcc90f84df7415b', 'tools/check-run-evidence-package.py': 'dd91a1f533c944487aabb080d68168b32209e7fb85eaa004f57626222edf7e32'},graphicsSnapshot='final-owned-native-graphics-v1')
+          distribution=dict(source=os.environ['SOURCE_REVISION'],build=os.environ['SOURCE_RUN'],nativeUUID=os.environ['SOURCE_UUID'],policy='reservation-fair-v1',compiledCoverage=package['retainedZeroRecommit'],nativeImageSHA256=native['nativeSHA256'],sourceSHA256={'build/ntdll-unix/virtual_ios.c': 'b01077290b0d95150282fb39c75cc1938cc781912256ed8fd56114c286af366d', 'build/ntdll-unix/cs2_churn_backing.h': '4c2f20db3bfe977814591677b0b3fb9b5c8fffa769ae6eba4d2d293c279f7c7f', 'build/ntdll-unix/run_evidence_native.h': 'cbac95a5c4664ce2766afff85c8c4bbaccbc87d25943b9a223f0350f40ceb9ca', 'app/Madeira/RunEvidence.swift': 'ba1f6b8b65dedd629348524ebf7605916f2795ad900a8693c6c4a44870c274a6', 'app/Madeira/RunDiagnostics.swift': 'c4b696d5b03b8b1b664b6e14a84bff149412231f1ea2ac8da1af3936e2aa8f0e', 'app/Madeira/LogStore.swift': '0696bf8e7b8a9de3ed4b1b0c0767455bb8c793efc639afe63f4fd69526204abf', 'tools/check-store-recovery-package.py': 'd836defef254ec4931d620a1a865bb8089fe9989b9347511dcd27a2a39c42647', 'tools/check-run-evidence-package.py': 'dd91a1f533c944487aabb080d68168b32209e7fb85eaa004f57626222edf7e32'},graphicsSnapshot='final-owned-native-graphics-v1')
           Path('release-output/reservation-distribution-package.json').write_text(json.dumps(distribution,sort_keys=True)+'\n')
           interior=dict(distribution,policy='interior-borrow-v1')
           Path('release-output/interior-backing-package.json').write_text(json.dumps(interior,sort_keys=True)+'\n')
+          adaptive=dict(distribution,policy='headroom-private-v1')
+          Path('release-output/adaptive-private-package.json').write_text(json.dumps(adaptive,sort_keys=True)+'\n')
           assert package['loaderCleanupArchitectures'] == ['aarch64','arm64ec','i386']
           assert package['loaderObservationBridgeProtocol'] == 1
           assert package['aliasCapacity'] == 672 and package['foreignPrefillLimit'] == 160
@@ -394,6 +404,41 @@ jobs:
           PY_PROGRAMS
           python3 delivery-tools/tools/check-run-evidence-package.py --ipa release-output/Madeira.ipa > release-output/run-evidence-package.json
           (cd release-output && sha256sum Madeira.ipa > SHA256SUMS)
+      - name: Verify immutable same-source Darwin private-backing measurements
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$PAGER_ARTIFACT_ID/zip" > "$RUNNER_TEMP/private-pager.zip"
+          printf '%s  %s\n' "$PAGER_ARCHIVE_SHA256" "$RUNNER_TEMP/private-pager.zip" | sha256sum --check --strict
+          python3 - <<'PY_PAGER'
+          import hashlib,json,os,subprocess,zipfile
+          from pathlib import Path
+          metadata=json.loads(subprocess.check_output(['gh','api','repos/'+os.environ['GITHUB_REPOSITORY']+'/actions/artifacts/'+os.environ['PAGER_ARTIFACT_ID']]))
+          assert not metadata['expired'] and metadata['name']=='Private-pager-pressure-measurements'
+          assert metadata['workflow_run']['head_sha']==os.environ['SOURCE_REVISION'] and str(metadata['workflow_run']['id'])==os.environ['PAGER_RUN']
+          assert metadata['digest']=='sha256:'+os.environ['PAGER_ARCHIVE_SHA256']
+          archive=Path(os.environ['RUNNER_TEMP'])/'private-pager.zip'
+          assert archive.stat().st_size==metadata['size_in_bytes']
+          rows=[]
+          with zipfile.ZipFile(archive) as z:
+              assert z.testzip() is None
+              for name in z.namelist():
+                  if not name.endswith('.log'):continue
+                  text=z.read(name).decode()
+                  assert 'PASS normal owned RW' in text
+                  for line in text.splitlines():
+                      if not line.startswith('PAGER mode='):continue
+                      row=dict(explicitWritebackControl=name.startswith('writeback-control/'),file=name)
+                      for field in line[6:].split():
+                          if '=' not in field:continue
+                          key,value=field.split('=',1);row[key]=int(value) if value.isdigit() else value
+                      rows.append(row)
+          assert len(rows)==210
+          for control in (False,True):
+              for workload in (0,1,2,3,4):
+                  for mode in ('shared-one','adaptive-production'):
+                      assert len([r for r in rows if r['explicitWritebackControl']==control and r['workload']==workload and r['mode']==mode and r['stage']=='dirty-turnover-pressure'])==2
+          receipt=dict(source=os.environ['SOURCE_REVISION'],run=os.environ['PAGER_RUN'],artifact=os.environ['PAGER_ARTIFACT_ID'],archiveBytes=archive.stat().st_size,archiveSHA256=hashlib.sha256(archive.read_bytes()).hexdigest(),rows=rows,limits='Owned Darwin mappings and production native/candidate commit producers; VM metadata and graphics-adjusted budget adapters. Main CPU is one thread; faults/IO process-wide. MS_SYNC is a labelled control, not an observed phone operation. No prolonged kernel saturation reproduced; latency mixed across cases. Anonymous residency costs headroom. No phone performance or physical-storage attribution claim.')
+          Path('release-output/private-pager-results.json').write_text(json.dumps(receipt,sort_keys=True)+'\n')
+          PY_PAGER
       - name: Verify matching retained native symbols
         run: |
           gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$SYMBOL_ARTIFACT_ID/zip" > "$RUNNER_TEMP/Madeira-native-symbols.zip"
@@ -415,38 +460,38 @@ jobs:
       - name: Publish the same IPA as a stable prerelease asset
         run: |
           cat > "$RUNNER_TEMP/ipa-release-notes.txt" <<'NOTES'
-          Madeira fcd44fc96e2de4e50f050eb486a449fd3e16639b - fresh interior streaming candidate
+          Madeira 01d9d63615b8b5a5acbda67c9050cfe8b620ee2c - headroom-gated private backing candidate
 
-          Implementation: fcd44fc96e2de4e50f050eb486a449fd3e16639b
-          Built source: fcd44fc96e2de4e50f050eb486a449fd3e16639b
+          Implementation and built source: 01d9d63615b8b5a5acbda67c9050cfe8b620ee2c
           Branch: codex/cs2-live-memory-upload-reuse-20261116
-          Native UUID: EF89EA4D-1CB4-3C38-BB44-5D35DFD66FA9
-          Build and independent package verification: https://github.com/letsdothisagainx/Madeira/actions/runs/48717922561
-          Regressions, Darwin production mappings/benchmarks and SDK: https://github.com/letsdothisagainx/Madeira/actions/runs/48717907684
-          Metal: https://github.com/letsdothisagainx/Madeira/actions/runs/48717911473
-          UDP: https://github.com/letsdothisagainx/Madeira/actions/runs/48717915231
-          Windows/Darwin references: https://github.com/letsdothisagainx/Madeira/actions/runs/48717918817
-          Symbols: Madeira-native-symbols in build 48717922561
+          Native UUID: CD6770C8-893E-35DE-AACD-1A0640196EF8
+          Build and independent package verification: https://github.com/letsdothisagainx/Madeira/actions/runs/48819385506
+          Regressions/iPhone SDK: https://github.com/letsdothisagainx/Madeira/actions/runs/48818924086
+          Darwin production-mapping measurements: https://github.com/letsdothisagainx/Madeira/actions/runs/48818701141
+          Real Metal: https://github.com/letsdothisagainx/Madeira/actions/runs/48818754413
+          UDP: https://github.com/letsdothisagainx/Madeira/actions/runs/48818759606
+          Windows/Darwin references: https://github.com/letsdothisagainx/Madeira/actions/runs/48818764647
+          Symbols: Madeira-native-symbols in build 48819385506
           Publication revision: __PUBLICATION_REVISION__
           IPA SHA256: __BUILT_IPA_SHA256__
 
-          Installed ad43b5dc is verified. Current run 8A9C1305 has eight consecutive foreground gaps >3 seconds totaling 65.060326 seconds. Hooks 1779 to 1780 span 16.062721 seconds. Thirteen contained main intervals total 15.278691 seconds, 5.511287 kernel and 0.180858 user CPU. Twelve of fourteen PCs resolve to animationsystem.dll; six aligned release stores access separate pages inside one 32-MiB externally backed region in a 1-GiB private view. Region size is not proof of commit size. GPU execution is 1.137 s across a 77.286-s rendering batch. Whole-host writes/faults do not identify a file/thread or prove the kernel operation. The retained periodic remote span is 226 advances / 122.025751 s, broader than the supplied comparable subset, not steady gameplay FPS. The longest stall ends 37.202217 seconds before export. Export CPU contention and later focus changes cannot explain that earlier stall and remain separate unknowns. No network timeout or lifecycle policy changes.
+          Installed fcd44fc9 is verified. Current run A3834E60 has a 90.544074-second pacing-hook gap crossing a server shutdown, not a captured network timeout or application crash. The controlled pre-shutdown 09:56:00-21 EST window contains 18.820885 seconds of main intervals, 18.558118 seconds kernel CPU and 0.109265 user CPU. All 17 decoded accesses are aligned noncrossing release stores into external backing. Explicit operation/recovery counters are unchanged. App-wide writes increase 6,312,419,328 bytes; that does not identify the file, thread, storage writes or expensive kernel operation. An earlier zero-main-CPU interval still contains about 302 MB/s app-accounted writes. The final graphics snapshot has 32,393 nonfailure results and no failures. Export follows the shutdown.
 
-          Source defect: per-view/band limits strand about 8 MiB streaming capacity while prefix-only grants miss interior stores. Eligible actual fresh private subcommits >=8 MiB in the second half of their reservation can now borrow unused streaming capacity up to 12 MiB per view/band. Two equal windows are centered in the two halves of the actual fresh interval, at most 4 MiB each and one quarter of the request overall. Small requests retain their original limits. General 8 MiB, stream 24 MiB and global 32 MiB caps stay intact. Geometry is independent of available credit so retained recommit receipts remain discoverable at a full cap. No sampled address, instruction, generation, map name, time or guest payload controls production. Relative position is a semantic growth heuristic, not proof of write heat or chronological growth; an early high-half request can still borrow. Unsupported geometry and failed admissions use the normal file path; no live memory is migrated or discarded.
+          The old 32-MiB allowance is full before remote loading. Rearranging it again cannot cover most later writes. The new separate adaptive tier keeps eligible entirely fresh 1-4 MiB private data ranges anonymous, and at most a 2-MiB frontier of fresh ranges >=64 MiB. Cold remainders and unsupported ranges keep the old file path. No sampled address, generation, instruction, map name, timestamp or payload controls allocation. Pre-mutation freshness, owner/lease/view generation, virtual_mutex, aliases/JIT/images/guard/execute exclusions, protection semantics and zero-fill remain authoritative. No live data is migrated, discarded or prefaulted.
 
-          Each window uses a fresh native physical-budget query, existing two-floor/held/request margin and graphics-credit subtraction, owner/lease/view identity and success-only fresh anonymous-zero mapping before charge publication. Existing charged windows require another verified zero replacement at recommit. At most two windows and three coalesced file ranges are processed under the existing VM lifetime protection. Failed protection never enters backing. Partial grant/refusal preserves exact accounting and guest status. Native unmap/replacement receipts retire exact pages; guest decommit or exit text alone cannot refund them. More mappings/metadata fragmentation are possible; fewer explicit syscalls are not claimed.
+          This is not a blind memory-limit increase: the old general8/stream24/total32 MiB policy stays intact, while the new tier has a hard256 MiB logical ceiling and a smaller dynamic physical envelope. Every decision uses fresh native available memory after outstanding graphics credits. New adaptive admission requires at least four safety floors available and leaves two floors plus the whole old commitment plus TWICE the next adaptive commitment. Existing adaptive resident/compressed and prospective untouched pages are all charged conservatively; compression is not free. Legacy growth and retained-zero reuse also include the adaptive commitment. Unknown/busy/insufficient budgets fail closed to ordinary backing. Anonymous pages cost physical headroom; the OS/application limits, graphics floor and valid credits are unchanged.
 
-          Hash-frozen installed producer/header versus candidate actual decoder, pre-mutation planner and caller: four large views receive mixed 512-KiB requests in multiple bands, consuming 8 MiB general + 16 MiB streaming. Four earlier 32-MiB first-half commits remain live. The rejected first candidate spends the loan on one of them, then covers none of the later sites; the hash-frozen production header reproduces this. Final eligibility reserves those loans for second-half growth. For a subsequent skewed second-half 32-MiB request, installed code maps 32 MiB to the external pager and covers zero of six representative write pages anonymously. Candidate uses the unused 8 MiB for two interior windows, maps 24 MiB externally and covers four of six write pages, with 32 MiB aggregate peak. This is 66.7% representative site coverage and logical mapping traffic, not a physical-storage-write or phone footprint saving. Actual commit layouts and write frequency are not available. Sixty-four sustained native retirement cycles, late competitors, partial/duplicate retirement, unknown/insufficient pressure, one-window success/second-query failure, native/file refusal, 64 reused owner lifetimes and four concurrent allocators pass normal/ASan/UBSan checks.
+          Native anonymous-zero mapping must succeed before charge publication. Retained recommits establish zeros again with identity-bound receipts. Only actual native unmap/replacement success refunds exact pages; guest decommit, exit text or quarantine does not. Partial/duplicate retirement, failed optional maps, table exhaustion and caller protection failure keep truthful guest results and recoverable accounting. The fixed512 lifetime table, file cap, offset reuse/punch quarantine and all other runtime safeguards remain.
 
-          Actual owned anonymous and sparse-file mappings execute the production fresh producer and caller. Every byte and neighboring sentinels are checked after timing, along with poisoned writable decommit/recommit, unknown/failed producers and complete retirement. Other-view commitment in this mapped fixture is an explicit metadata budget adapter; the separate replay executes all four callers. Darwin queries require an anonymous selected window and externally paged remainder.
+          Hash-frozen installed source versus candidate actual decoder, pre-mutation planner, commit caller and controller: four large reservations first exhaust the old32 MiB, then receive twelve128-MiB fresh ranges and128 one-MiB ranges at a modeled875-MiB graphics-adjusted budget. Installed code covers0/9,044 representative hot pages anonymously; candidate covers9,044/9,044 using152 MiB adaptive commitment, reducing logical external transitions by152 MiB. These are workload coverage/accounting figures, not measured RAM or storage-write savings. The full fresh layout on the phone is unknown. Concurrent requests, hard256 MiB ceiling, exact pressure boundary, unknown budget,96 lifetimes, partial/duplicate retirement,512 fragmented survivors, native/file failure rollback, aliases/ownership/exclusions and real owned-memory sentinel/zero/recommit/teardown pass normal and ASan/UBSan checks. Existing legacy-lane regressions remain active below the adaptive entry threshold.
 
-          Final-source Darwin normal fixture, 3,145,728 release stores: installed major faults 6, minor 0, kernel CPU 212 us, user 9.643 ms, p50/p95/max batch latency 72/100/330 us. Candidate major faults 2, minor 4, kernel 41 us, user 1.175 ms, latency 9/11/50 us. This one sample is faster, but earlier same-path runs showed installed/candidate kernel 45/52 us and p50/p95/max 8/10/53 versus 9/11/32 us, and sometimes a worse candidate p95 (90 versus 9 us). The final-source app-run repeat reports installed/candidate major faults 6/2, minor 0/4, kernel CPU 34/38 us, user 1.113/1.156 ms and p50/p95/max latency 8/10/43 versus 9/11/38 us. That repeat does not show a consistent time improvement. Sanitized runs are correctness checks, not comparable speed evidence. No forced pressure, msync, eviction or protected accesses. Wide variance in these tiny resident-host timings, page caching, compiler layout and scheduling prevents a consistent host or iPhone speedup claim; fewer externally paged representative pages is demonstrated, the expensive phone kernel mechanism is not. The final-source preserved upload/pool real-Metal gate passed on its first attempt with genuine GPU completion/readback. Candidate initialized all 4872 subresources, target reached after 33.976584 ms, with zero extra staging growth and the unchanged <=50-ms configured wait. A superseded-source attempt earlier refused genuine noncompletion after 52.065833 ms at 2674 subresources; that failed job and downloaded artifact/hash remain retained. No assertion, timeout or completion result was relaxed. This GPU gate is not a measurement of the private-memory candidate.
+          Same-source standard-xcode-27 Darwin measurements use actual native map/zero/advice producers and the candidate fresh commit path, with explicit owned-VM/ledger and875-MiB budget adapters. Repeated/scattered1-MiB writes,128-MiB sparse-hot and populated ranges,32-MiB deep-interior writes, separate16-byte crossing stores and bounded dirty turnover are measured in mirrored order. Initial population, resident writes and pressure are separate; full contents are verified afterward. Main CPU is thread-specific, IO/fault counters process-wide. Explicit MS_SYNC is a separately labelled control, not a demonstrated phone operation. The ordinary-pressure1-MiB trials take165.238/229.067 ms installed versus149.270/200.059 ms candidate (about10-13% lower); p95 is608/525 versus533/641 us, mixed. Writeback-control1-MiB times are247.962/247.915 versus247.655/194.703 ms. Larger/crossing cases have mixed timing; no seconds-long kernel saturation was reproduced and no uniform speedup is claimed. Candidate footprint costs roughly1 MiB for the small range and2 MiB for the128-MiB frontier, unlike making the whole large range anonymous. All210 measurement rows are retained in private-pager-results.json. The kernel cause and iPhone performance benefit remain unresolved.
 
-          The first implementation build compiled successfully but independent verification failed because the inspector selected-function list omitted the new interior helper. The final source adds that selection and a complete Mach-O parser regression with a hash-frozen failing old inspector. A further expanded production replay rejected the first borrowing policy because an early bulk request consumed the loan before later demand. The superseded rebuild was cancelled and the final source narrows borrowing to second-half growth, with the rejected policy retained as a frozen control. The failed build/logs remain retained; it was not published. All five same-source gates pass on standard xcode-27 and established Linux/Windows runners. The packaged native image must contain actual executable interior planner and producer reached from commit, including native zero mapping and rollback, plus source/header hashes, linked provenance, native UUID and matching symbols. interior-backing-package.json records the binding; old binaries plus markers cannot pass. Public download is compared byte-for-byte by publication and independently downloaded and inspected again.
+          Same-source real Metal preserves actual device execution, GPU completion, readback and resource/view/native lifetimes. The completed-tail candidate initializes all4,872 contiguous uploads with one32-MiB block, zero additional staging growth and a genuine event wait of30.542542 ms under the unchanged50-ms policy. All five existing gates plus the Darwin measurement pass on standard public-repository runners. Package verification binds actual executable adaptive providers and the fresh commit caller to source/header hashes, Native UUID and symbol archive, not marker strings alone. adaptive-private-package.json records the binding. Public IPA bytes are compared with the immutable build, then independently downloaded and inspected.
 
-          The current final graphics snapshot has 35,689 nonfailure results and zero failure categories. The final graphics export tail remains unchanged. Retained-zero/union, adjacent reuse, private pager advice, bounded allowance, quarantine/offset reuse, completed-upload-tail/50-ms budget, GPU ownership, retirement epoch and incomplete-owner retry, shader compression, constrained FIFO, small buffers, lookup/callret no-scan, TSO/STLR/recovery/QoS and 768+384 MiB JIT protections remain. Installation/bundle ID/entitlements, prefix/account/game/configuration/input are preserved. No graphics-quality or safety-floor changes.
+          Preserved: Steam/account/prefix/game/configuration/input, bundle/entitlements/upgrade path, JIT768+384 MiB and prepared executable backing, TSO/recovery, lookup/callret no-scan, constrained FIFO, small buffers, shader compression, upload-tail/retirement/epoch/incomplete-owner recovery, admission floors/credits, retained-zero/adjacent reuse, private pager advice and deferred backing retirement. No network timeout, graphics-quality or installer changes.
 
-          Actual changed-path coverage, phone headroom/compression, frame/input response, stalls, late texture failures and sustained remote survival remain device questions. Install over existing Madeira without uninstalling; use the normal foreground Steam/CS2 flow, responsive Mirage team selection and at least five minutes of play after activation, then Export Run. Inspect swap-interior-v1 policy=interior-borrow-v1 grants/reuses separately from logical selected bytes and host footprint. Check rendering, textures, input, timeout and survival separately. No claim of playable CS2 or exact kernel-cause resolution.
+          Install over existing Madeira without uninstalling. Use normal foreground Steam/CS2 launch, responsive team selection and sustained remote play beyond the prior90-second gap and earlier OOM windows, then Export Run. Check adaptive grants/held/refusals against measured headroom, frame and input progress, textures, allocation failures and survival separately. This is a functional candidate, not confirmed playable CS2 or a proven cure for the long stalls.
           NOTES
           python3 - <<'PY_NOTES'
           import os
@@ -455,7 +500,7 @@ jobs:
           p.write_text(p.read_text().replace('__BUILT_IPA_SHA256__', os.environ['SOURCE_IPA_SHA256']).replace('__PUBLICATION_REVISION__', os.environ['GITHUB_SHA']))
           PY_NOTES
           if gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            gh release edit "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --title 'Madeira fcd44fc9 - fresh interior streaming candidate' --notes-file "$RUNNER_TEMP/ipa-release-notes.txt"
+            gh release edit "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --title 'Madeira 01d9d636 - headroom-gated private backing candidate' --notes-file "$RUNNER_TEMP/ipa-release-notes.txt"
           else
             python3 - <<'PY_RELEASE_REF'
           import json,os,subprocess
@@ -469,9 +514,9 @@ jobs:
           else:tag=matches[0]
           assert tag['object']['type']=='commit' and tag['object']['sha']==publication
           PY_RELEASE_REF
-          gh release create "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --title 'Madeira fcd44fc9 - fresh interior streaming candidate' --notes-file "$RUNNER_TEMP/ipa-release-notes.txt" --draft --prerelease
+          gh release create "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --title 'Madeira 01d9d636 - headroom-gated private backing candidate' --notes-file "$RUNNER_TEMP/ipa-release-notes.txt" --draft --prerelease
           fi
-          gh release upload "$RELEASE_TAG" release-output/Madeira.ipa release-output/SHA256SUMS release-output/recovery-package.json release-output/run-evidence-package.json release-output/native-symbols.json release-output/dxmt-cache-credit-package.json release-output/upload-batch-package.json release-output/retained-union-package.json release-output/reservation-distribution-package.json release-output/interior-backing-package.json release-output/fex-callret-package.json release-output/fex-lookup-package.json release-output/udp-destination-package.json release-output/small-buffer-package.json release-output/small-buffer-metal-results.json --repo "$GITHUB_REPOSITORY" --clobber
+          gh release upload "$RELEASE_TAG" release-output/Madeira.ipa release-output/SHA256SUMS release-output/recovery-package.json release-output/run-evidence-package.json release-output/native-symbols.json release-output/dxmt-cache-credit-package.json release-output/upload-batch-package.json release-output/retained-union-package.json release-output/reservation-distribution-package.json release-output/interior-backing-package.json release-output/adaptive-private-package.json release-output/private-pager-results.json release-output/fex-callret-package.json release-output/fex-lookup-package.json release-output/udp-destination-package.json release-output/small-buffer-package.json release-output/small-buffer-metal-results.json --repo "$GITHUB_REPOSITORY" --clobber
           gh release edit "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --draft=false --prerelease --latest=false
       - name: Verify the public download without authentication
         run: |
