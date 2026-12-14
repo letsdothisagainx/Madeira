@@ -13,7 +13,7 @@ permissions:
   contents: write
 
 concurrency:
-  group: publish-ipa-b100272e
+  group: publish-ipa-fa0e5181
   cancel-in-progress: false
 
 jobs:
@@ -22,23 +22,23 @@ jobs:
     timeout-minutes: 10
     env:
       GH_TOKEN: ${{ github.token }}
-      SOURCE_REVISION: b100272eee59a4124f22cc05b2ce2f58662adde2
-      SOURCE_RUN: '48880947199'
-      CHECKS_RUN: '48879337757'
-      UDP_RUN: '48879347640'
-      UDP_REFERENCE_RUN: '48879352820'
-      SOURCE_UUID: 4460FABD-B605-3D5A-B45C-7F3EBA1B1FB3
-      SOURCE_ARCHIVE_SHA256: b090511666fbd3ba7360a40cdb4da92753a4ba2e11994383478b132f347758dd
-      SOURCE_ARTIFACT_ID: '16572798468'
-      SYMBOL_ARTIFACT_ID: '16573087855'
-      SYMBOL_ARCHIVE_SHA256: 8a106074592406fadbe5a53e516b780ed69f0c5fb4436eb5b8ffb8cae355a951
-      METAL_RUN: '48879342644'
-      METAL_ARTIFACT_ID: '16572580036'
-      METAL_ARCHIVE_SHA256: 3ad89d1eb7350dc3d49aca04bd42a01820b89e2903eb7bab04bd9d43acbf2d86
-      PAGER_RUN: '48879332910'
-      PAGER_ARTIFACT_ID: '16572550574'
-      PAGER_ARCHIVE_SHA256: ae8bcf72de1db7accbc5e217b62f37f3920187291b11123d137a27ffc87e88e5
-      RELEASE_TAG: ipa-b100272e
+      SOURCE_REVISION: fa0e51813787679436e30ebfe82e26f599c7769a
+      SOURCE_RUN: '49207015856'
+      CHECKS_RUN: '49205456736'
+      UDP_RUN: '49205462623'
+      UDP_REFERENCE_RUN: '49205465488'
+      SOURCE_UUID: B752825C-FA81-30BB-AB62-E106B54EC68B
+      SOURCE_ARCHIVE_SHA256: 15718bf51930b62a9dc29a27f4536e53f5774b7e97014db4918775686c40c144
+      SOURCE_ARTIFACT_ID: '16716071312'
+      SYMBOL_ARTIFACT_ID: '16715762211'
+      SYMBOL_ARCHIVE_SHA256: cd61187bf2467358ce8be0d85497dcef43790689b2c8e6fdc85c78611bc10176
+      METAL_RUN: '49205459781'
+      METAL_ARTIFACT_ID: '16714897392'
+      METAL_ARCHIVE_SHA256: 8188d594400d3be4994536c741a3f949ce6469e30db3b38c4517fde9882285ac
+      PAGER_RUN: '49205453664'
+      PAGER_ARTIFACT_ID: '16714867243'
+      PAGER_ARCHIVE_SHA256: fab5e42e7045758449ccdd38b5ccf4b06cda719388c198131b2fad8080972b59
+      RELEASE_TAG: ipa-fa0e5181
     steps:
       - name: Require the exact successful build and artifact
         run: |
@@ -109,7 +109,7 @@ jobs:
           PY
       - uses: actions/checkout@v4
         with:
-          ref: b100272eee59a4124f22cc05b2ce2f58662adde2
+          ref: fa0e51813787679436e30ebfe82e26f599c7769a
           persist-credentials: false
       - uses: actions/checkout@v4
         with:
@@ -346,12 +346,13 @@ jobs:
           assert package['retainedZeroRecommit']['legacyCeilingBytes']==33554432
           assert len(package['retainedZeroRecommit']['adaptivePaths'])==4
           assert package['retainedZeroRecommit']['adaptiveFreshProducer']
-          assert package['retainedZeroRecommit']['reservationPolicy']=='reservation-coverage-v1'
+          assert package['retainedZeroRecommit']['reservationPolicy']=='reservation-fair-suffix-v1'
           assert package['retainedZeroRecommit']['reservationFreshProducer']
-          assert len(package['retainedZeroRecommit']['reservationPaths'])==5
+          assert len(package['retainedZeroRecommit']['reservationPaths'])==6
           assert package['retainedZeroRecommit']['ordinaryCeilingBytes']==134217728
           assert package['retainedZeroRecommit']['reservationCeilingBytes']==134217728
-          assert package['retainedZeroRecommit']['reservationRequestCeilingBytes']==67108864
+          assert package['retainedZeroRecommit']['reservationViewCeilingBytes']==25165824
+          assert package['retainedZeroRecommit']['reservationRequestCeilingBytes']==33554432
           assert len(package['retainedZeroRecommit']['coveragePaths'])==2
           assert package['machRetryEpisodePolicy'] == 'mach-retry-episode-v1'
           assert package['machRetryCompiledCallers'] == ['Mach-delivery', 'POSIX-bus-repair']
@@ -362,25 +363,25 @@ jobs:
           assert package['loaderCleanupProtocol'] == 1
           from pathlib import Path
           import hashlib
-          assert hashlib.sha256(Path('build/ntdll-unix/virtual_ios.c').read_bytes()).hexdigest()=='da7f69b353de47e1ba34c91fa80374a43c8ea1dbbb712c3262c2a6e79f0194e0'
-          assert hashlib.sha256(Path('build/ntdll-unix/cs2_churn_backing.h').read_bytes()).hexdigest()=='67975e36918f3ceff480f88b875640f1594639b4097ee67fb32e647906a127f0'
-          assert hashlib.sha256(Path('tools/check-store-recovery-package.py').read_bytes()).hexdigest()=='b2991d6662a9f02ef757f0df453a722759a09b30b90fbf2b616bac24ccf41c18'
+          assert hashlib.sha256(Path('build/ntdll-unix/virtual_ios.c').read_bytes()).hexdigest()=='65018f727937770cbb6d7803534d19c0e1e4cb24247fb44281f49dd94dfc8135'
+          assert hashlib.sha256(Path('build/ntdll-unix/cs2_churn_backing.h').read_bytes()).hexdigest()=='1defa6d8f9937f8b7df6db6835f936e7c493ec67f59e53eeb25e9267eec3bd13'
+          assert hashlib.sha256(Path('tools/check-store-recovery-package.py').read_bytes()).hexdigest()=='3dcd1470422da56b09eeb478ea62720e931608db3749cdebeae8906b324c5e67'
           native=json.load(open('release-output/upload-batch-package.json'))['native']
-          receipt=dict(source=os.environ['SOURCE_REVISION'],build=os.environ['SOURCE_RUN'],nativeUUID=os.environ['SOURCE_UUID'],policy='live-zero-union-v1',compiledCoverage=package['retainedZeroRecommit'],nativeImageSHA256=native['nativeSHA256'],sourceSHA256={'build/ntdll-unix/virtual_ios.c': 'da7f69b353de47e1ba34c91fa80374a43c8ea1dbbb712c3262c2a6e79f0194e0', 'build/ntdll-unix/cs2_churn_backing.h': '67975e36918f3ceff480f88b875640f1594639b4097ee67fb32e647906a127f0', 'tools/check-store-recovery-package.py': 'b2991d6662a9f02ef757f0df453a722759a09b30b90fbf2b616bac24ccf41c18'})
+          receipt=dict(source=os.environ['SOURCE_REVISION'],build=os.environ['SOURCE_RUN'],nativeUUID=os.environ['SOURCE_UUID'],policy='live-zero-union-v1',compiledCoverage=package['retainedZeroRecommit'],nativeImageSHA256=native['nativeSHA256'],sourceSHA256={'build/ntdll-unix/virtual_ios.c': '65018f727937770cbb6d7803534d19c0e1e4cb24247fb44281f49dd94dfc8135', 'build/ntdll-unix/cs2_churn_backing.h': '1defa6d8f9937f8b7df6db6835f936e7c493ec67f59e53eeb25e9267eec3bd13', 'tools/check-store-recovery-package.py': '3dcd1470422da56b09eeb478ea62720e931608db3749cdebeae8906b324c5e67'})
           Path('release-output/retained-union-package.json').write_text(json.dumps(receipt,sort_keys=True)+'\n')
-          assert hashlib.sha256(Path('build/ntdll-unix/virtual_ios.c').read_bytes()).hexdigest()=='da7f69b353de47e1ba34c91fa80374a43c8ea1dbbb712c3262c2a6e79f0194e0'
-          assert hashlib.sha256(Path('build/ntdll-unix/cs2_churn_backing.h').read_bytes()).hexdigest()=='67975e36918f3ceff480f88b875640f1594639b4097ee67fb32e647906a127f0'
+          assert hashlib.sha256(Path('build/ntdll-unix/virtual_ios.c').read_bytes()).hexdigest()=='65018f727937770cbb6d7803534d19c0e1e4cb24247fb44281f49dd94dfc8135'
+          assert hashlib.sha256(Path('build/ntdll-unix/cs2_churn_backing.h').read_bytes()).hexdigest()=='1defa6d8f9937f8b7df6db6835f936e7c493ec67f59e53eeb25e9267eec3bd13'
           assert hashlib.sha256(Path('build/ntdll-unix/run_evidence_native.h').read_bytes()).hexdigest()=='cbac95a5c4664ce2766afff85c8c4bbaccbc87d25943b9a223f0350f40ceb9ca'
           assert hashlib.sha256(Path('app/Madeira/RunEvidence.swift').read_bytes()).hexdigest()=='ba1f6b8b65dedd629348524ebf7605916f2795ad900a8693c6c4a44870c274a6'
           assert hashlib.sha256(Path('app/Madeira/RunDiagnostics.swift').read_bytes()).hexdigest()=='c4b696d5b03b8b1b664b6e14a84bff149412231f1ea2ac8da1af3936e2aa8f0e'
           assert hashlib.sha256(Path('app/Madeira/LogStore.swift').read_bytes()).hexdigest()=='0696bf8e7b8a9de3ed4b1b0c0767455bb8c793efc639afe63f4fd69526204abf'
-          assert hashlib.sha256(Path('tools/check-store-recovery-package.py').read_bytes()).hexdigest()=='b2991d6662a9f02ef757f0df453a722759a09b30b90fbf2b616bac24ccf41c18'
+          assert hashlib.sha256(Path('tools/check-store-recovery-package.py').read_bytes()).hexdigest()=='3dcd1470422da56b09eeb478ea62720e931608db3749cdebeae8906b324c5e67'
           assert hashlib.sha256(Path('tools/check-run-evidence-package.py').read_bytes()).hexdigest()=='dd91a1f533c944487aabb080d68168b32209e7fb85eaa004f57626222edf7e32'
-          distribution=dict(source=os.environ['SOURCE_REVISION'],build=os.environ['SOURCE_RUN'],nativeUUID=os.environ['SOURCE_UUID'],policy='reservation-fair-v1',compiledCoverage=package['retainedZeroRecommit'],nativeImageSHA256=native['nativeSHA256'],sourceSHA256={'build/ntdll-unix/virtual_ios.c': 'da7f69b353de47e1ba34c91fa80374a43c8ea1dbbb712c3262c2a6e79f0194e0', 'build/ntdll-unix/cs2_churn_backing.h': '67975e36918f3ceff480f88b875640f1594639b4097ee67fb32e647906a127f0', 'build/ntdll-unix/run_evidence_native.h': 'cbac95a5c4664ce2766afff85c8c4bbaccbc87d25943b9a223f0350f40ceb9ca', 'app/Madeira/RunEvidence.swift': 'ba1f6b8b65dedd629348524ebf7605916f2795ad900a8693c6c4a44870c274a6', 'app/Madeira/RunDiagnostics.swift': 'c4b696d5b03b8b1b664b6e14a84bff149412231f1ea2ac8da1af3936e2aa8f0e', 'app/Madeira/LogStore.swift': '0696bf8e7b8a9de3ed4b1b0c0767455bb8c793efc639afe63f4fd69526204abf', 'tools/check-store-recovery-package.py': 'b2991d6662a9f02ef757f0df453a722759a09b30b90fbf2b616bac24ccf41c18', 'tools/check-run-evidence-package.py': 'dd91a1f533c944487aabb080d68168b32209e7fb85eaa004f57626222edf7e32'},graphicsSnapshot='final-owned-native-graphics-v1')
+          distribution=dict(source=os.environ['SOURCE_REVISION'],build=os.environ['SOURCE_RUN'],nativeUUID=os.environ['SOURCE_UUID'],policy='reservation-fair-v1',compiledCoverage=package['retainedZeroRecommit'],nativeImageSHA256=native['nativeSHA256'],sourceSHA256={'build/ntdll-unix/virtual_ios.c': '65018f727937770cbb6d7803534d19c0e1e4cb24247fb44281f49dd94dfc8135', 'build/ntdll-unix/cs2_churn_backing.h': '1defa6d8f9937f8b7df6db6835f936e7c493ec67f59e53eeb25e9267eec3bd13', 'build/ntdll-unix/run_evidence_native.h': 'cbac95a5c4664ce2766afff85c8c4bbaccbc87d25943b9a223f0350f40ceb9ca', 'app/Madeira/RunEvidence.swift': 'ba1f6b8b65dedd629348524ebf7605916f2795ad900a8693c6c4a44870c274a6', 'app/Madeira/RunDiagnostics.swift': 'c4b696d5b03b8b1b664b6e14a84bff149412231f1ea2ac8da1af3936e2aa8f0e', 'app/Madeira/LogStore.swift': '0696bf8e7b8a9de3ed4b1b0c0767455bb8c793efc639afe63f4fd69526204abf', 'tools/check-store-recovery-package.py': '3dcd1470422da56b09eeb478ea62720e931608db3749cdebeae8906b324c5e67', 'tools/check-run-evidence-package.py': 'dd91a1f533c944487aabb080d68168b32209e7fb85eaa004f57626222edf7e32'},graphicsSnapshot='final-owned-native-graphics-v1')
           Path('release-output/reservation-distribution-package.json').write_text(json.dumps(distribution,sort_keys=True)+'\n')
           interior=dict(distribution,policy='interior-borrow-v1')
           Path('release-output/interior-backing-package.json').write_text(json.dumps(interior,sort_keys=True)+'\n')
-          adaptive=dict(distribution,policy='reservation-coverage-v1')
+          adaptive=dict(distribution,policy='reservation-fair-suffix-v1')
           Path('release-output/adaptive-private-package.json').write_text(json.dumps(adaptive,sort_keys=True)+'\n')
           assert package['loaderCleanupArchitectures'] == ['aarch64','arm64ec','i386']
           assert package['loaderObservationBridgeProtocol'] == 1
@@ -429,13 +430,18 @@ jobs:
             if '=' not in field:continue
             k,val=field.split('=',1);row[k]=int(val) if val.isdigit() else val
            return row
-          rows=[];large=[];coverage=[];delays=[]
+          rows=[];large=[];coverage=[];delays=[];successive=[];fair=[]
           with zipfile.ZipFile(archive) as z:
            assert z.testzip() is None
            for name in z.namelist():
             if not name.endswith('.log'):continue
             t=z.read(name).decode()
-            if name.startswith('large-reservations/'):
+            if name.startswith('successive-reservations/'):
+             assert 'PASS actual successive production producers' in t and 'platform=Darwin' in t
+             for line in t.splitlines():
+              if line.startswith('PAGER '):successive.append(fields(line))
+              elif line.startswith('FAIR_'):fair.append(dict(fields(line),kind=line.split()[0]))
+            elif name.startswith('large-reservations/'):
              assert 'PASS actual original/candidate producer' in t
              assert 'platform=Darwin' in t
              for line in t.splitlines():
@@ -452,14 +458,27 @@ jobs:
            assert len([d for d in delays if d['variant']==mode and d['actual-hold-ns']>=180_000_000_000 and d['locks-held']==0])==1
            for workload in range(6,12):
             assert len([r for r in large if r['mode']==mode and r['workload']==workload])==3
-          c={r['variant']:r for r in coverage if r['workload']==6};assert c['installed-01d9d636']['selected-hot-pages']=='0/19' and c['candidate']['selected-hot-pages']=='13/19'
+          c={r['variant']:r for r in coverage if r['workload']==6};assert c['installed-01d9d636']['selected-hot-pages']=='0/19' and 0<int(c['candidate']['selected-hot-pages'].split('/')[0])<19
+          assert len(successive)==40
+          for variant in ('installed','even32','suffix32','candidate'):
+           assert len([r for r in successive if r['mode']==variant])==10
+           assert len([r for r in fair if r['kind']=='FAIR_DELAY' and r['variant']==variant and r['actual-hold-ns']>=60_000_000_000 and r['locks-held']==0])==1
+           logical=next(r for r in fair if r['kind']=='FAIR_LOGICAL' and r['variant']==variant)
+           assert logical['early']==('10/18' if variant in ('installed','even32') else '7/18')
+           assert logical['late']==('1/22' if variant in ('installed','even32') else '22/22')
+          fourth={r['variant']:r for r in fair if r['kind']=='FAIR_COVERAGE'}
+          assert fourth['installed']['fourth-late']=='0/22' and fourth['candidate']['fourth-late']=='22/22'
+          assert fourth['candidate']['per-view']<=24*(1<<20)
+          assert next(r for r in fair if r['kind']=='FAIR_FIFTH' and r['variant']=='candidate')['per-view']>0
+          mid={r['variant']:r for r in fair if r['kind']=='FAIR_MIDCALL'}
+          assert mid['installed']['late']=='0/22' and mid['candidate']['late']=='22/22'
           summary=[]
           for w in range(6,12):
            old=next(r for r in large if r['mode']=='installed-01d9d636' and r['workload']==w and r['stage']=='dirty-turnover-pressure')
            new=next(r for r in large if r['mode']=='candidate' and r['workload']==w and r['stage']=='dirty-turnover-pressure')
            cv={r['variant']:r['selected-hot-pages'] for r in coverage if r['workload']==w}
            summary.append(dict(workload=w,coverage=cv,installed=old,candidate=new))
-          receipt=dict(source=os.environ['SOURCE_REVISION'],run=os.environ['PAGER_RUN'],artifact=os.environ['PAGER_ARTIFACT_ID'],archiveBytes=archive.stat().st_size,archiveSHA256=hashlib.sha256(archive.read_bytes()).hexdigest(),rows=rows,largeRows=large,coverage=coverage,delays=delays,summary=summary,limits='Owned Darwin production map/zero/advice/fresh caller with explicit view/ledger/offset and graphics-adjusted budget adapters. One delayed trial per variant; process IO/faults not file or physical storage attribution. No claim of phone speed, eliminated kernel stall or uniform improvement.')
+          receipt=dict(source=os.environ['SOURCE_REVISION'],run=os.environ['PAGER_RUN'],artifact=os.environ['PAGER_ARTIFACT_ID'],archiveBytes=archive.stat().st_size,archiveSHA256=hashlib.sha256(archive.read_bytes()).hexdigest(),rows=rows,largeRows=large,coverage=coverage,delays=delays,summary=summary,successiveRows=successive,fairRecords=fair,limits='Owned Darwin production map/zero/advice/fresh caller with explicit view/ledger/offset and graphics-adjusted budget adapters. One delayed trial per variant; process IO/faults not file or physical storage attribution. No claim of phone speed, eliminated kernel stall or uniform improvement.')
           Path('release-output/private-pager-results.json').write_text(json.dumps(receipt,sort_keys=True)+'\n')
           PY_PAGER
       - name: Verify matching retained native symbols
@@ -483,36 +502,49 @@ jobs:
       - name: Publish the same IPA as a stable prerelease asset
         run: |
           cat > "$RUNNER_TEMP/ipa-release-notes.txt" <<'NOTES'
-          Madeira b100272eee59a4124f22cc05b2ce2f58662adde2 - bounded large reservation coverage candidate
+          Madeira fa0e51813787679436e30ebfe82e26f599c7769a - fair fresh reservation shares and suffix priority
 
-          Implementation and built source: b100272eee59a4124f22cc05b2ce2f58662adde2
+          Implementation and built source: fa0e51813787679436e30ebfe82e26f599c7769a
           Branch: codex/cs2-live-memory-upload-reuse-20261116
-          Native UUID: 4460FABD-B605-3D5A-B45C-7F3EBA1B1FB3
-          Build and independent package verification: https://github.com/letsdothisagainx/Madeira/actions/runs/48880947199
-          Regressions/iPhone SDK: https://github.com/letsdothisagainx/Madeira/actions/runs/48879337757
-          Darwin production-mapping comparison: https://github.com/letsdothisagainx/Madeira/actions/runs/48879332910
-          Real Metal: https://github.com/letsdothisagainx/Madeira/actions/runs/48879342644
-          UDP: https://github.com/letsdothisagainx/Madeira/actions/runs/48879347640
-          Windows/Darwin references: https://github.com/letsdothisagainx/Madeira/actions/runs/48879352820
-          Matching symbols: Madeira-native-symbols in build 48880947199
+          Native UUID: B752825C-FA81-30BB-AB62-E106B54EC68B
+          Build and independent package verification: https://github.com/letsdothisagainx/Madeira/actions/runs/49207015856
+          Regressions/iPhone SDK: https://github.com/letsdothisagainx/Madeira/actions/runs/49205456736
+          Actual Darwin installed/alternative/candidate mapping comparison: https://github.com/letsdothisagainx/Madeira/actions/runs/49205453664
+          Real Metal: https://github.com/letsdothisagainx/Madeira/actions/runs/49205459781
+          UDP: https://github.com/letsdothisagainx/Madeira/actions/runs/49205462623
+          Windows/Darwin references: https://github.com/letsdothisagainx/Madeira/actions/runs/49205465488
+          Matching symbols: Madeira-native-symbols in build 49207015856
           Publication revision: __PUBLICATION_REVISION__
           IPA SHA256: __BUILT_IPA_SHA256__
 
-          Source01's large fresh path only protects a2-MiB prefix and can exhaust all256 MiB on startup allocations. It returns before the legacy second-half interior selector. First-half large reservation subcommits consequently miss deep writes even with free quota. This candidate reserves128 MiB of the SAME256-MiB adaptive ceiling for large subcommits within reservations >=512 MiB; ordinary small allocations and whole-view frontiers share the other128 MiB. Each large request selects at most64 MiB, whole when it fits or distributed over up to eight request-local strata retaining useful prefix coverage. Per-view ceiling128 MiB. Both reservation halves qualify without instruction, map, sampled-address or elapsed-time rules. The old32-MiB allowance is unchanged.
+          Installed b100's one-view128-MiB quota permits two early64-MiB requests to consume the entire reservation lane. Later views receive no adaptive grant, regardless of useful interior placement. The candidate limits NEW commitment to24 MiB per owner/lease/view-generation, preserving the same256-MiB adaptive,128-MiB ordinary,128-MiB reservation and32-MiB legacy ceilings. Five full view shares and a partial sixth can qualify; unlimited simultaneous views cannot be promised. Native retirement alone restores exact capacity, including partial/duplicate/lifetime-safe handling. No live payload is migrated.
 
-          Pre-mutation freshness, virtual_mutex, owner/lease/view identity, all protection/alias/JIT/image exclusions, graphics-adjusted native budget, four-floor entry threshold and two-floor plus legacy plus double adaptive charge remain required. No live data migration, reclamation or permission relaxation. Prepared accounting rows cannot evict one another. Unknown budgets, table bounds, native failure and partial success keep ordinary backing and truthful guest status. Native retirement alone refunds exact pages; decommit/recommit uses lifetime-bound fresh-zero receipts. New census: [swap-large-v1] policy=reservation-coverage-v1. Selected/backed/held bytes are logical coverage, not physical RAM saved.
+          Partial plans put approximately half the approved bytes in a contiguous suffix and distribute the rest across seven prefix/interior strata in the disjoint remaining span. Complete bounded bodies remain one interval. Low budgets reduce stratum count without reducing minimum size. The suffix gets the first native admission opportunity; each later interval resamples actual graphics-adjusted headroom. The plan stays sorted for file-gap construction. Data/protection/zero-fill semantics, pre-mutation freshness, VM serialization, alias/image/JIT exclusions, prepared-row rollback and genuine failures remain intact. The four-floor entry and two-floor plus legacy plus double adaptive charge are unchanged. Policy: [swap-large-v1] policy=reservation-fair-suffix-v1. Census decisions/logical bytes are not RAM freed or unique failed requests.
 
-          Hash-frozen installed Source01 versus actual candidate production caller/planner/controller and owned native maps: six whole-view startup allocations and248 one-MiB allocations compete before a first-half96-MiB request is retained untouched for three real minutes. Source01 covers0/19 captured relative scatter locations anonymously; candidate13/19. Independent64-MiB deep,128-MiB interior/prefix, second-half32-MiB and uniform128-MiB workloads follow. Identical payloads, small-resource retirement/reuse, pressure, full byte/neighbor checks and three poisoned decommit/recommit cycles execute. ASan/UBSan covers pressure, arithmetic, native failure, bounded-table exhaustion, prepared-group rollback and native retirement. Darwin measured CPU, elapsed/p50/p95/max, footprint, faults and process IO are retained with all246 rows in private-pager-results.json. One delayed trial per variant, modeled graphics-adjusted budget and owned VM/ledger/offset adapters limit attribution; no uniform speedup or reproduction of the phone's prolonged stall is claimed. Reserving quota can move competing small allocations to file backing and anonymous coverage costs physical headroom.
+          Hash-frozen ACTUAL installed b100 header/adaptive/commit producers versus fair32/even, fair32/suffix and fair24/suffix are compiled with identical owned fixtures on real standard-runner Darwin.112 MiB of ordinary data competes with three retained1-GiB reservations and repeated early commits in the first view. A fourth96-MiB mapping receives early writes,60-second delayed late writes and pressure; a fifth arrives with lower modeled headroom. Native retirement, later fresh subcommits, prior DustII scatter, independent64/128-MiB interior/prefix/uniform writes, dirty turnover, full/partial poisoned recommits, payload/neighbors and fresh zero contents are verified. VM/view/ledger/file-offset and graphics-adjusted budget adapters are explicit. Physical counters are measured; the1152->875->848-MiB budget is modeled.
 
-          Run59202355 has distinct phases: before inactivity6.025144s main kernel CPU with zero select growth; after reactivation9141select waits and8.793369s completed inclusive wait time. Reply-pipe reads and heap contention do not identify the wait object/owner. This patch changes neither waits nor networking and does not claim that later bottleneck fixed. All31002 current graphics results are nonfailures; the timeout is not a captured process crash.
+          Spatial comparison at a32-MiB planning input: installed even10/18 early and1/22 late; suffix7/18 and22/22. Through the actual caller with early competition, installed grants the fourth view nothing. Fair32/even covers0/22 late, fair32/suffix13/22 under the falling budget, and the candidate24-MiB share covers22/22 with a further partial fifth share. If the modeled headroom drops abruptly between native operations, installed retains only its initial prefix whereas the candidate retains the admitted suffix and safely file-backs the rest. These are logical eligibility/ownership results, not physical savings.
 
-          Measured first-touch phase:64-MiB interior main kernel CPU11.420 ms installed versus1.730 ms candidate, elapsed33.583 versus20.958 ms. Independent uniform128-MiB case: kernel36.436 versus17.642 ms, elapsed71.967 versus36.423 ms. The captured96-MiB scatter has13/19 coverage versus0/19 but dirty-turnover elapsed45.087 versus75.973 ms and kernel0.398 versus1.152 ms; the pressure worker completes1 versus2 cycles in those intervals, so this is not equal-attributed IO work. Sustained-pressure results are mixed, with no reproduced multi-second saturation or universal improvement. The combined startup/target workload has lower candidate physical footprint (about100.8 MB versus234.8 MB in the96-MiB pressure sample), while residency/compression differ; this is not isolated page-by-page RAM saving or a prediction for the phone. All exact metrics and coverage are published.
+          Actual Darwin measured comparisons, installed->candidate:
+          Early population: elapsed9.503->10.625 ms; main kernel CPU0.331->0.426 ms; p95557.000->536.000 us; footprint256526784->197708288 bytes.
+          Delayed late first touch: elapsed13.617->6.520 ms; main kernel CPU1.737->0.133 ms; p951698.000->215.000 us; footprint256526848->198085184 bytes.
+          Late dirty turnover: elapsed91.827->91.015 ms; main kernel CPU0.528->0.424 ms; p95693.000->525.000 us; footprint256592576->198167360 bytes.
+          Previous DustII scatter: elapsed61.183->51.010 ms; main kernel CPU0.769->0.349 ms; p95412.000->231.000 us; footprint256576128->198183744 bytes.
+          Independent uniform96MiB: elapsed1131.944->782.538 ms; main kernel CPU203.457->108.366 ms; p951819.000->610.000 us; footprint256609024->222693952 bytes.
+          Fifth view under falling headroom: elapsed97.466->103.946 ms; main kernel CPU0.523->0.852 ms; p95533.000->546.000 us; footprint256691136->222841856 bytes.
+          Independent64MiB interior: elapsed129.141->138.950 ms; main kernel CPU0.910->2.700 ms; p95576.000->678.000 us; footprint131384896->129337024 bytes.
+          Independent128MiB interior: elapsed131.634->125.416 ms; main kernel CPU3.109->3.621 ms; p95608.000->623.000 us; footprint125109888->123045568 bytes.
+          Independent128MiB prefix: elapsed55.308->53.826 ms; main kernel CPU0.277->0.386 ms; p95303.000->239.000 us; footprint123127424->123160256 bytes.
 
-          All required gates run against this exact source on standard public-repository runners. The first same-source Metal upload attempt genuinely missed its unchanged50-ms GPU completion deadline; the failed log is retained. The qualifying rerun must complete actual GPU/readback/lifetime checks, with no relaxed assertion or timeout. Package verification requires executable large selection/ready-reuse/budget/native-zero/rollback providers and their actual adaptive caller, with source hashes, module hashes and matching UUID/symbols. Adding a policy marker to old prefix-only code cannot pass. The publication downloads the immutable built IPA; independent public download verifies bytes and compiled paths again.
+          All raw210 original pressure rows,36 prior large-range rows and40 new successive/alternative rows, coverage, charges, delays, faults, IO and footprint/residency/compression are included in private-pager-results.json. Main CPU is thread-specific on Darwin; faults/IO are process-wide and do not identify a file, main-thread IO or physical storage writes. Pressure worker overlap can differ. One run per variant and fixed phase order limit statistical claims. No prolonged iPhone kernel saturation or universal speedup is claimed; reducing early-view coverage is a deliberate fairness tradeoff. Real phone headroom, stall behavior and sustained play remain unverified.
 
-          Preserved: installation/bundle/entitlements, prefix/account/game/configuration, Steam/JIT/input,768+384-MiB prepared executable pool, TSO/recovery, graphics floor/credits/quality, upload-tail and real completion, buffer pool/FIFO/retirement, shader compression, retained-zero and mixed-fresh backing, deferred retirement/quarantine, lookup/callret no-scan and UDP behavior.
+          The user's supplied03:xx Inferno77.081670-second foreground gap and21 later refusals are kept separate from the attached package's internal CURRENT run3A3038B9-CD08-446B-B9C1-0ECACC0901BE, export2026-12-13T20:56:41Z. That current namespace also verifies b100/UUID4460FABD and the full128-MiB lane/four unchanged plans/twelve maps, but its retained frame counts/generations differ and its latest graphics counters have26,269 nonfailure results and zero recorded allocation failures. No old crash, file-specific IO attribution or network diagnosis is imported. The21 refusals remain a regression guard; graphics floor192 MiB and full quality are preserved.
 
-          Install over existing Madeira without uninstalling. Follow normal foreground Steam/CS2 join/play, responsive team selection and sustained remote DustII/Mirage play beyond previous stall/timeout windows, then Export Run. Evaluate frame/input response, select waits, measured headroom, logical large coverage, textures, allocation failures and survival separately. This functional candidate is not verified playable CS2 or a confirmed cure for either stall.
+          All required same-source gates pass on standard public runners, with real Metal/GPU/readback/lifetime checks and Windows/Darwin UDP references. The qualifying third unchanged Metal attempt passed. Earlier attempts included a baseline process fault and completion-event timeouts; these failures were retained rather than weakening assertions. The successful requested50-ms upload wait took57.505 ms wall time, so scheduler overhead is not presented as a hard50-ms bound. Package checks bind source/header hashes, compiled fair quota and suffix planner/ready-reuse/budget/native-zero/rollback providers and actual callers, module hashes and matching Native UUID/symbols. Marker-only relabeling of the old policy is rejected. The public IPA is the immutable built artifact and is independently downloaded without authentication and inspected again.
+
+          Preserved: installation/bundle/entitlements/upgrade compatibility, Steam/account/prefix/game/configuration, controller/keyboard/mouse/touch, JIT768+384 MiB and prepared executable backing, TSO/recovery, graphics floor/credits/quality, buffer pooling/FIFO/retirement, upload completion/tail, shader compression, zero-on-reuse and backing retirement/quarantine, lookup/callret no-scan and existing UDP behavior. No guest binary changes, timeout increases, live data migration or executable-pool discard.
+
+          Install over existing Madeira without uninstalling. Use normal foreground Steam/CS2 launch, Inferno where practical, responsive team selection and sustained play beyond the observed stall/timeout window, then Export Run. Evaluate memory headroom, logical view shares/suffix coverage, texture failures, frame/input response and process survival separately. This is a functional candidate, not verified playable CS2 or a confirmed cure for the phone's stalls.
           NOTES
           python3 - <<'PY_NOTES'
           import os
@@ -521,7 +553,7 @@ jobs:
           p.write_text(p.read_text().replace('__BUILT_IPA_SHA256__', os.environ['SOURCE_IPA_SHA256']).replace('__PUBLICATION_REVISION__', os.environ['GITHUB_SHA']))
           PY_NOTES
           if gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            gh release edit "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --title 'Madeira b100272e - headroom-gated private backing candidate' --notes-file "$RUNNER_TEMP/ipa-release-notes.txt"
+            gh release edit "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --title 'Madeira fa0e5181 - headroom-gated private backing candidate' --notes-file "$RUNNER_TEMP/ipa-release-notes.txt"
           else
             python3 - <<'PY_RELEASE_REF'
           import json,os,subprocess
@@ -535,7 +567,7 @@ jobs:
           else:tag=matches[0]
           assert tag['object']['type']=='commit' and tag['object']['sha']==publication
           PY_RELEASE_REF
-          gh release create "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --title 'Madeira b100272e - headroom-gated private backing candidate' --notes-file "$RUNNER_TEMP/ipa-release-notes.txt" --draft --prerelease
+          gh release create "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --title 'Madeira fa0e5181 - headroom-gated private backing candidate' --notes-file "$RUNNER_TEMP/ipa-release-notes.txt" --draft --prerelease
           fi
           gh release upload "$RELEASE_TAG" release-output/Madeira.ipa release-output/SHA256SUMS release-output/recovery-package.json release-output/run-evidence-package.json release-output/native-symbols.json release-output/dxmt-cache-credit-package.json release-output/upload-batch-package.json release-output/retained-union-package.json release-output/reservation-distribution-package.json release-output/interior-backing-package.json release-output/adaptive-private-package.json release-output/private-pager-results.json release-output/fex-callret-package.json release-output/fex-lookup-package.json release-output/udp-destination-package.json release-output/small-buffer-package.json release-output/small-buffer-metal-results.json --repo "$GITHUB_REPOSITORY" --clobber
           gh release edit "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --draft=false --prerelease --latest=false
