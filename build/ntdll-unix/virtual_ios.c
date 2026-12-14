@@ -24699,14 +24699,16 @@ void ios_swap_stats_line( void )
         (unsigned long long)MD_CHURN_GET(adaptive_bytes),(unsigned long long)MD_CHURN_GET(adaptive_small),
         (unsigned long long)MD_CHURN_GET(adaptive_prefix),(unsigned long long)MD_CHURN_GET(adaptive_pressure_denied),
         (unsigned long long)MD_CHURN_GET(adaptive_cap_denied),(unsigned long long)MD_CHURN_GET(adaptive_map_failures));
-    dprintf(2,"[swap-large-v1] policy=reservation-coverage-v1 ordinary-cap=%llu view-cap=%llu large-cap=%llu request-cap=%llu ordinary-held=%llu reservation-held=%llu plans=%llu selected=%llu maps=%llu bytes=%llu full=%llu partial=%llu reuses=%llu reuse-bytes=%llu scope=logical-commitments physical-freed=unmeasured\n",
+    dprintf(2,"[swap-large-v1] policy=reservation-fair-suffix-v1 ordinary-cap=%llu view-cap=%llu large-cap=%llu request-cap=%llu ordinary-held=%llu reservation-held=%llu plans=%llu selected=%llu maps=%llu bytes=%llu full=%llu partial=%llu reuses=%llu reuse-bytes=%llu view-denied=%llu lane-denied=%llu physical-denied=%llu denials-scope=decision-probes scope=logical-commitments physical-freed=unmeasured\n",
         (unsigned long long)MD_CHURN_ORDINARY_CAP,(unsigned long long)MD_CHURN_RESERVATION_CAP,
         (unsigned long long)MD_CHURN_LARGE_CAP,(unsigned long long)MD_CHURN_REQUEST_CAP,
         (unsigned long long)MD_CHURN_GET(ordinary_held),(unsigned long long)MD_CHURN_GET(reservation_held),
         (unsigned long long)MD_CHURN_GET(reservation_plans),(unsigned long long)MD_CHURN_GET(reservation_selected),
         (unsigned long long)MD_CHURN_GET(reservation_maps),(unsigned long long)MD_CHURN_GET(reservation_bytes),
         (unsigned long long)MD_CHURN_GET(reservation_full),(unsigned long long)MD_CHURN_GET(reservation_partial),
-        (unsigned long long)MD_CHURN_GET(reservation_reuses),(unsigned long long)MD_CHURN_GET(reservation_reuse_bytes));
+        (unsigned long long)MD_CHURN_GET(reservation_reuses),(unsigned long long)MD_CHURN_GET(reservation_reuse_bytes),
+        (unsigned long long)MD_CHURN_GET(reservation_view_denied),(unsigned long long)MD_CHURN_GET(reservation_lane_denied),
+        (unsigned long long)MD_CHURN_GET(reservation_physical_denied));
     ios_swap_fresh_stats_line();
     /* ml1221: the census (bytes by reason) with every stats line, ~10 s, not only
      * after its own 30 s: Ori and the Will of the Wisps was jetsammed at 26 s and never printed one. */
@@ -24910,9 +24912,13 @@ static int __attribute__((noinline)) ios_churn_reservation_commit(void *base,siz
     MD_CHURN_ADD(reservation_plans,1);
     for(unsigned i=0;i<count;i++)selected+=plan[i].bytes;
     MD_CHURN_ADD(reservation_selected,selected);
-    for(unsigned i=0;i<count;i++) {
+    /* Give the contiguous upper range its first valid admission opportunity.
+     * Keep the saved plan sorted for the file-gap producer below. No permit
+     * survives a native operation: every later interval refreshes the budget. */
+    for(unsigned step=0;step<count;step++) {
+        unsigned i=step ? step-1:count-1;
         struct md_churn_view *rows[MD_CHURN_LARGE_RECORDS];unsigned records=0;
-        if(i) {budget->queried=budget->valid=0;budget->available=budget->floor=0;}
+        if(step) {budget->queried=budget->valid=0;budget->available=budget->floor=0;}
         if(!ios_churn_budget_query(budget))continue;
         if(md_churn_reservation_zero(owner,lease,view->ios_evidence_id,plan[i].base,plan[i].bytes)) {
             if(ios_churn_recommit_zero(owner,lease,view->ios_evidence_id,(void*)plan[i].base,plan[i].bytes,vprot,budget->available,budget->floor)) {

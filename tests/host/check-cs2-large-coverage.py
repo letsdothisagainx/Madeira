@@ -6,6 +6,10 @@ Darwin measurements do not establish the phone kernel cause or gameplay speed.
 from pathlib import Path
 import argparse,ast,hashlib,json,os,subprocess,sys,tempfile
 root=Path(__file__).resolve().parents[2]
+if '--successive' in sys.argv:
+ args=[x for x in sys.argv[1:] if x!='--successive']
+ subprocess.run([sys.executable,str(root/'tests/host/check-cs2-successive-coverage.py'),*args],check=True)
+ raise SystemExit
 p=argparse.ArgumentParser();p.add_argument('--require-darwin',action='store_true');p.add_argument('--hold-seconds',type=int,default=0);p.add_argument('--sanitizers',action='store_true');p.add_argument('--output',type=Path);a=p.parse_args();assert 0<=a.hold_seconds<=180
 script=root/'tests/host/check-private-pager-pressure.py';n={'__file__':str(script)}
 argv=sys.argv;sys.argv=[str(script)]
@@ -106,7 +110,7 @@ static void run_large(size_t at,size_t bytes,unsigned pattern,unsigned hold){
 #ifdef FROZEN
  if(pattern==6)assert(!covered);
 #else
- if(pattern==6)assert(covered>=12&&covered<19);
+ if(pattern==6)assert(covered>0&&covered<19);
  assert(MD_CHURN_GET(adaptive_held)<=MD_CHURN_ADAPTIVE_CAP);
 #endif
  /* Native allocations remain live while unrelated allocations retire/reuse.

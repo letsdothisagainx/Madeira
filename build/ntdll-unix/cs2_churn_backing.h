@@ -28,9 +28,9 @@
 #define MD_CHURN_ADAPTIVE_BULK_MIN (UINT64_C(64) << 20)
 #define MD_CHURN_ADAPTIVE_PREFIX (UINT64_C(2) << 20)
 #define MD_CHURN_ORDINARY_CAP (UINT64_C(128) << 20)
-#define MD_CHURN_RESERVATION_CAP (UINT64_C(128) << 20)
+#define MD_CHURN_RESERVATION_CAP (UINT64_C(24) << 20)
 #define MD_CHURN_LARGE_CAP (UINT64_C(128) << 20)
-#define MD_CHURN_REQUEST_CAP (UINT64_C(64) << 20)
+#define MD_CHURN_REQUEST_CAP (UINT64_C(32) << 20)
 #define MD_CHURN_LARGE_VIEW (UINT64_C(512) << 20)
 #define MD_CHURN_LARGE_MIN (UINT64_C(8) << 20)
 #define MD_CHURN_LARGE_INTERVALS 8
@@ -63,7 +63,8 @@ struct md_churn_counters {
              adaptive_cap_denied, adaptive_map_failures, adaptive_small, adaptive_prefix,
              ordinary_held, reservation_held, reservation_plans, reservation_selected,
              reservation_maps, reservation_bytes, reservation_full, reservation_partial,
-             reservation_reuses, reservation_reuse_bytes;
+             reservation_reuses, reservation_reuse_bytes, reservation_view_denied,
+             reservation_lane_denied, reservation_physical_denied;
 };
 static struct md_churn_counters md_churn_stats;
 #define MD_CHURN_ADD(field,n) __atomic_add_fetch(&md_churn_stats.field,(uint64_t)(n),__ATOMIC_RELAXED)
@@ -71,9 +72,11 @@ static struct md_churn_counters md_churn_stats;
 
 /* Ordinary small/whole-view allocations cannot consume the capacity reserved
  * for later large-reservation subcommits. Each lane owns at most 128 MiB;
- * one reservation is also capped at 128 MiB, with at most 64 MiB per request.
+ * one reservation owns at most 24 MiB. Five retained views can qualify before
+ * the 128-MiB lane fills, instead of two early 64-MiB requests monopolizing it.
+ * Admission still requires a fresh physical budget; no live grant is revoked.
  * Native retirement, not age, restores capacity. virtual_mutex is held. */
-static uint64_t md_churn_reservation_room(uintptr_t owner,uint64_t lease,uint64_t generation)
+static uint64_t __attribute__((noinline)) md_churn_reservation_room(uintptr_t owner,uint64_t lease,uint64_t generation)
 {
     uint64_t held=0;
     for(unsigned i=0;i<MD_CHURN_VIEWS;i++) {
@@ -91,9 +94,15 @@ static uint64_t __attribute__((noinline)) md_churn_adaptive_room(uintptr_t owner
     uint64_t held=MD_CHURN_GET(adaptive_held),legacy=MD_CHURN_GET(held),room,cost;
     if(!owner || !lease || !generation || (kind!=1 && kind!=2) ||
        held>MD_CHURN_ADAPTIVE_CAP || legacy>MD_CHURN_CAP || !floor ||
-       floor>UINT64_MAX/4 || available<4*floor || legacy>UINT64_MAX-2*floor)return 0;
+       floor>UINT64_MAX/4 || available<4*floor || legacy>UINT64_MAX-2*floor) {
+        if(kind==2)MD_CHURN_ADD(reservation_physical_denied,1);
+        return 0;
+    }
     cost=2*floor+legacy;
-    if(available<cost || (available-cost)/2<held)return 0;
+    if(available<cost || (available-cost)/2<held) {
+        if(kind==2)MD_CHURN_ADD(reservation_physical_denied,1);
+        return 0;
+    }
     room=(available-cost)/2-held;
     if(room>MD_CHURN_ADAPTIVE_CAP-held)room=MD_CHURN_ADAPTIVE_CAP-held;
     if(kind==1) {
@@ -104,41 +113,47 @@ static uint64_t __attribute__((noinline)) md_churn_adaptive_room(uintptr_t owner
         uint64_t large=MD_CHURN_GET(reservation_held);
         if(large>MD_CHURN_LARGE_CAP)return 0;
         if(room>MD_CHURN_LARGE_CAP-large)room=MD_CHURN_LARGE_CAP-large;
+        if(MD_CHURN_LARGE_CAP-large<MD_CHURN_ADAPTIVE_MIN)MD_CHURN_ADD(reservation_lane_denied,1);
         uint64_t per_view=md_churn_reservation_room(owner,lease,generation);
+        if(per_view<MD_CHURN_ADAPTIVE_MIN)MD_CHURN_ADD(reservation_view_denied,1);
         if(room>per_view)room=per_view;
     }
     return room&~(uint64_t)(MD_CHURN_PAGE-1);
 }
 
 struct md_churn_large_range {uintptr_t base;uint64_t bytes;};
-/* Allocate complete fresh bodies when bounded headroom permits it. Otherwise
- * distribute the allowed bytes over at most eight equal request-local strata,
- * retaining a prefix in the first stratum. Both reservation halves qualify.
- * No delayed live access triggers remapping, and no captured site is an input.
- * Each logical row remains <=4 MiB; native operations coalesce adjacent rows.
+/* Complete bounded bodies stay anonymous. Partial requests retain a useful
+ * prefix and distributed interior coverage in seven strata, plus a contiguous
+ * upper range using approximately half the approved bytes. The suffix is
+ * disjoint from the prefix/interior strata. No sampled location is an input.
+ * At low approved budgets reduce the stratum count, never the minimum range.
  */
 static unsigned __attribute__((noinline)) md_churn_large_plan(uintptr_t view_base,uint64_t view_bytes,
     uintptr_t base,uint64_t bytes,uint64_t room,struct md_churn_large_range plan[MD_CHURN_LARGE_INTERVALS])
 {
-    static const volatile char policy[]="cs2-reservation-coverage-v1";(void)policy[0];
+    static const volatile char policy[]="cs2-reservation-fair-suffix-v1";(void)policy[0];
     if(view_bytes<MD_CHURN_LARGE_VIEW || bytes<MD_CHURN_LARGE_MIN || bytes>=view_bytes ||
        view_base>UINTPTR_MAX-view_bytes || base<view_base || bytes>view_bytes ||
        base-view_base>view_bytes-bytes || (base&(MD_CHURN_PAGE-1)) || (bytes&(MD_CHURN_PAGE-1)))return 0;
     if(room>MD_CHURN_REQUEST_CAP)room=MD_CHURN_REQUEST_CAP;
+    room&=~(uint64_t)(MD_CHURN_PAGE-1);
     if(room>=bytes) {plan[0]=(struct md_churn_large_range){base,bytes};return 1;}
-    unsigned count=(unsigned)(room/MD_CHURN_ADAPTIVE_MIN);
-    if(count>MD_CHURN_LARGE_INTERVALS)count=MD_CHURN_LARGE_INTERVALS;
-    if(!count)return 0;
-    uint64_t width=(room/count)&~(uint64_t)(MD_CHURN_PAGE-1);
-    if(width<MD_CHURN_ADAPTIVE_MIN || width>bytes/count)return 0;
+    if(room<MD_CHURN_ADAPTIVE_MIN)return 0;
+    if(room<2*MD_CHURN_ADAPTIVE_MIN) {plan[0]=(struct md_churn_large_range){base,room};return 1;}
+    uint64_t suffix=(room/2)&~(uint64_t)(MD_CHURN_PAGE-1),span=bytes-suffix;
+    unsigned count=(unsigned)((room-suffix)/MD_CHURN_ADAPTIVE_MIN);
+    if(count>MD_CHURN_LARGE_INTERVALS-1)count=MD_CHURN_LARGE_INTERVALS-1;
+    uint64_t width=((room-suffix)/count)&~(uint64_t)(MD_CHURN_PAGE-1);
+    if(width<MD_CHURN_ADAPTIVE_MIN || width>span/count)return 0;
     for(unsigned i=0;i<count;i++) {
-        uint64_t start=(bytes/count)*i+((bytes%count)*i)/count;
-        uint64_t end=(bytes/count)*(i+1)+((bytes%count)*(i+1))/count;
+        uint64_t start=(span/count)*i+((span%count)*i)/count;
+        uint64_t end=(span/count)*(i+1)+((span%count)*(i+1))/count;
         uint64_t offset=i ? (start+(end-start-width)/2)&~(uint64_t)(MD_CHURN_PAGE-1):0;
-        if(offset>bytes-width || (i && offset<plan[i-1].base-base+plan[i-1].bytes))return 0;
+        if(offset>span-width || (i && offset<plan[i-1].base-base+plan[i-1].bytes))return 0;
         plan[i]=(struct md_churn_large_range){base+offset,width};
     }
-    return count;
+    plan[count]=(struct md_churn_large_range){base+span,suffix};
+    return count+1;
 }
 
 /* A separate headroom-dependent tier, never extra credit in the old 32-MiB
@@ -535,12 +550,12 @@ static unsigned __attribute__((noinline)) md_churn_coverage(uintptr_t owner, uin
     uint64_t generation, uintptr_t base, uint64_t bytes, int ready, struct md_churn_view **first)
 {
     static const volatile char policy[] = "cs2-retained-zero-union-v1";
-    uint64_t seen[MD_CHURN_RESERVATION_CAP / MD_CHURN_PAGE / 64] = {0}, covered = 0;
+    uint64_t seen[MD_CHURN_LARGE_CAP / MD_CHURN_PAGE / 64] = {0}, covered = 0;
     struct md_churn_view *initial = NULL;
     unsigned i, records = 0;
     (void)policy[0];
     if (first) *first = NULL;
-    if (!generation || !bytes || bytes > MD_CHURN_RESERVATION_CAP || base > UINTPTR_MAX - bytes ||
+    if (!generation || !bytes || bytes > MD_CHURN_LARGE_CAP || base > UINTPTR_MAX - bytes ||
         (base & (MD_CHURN_PAGE - 1)) || (bytes & (MD_CHURN_PAGE - 1)) ||
         (ready && (!owner || !lease))) return 0;
     for (i = 0; i < MD_CHURN_VIEWS; ++i) {
@@ -585,7 +600,7 @@ static struct md_churn_view *md_churn_reservation_zero(uintptr_t owner,uint64_t 
     uint64_t generation,uintptr_t base,uint64_t bytes)
 {
     struct md_churn_view *v=NULL;
-    if(!owner || !lease || !generation || bytes<MD_CHURN_ADAPTIVE_MIN || bytes>MD_CHURN_RESERVATION_CAP)return NULL;
+    if(!owner || !lease || !generation || bytes<MD_CHURN_ADAPTIVE_MIN || bytes>MD_CHURN_LARGE_CAP)return NULL;
     return md_churn_coverage(owner,lease,generation,base,bytes,2,&v) ? v:NULL;
 }
 
@@ -697,7 +712,7 @@ static inline int md_churn_zero_reused(uintptr_t owner, uint64_t lease, uint64_t
                                        uintptr_t base, uint64_t bytes)
 {
     unsigned i, p, records;
-    if (bytes < MD_CHURN_MIN || bytes > MD_CHURN_RESERVATION_CAP ||
+    if (bytes < MD_CHURN_MIN || bytes > MD_CHURN_LARGE_CAP ||
         !(records = md_churn_coverage(owner,lease,generation,base,bytes,bytes>MD_CHURN_MAX ? 2:1,NULL))) return 0;
     /* Successful fresh replacement and unchanged VM lifetime lock precede
      * consumption. Clear exactly these live pages across every covered row. */

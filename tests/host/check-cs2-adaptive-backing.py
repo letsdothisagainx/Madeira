@@ -16,10 +16,10 @@ replay=r'''
 #include <pthread.h>
 #define M (UINT64_C(1)<<20)
 struct replay_view {unsigned char guest[262144],file[262144];struct file_view view;};
-static struct replay_view views[5];static unsigned current;
+static struct replay_view views[6];static unsigned current;
 static void save(void){memcpy(views[current].guest,guest,sizeof(guest));memcpy(views[current].file,file,sizeof(file));views[current].view=view;}
 static void choose(unsigned i){save();current=i;reservation=UINT64_C(0x100000000)+(uint64_t)i*(UINT64_C(1)<<30);memcpy(guest,views[i].guest,sizeof(guest));memcpy(file,views[i].file,sizeof(file));view=views[i].view;if(!view.size)view=(struct file_view){(void*)reservation,UINT64_C(1)<<30,3,0,owner,++generation,NULL,NULL};}
-static void retire_all(void){for(unsigned i=0;i<5;i++)md_churn_unmapped(UINT64_C(0x100000000)+(uint64_t)i*(UINT64_C(1)<<30),UINT64_C(1)<<30,++now);}
+static void retire_all(void){for(unsigned i=0;i<6;i++)md_churn_unmapped(UINT64_C(0x100000000)+(uint64_t)i*(UINT64_C(1)<<30),UINT64_C(1)<<30,++now);}
 static pthread_mutex_t vm=PTHREAD_MUTEX_INITIALIZER;
 static void *worker(void *arg){unsigned index=(unsigned)(uintptr_t)arg;for(unsigned i=0;i<32;i++){assert(!pthread_mutex_lock(&vm));choose(index);assert(!commit(800*M+i*M,M));assert(!pthread_mutex_unlock(&vm));}return NULL;}
 int main(void){
@@ -50,12 +50,24 @@ int main(void){
  printf("CANDIDATE representative-hot-pages=%llu/%llu external-transition=%llu legacy-held=%llu adaptive-held=%llu modeled-available=%llu\n",(unsigned long long)coverage,(unsigned long long)logical,(unsigned long long)(mapped_bytes-before),(unsigned long long)MD_CHURN_GET(held),(unsigned long long)MD_CHURN_GET(adaptive_held),(unsigned long long)native_available);
  struct md_churn_large_range large_plan[MD_CHURN_LARGE_INTERVALS];
  CHECK(md_churn_large_plan(reservation,UINT64_C(1)<<30,reservation+96*M,96*M,64*M,large_plan)==8);
- for(unsigned i=0;i<8;i++){CHECK(large_plan[i].bytes==8*M);if(i)CHECK(large_plan[i-1].base+large_plan[i-1].bytes<=large_plan[i].base);}
- CHECK(md_churn_large_plan(reservation,UINT64_C(1)<<30,reservation+64*M,64*M,128*M,large_plan)==1&&large_plan[0].bytes==64*M);
+ CHECK(large_plan[7].bytes==16*M);
+ for(unsigned i=0;i<8;i++){CHECK(large_plan[i].bytes>=M);if(i)CHECK(large_plan[i-1].base+large_plan[i-1].bytes<=large_plan[i].base);}
+ CHECK(md_churn_large_plan(reservation,UINT64_C(1)<<30,reservation+64*M,32*M,128*M,large_plan)==1&&large_plan[0].bytes==32*M);
  CHECK(!md_churn_large_plan(reservation,UINT64_C(1)<<30,reservation+1,64*M,64*M,large_plan));
  CHECK(!md_churn_large_plan(reservation,UINT64_C(1)<<30,reservation+1000*M,64*M,64*M,large_plan));
  CHECK(!md_churn_large_plan(UINTPTR_MAX-M,UINT64_C(1)<<30,UINTPTR_MAX-M,64*M,64*M,large_plan));
  CHECK(!md_churn_large_plan(reservation,UINT64_C(1)<<30,reservation,64*M,M-1,large_plan));
+ /* Exhaust the bounded planner's low-budget and host-page boundaries without
+  * touching payloads. A canary detects writing beyond its eight ranges. */
+ for(uint64_t allowance=0;allowance<=MD_CHURN_REQUEST_CAP+MD_CHURN_PAGE;allowance+=MD_CHURN_PAGE){
+  struct {struct md_churn_large_range p[8];uint64_t canary;} bounded={.canary=UINT64_C(0x123456789abcdef0)};
+  unsigned count=md_churn_large_plan(reservation,UINT64_C(1)<<30,reservation+96*M,96*M,allowance,bounded.p);uint64_t total=0;
+  CHECK(count<=8&&bounded.canary==UINT64_C(0x123456789abcdef0));
+  if(allowance<M)CHECK(!count);else CHECK(count);
+  for(unsigned i=0;i<count;i++){CHECK(bounded.p[i].bytes>=M&&!(bounded.p[i].bytes&(MD_CHURN_PAGE-1))&&!(bounded.p[i].base&(MD_CHURN_PAGE-1)));CHECK(bounded.p[i].base>=reservation+96*M&&bounded.p[i].base+bounded.p[i].bytes<=reservation+192*M);if(i)CHECK(bounded.p[i-1].base+bounded.p[i-1].bytes<=bounded.p[i].base);total+=bounded.p[i].bytes;}
+  CHECK(total<=allowance&&total<=MD_CHURN_REQUEST_CAP);if(count)CHECK(bounded.p[0].base==reservation+96*M);
+  if(allowance>=2*M)CHECK(bounded.p[count-1].base+bounded.p[count-1].bytes==reservation+192*M);
+ }
  uint64_t held=MD_CHURN_GET(adaptive_held),active=MD_CHURN_GET(active);
  choose(4);native_available=4*native_floor-1;CHECK(!commit(0,M));CHECK(MD_CHURN_GET(adaptive_held)==held&&MD_CHURN_GET(active)==active);
  native_available=2*native_floor+MD_CHURN_GET(held)+2*(held+M)-1;CHECK(!commit(2*M,M));CHECK(MD_CHURN_GET(adaptive_held)==held);
@@ -63,6 +75,8 @@ int main(void){
  native_available=2048*M;
  pthread_t threads[4];for(unsigned i=0;i<4;i++)CHECK(!pthread_create(&threads[i],NULL,worker,(void*)(uintptr_t)i));
  for(unsigned i=0;i<4;i++)CHECK(!pthread_join(threads[i],NULL));
+ CHECK(MD_CHURN_GET(adaptive_held)<=MD_CHURN_ADAPTIVE_CAP&&MD_CHURN_GET(ordinary_held)==MD_CHURN_ORDINARY_CAP&&MD_CHURN_GET(reservation_held)<=4*MD_CHURN_RESERVATION_CAP);
+ choose(4);CHECK(!commit(128*M,96*M));choose(5);CHECK(!commit(128*M,96*M));
  CHECK(MD_CHURN_GET(adaptive_held)>MD_CHURN_ADAPTIVE_CAP-MD_CHURN_ADAPTIVE_MIN&&MD_CHURN_GET(adaptive_held)<=MD_CHURN_ADAPTIVE_CAP&&MD_CHURN_GET(adaptive_peak)==MD_CHURN_GET(adaptive_held)&&MD_CHURN_GET(held)==MD_CHURN_CAP);
  choose(4);CHECK(!commit(8*M,M));CHECK(MD_CHURN_GET(adaptive_held)>MD_CHURN_ADAPTIVE_CAP-MD_CHURN_ADAPTIVE_MIN);
  retire_all();CHECK(!MD_CHURN_GET(held)&&!MD_CHURN_GET(adaptive_held)&&!MD_CHURN_GET(active));
@@ -77,6 +91,10 @@ int main(void){
  }
  reset();native_available=875*M;release_ok=0;map_result=IOS_SW_MAPFAIL;
  CHECK(!commit(0,M));CHECK(!MD_CHURN_GET(adaptive_held)&&!MD_CHURN_GET(held)&&!MD_CHURN_GET(active)&&MD_CHURN_GET(adaptive_map_failures)==1);
+ reset();native_available=875*M;fixture_drop_after_map=1;
+ CHECK(!commit(96*M,96*M));fixture_drop_after_map=0;
+ CHECK(MD_CHURN_GET(reservation_maps)==1&&MD_CHURN_GET(reservation_bytes)==12*M&&MD_CHURN_GET(adaptive_held)==12*M&&mapped_bytes==84*M);
+ CHECK(file[(96*M)/page_size]&&!file[(180*M)/page_size]&&!file[(191*M)/page_size]);
  reset();native_available=875*M;release_ok=0;map_result=IOS_SW_MAPFAIL;
  CHECK(!commit(96*M,96*M));CHECK(!MD_CHURN_GET(adaptive_held)&&!MD_CHURN_GET(reservation_held)&&!MD_CHURN_GET(active)&&MD_CHURN_GET(adaptive_map_failures)>=8);
  reset();native_available=875*M;budget_valid=0;CHECK(!commit(96*M,96*M));CHECK(!MD_CHURN_GET(adaptive_held)&&!MD_CHURN_GET(active));
@@ -106,13 +124,15 @@ int main(void){
  uint64_t rows_held=MD_CHURN_GET(adaptive_held),rows_active=MD_CHURN_GET(active);
  struct file_view limited_view={(void*)UINT64_C(0x200000000),UINT64_C(1)<<30,3,0,owner,++generation,NULL,NULL};
  struct ios_churn_budget limited_budget={0};
- CHECK(!ios_churn_reservation_commit((void*)(UINT64_C(0x200000000)+96*M),64*M,3,&limited_view,owner,lease,&limited_budget));
+ CHECK(!ios_churn_reservation_commit((void*)(UINT64_C(0x200000000)+96*M),24*M,3,&limited_view,owner,lease,&limited_budget));
  CHECK(MD_CHURN_GET(adaptive_held)==rows_held&&MD_CHURN_GET(active)==rows_active);
  for(unsigned i=0;i<MD_CHURN_VIEWS;i++)CHECK(!md_churn_views[i].prepared);
 
  md_churn_unmapped(UINT64_C(0x100000000),UINT64_C(1)<<30,++now);CHECK(!MD_CHURN_GET(adaptive_held)&&!MD_CHURN_GET(active));
  reset();native_available=2048*M;
- for(unsigned i=0;i<32;i++)CHECK(!commit(i*4*M,4*M));CHECK(!commit(256*M,64*M));CHECK(!commit(384*M,8*M));
+ memset(views,0,sizeof(views));current=0;reservation=UINT64_C(0x100000000);reset();native_available=2048*M;
+ for(unsigned i=0;i<32;i++)CHECK(!commit(i*4*M,4*M));
+ for(unsigned i=0;i<3;i++){choose(i);CHECK(!commit(256*M,24*M));}choose(3);
  CHECK(MD_CHURN_GET(adaptive_held)==200*M);
  struct md_churn_view boundary={.bytes=M,.owner=owner,.lease=lease,.generation=view.ios_evidence_id,.direct=1,.adaptive=2};
  uint64_t exact=2*native_floor+2*(MD_CHURN_GET(adaptive_held)+M);
@@ -153,10 +173,10 @@ int main(void){
  memset(bytes()+2*M,0x5d,MD_CHURN_PAGE);CHECK(!commit(0,2*M));
  for(unsigned p=0;p<MD_CHURN_PAGE;p++)CHECK(bytes()[p]==0x71);CHECK(zero_bytes(bytes()+MD_CHURN_PAGE,2*M-MD_CHURN_PAGE));
  for(unsigned p=0;p<MD_CHURN_PAGE;p++)CHECK(bytes()[2*M+p]==0x5d);
- fresh();native_available=875*M;CHECK(!commit(0,128*M));CHECK(MD_CHURN_GET(adaptive_held)==64*M&&mapped_bytes==64*M);
- memset(bytes(),0x3b,128*M);CHECK(decommit(0,128*M)==bytes());CHECK(!commit(0,128*M));CHECK(zero_bytes(bytes(),128*M)&&MD_CHURN_GET(adaptive_held)==64*M);
+ fresh();native_available=875*M;CHECK(!commit(0,128*M));uint64_t selected=MD_CHURN_GET(adaptive_held);CHECK(selected<=MD_CHURN_RESERVATION_CAP&&selected>=16*M&&mapped_bytes==128*M-selected);
+ memset(bytes(),0x3b,128*M);CHECK(decommit(0,128*M)==bytes());CHECK(!commit(0,128*M));CHECK(zero_bytes(bytes(),128*M)&&MD_CHURN_GET(adaptive_held)==selected);
 #ifdef __APPLE__
- CHECK(!external_pager(bytes())&&!external_pager(bytes()+2*M));
+ CHECK(!external_pager(bytes())&&external_pager(bytes()+2*M));
 #endif
  CHECK(!munmap((void*)reservation,UINT64_C(1)<<30));md_churn_unmapped(reservation,UINT64_C(1)<<30,++now);close(backing_fd);
  CHECK(!MD_CHURN_GET(held)&&!MD_CHURN_GET(adaptive_held)&&!MD_CHURN_GET(active));
@@ -171,6 +191,10 @@ with tempfile.TemporaryDirectory(prefix='madeira-adaptive-') as tmp:
   else:
    code=n['common'].replace('static const uintptr_t reservation=','static uintptr_t reservation=')+(old_c.read_text() if label=='baseline' else n['function']('static void ios_swap_commit('))+n['mixed']+n['caller']+n['unmap_adapters']+n['setup']+replay
    if label=='baseline':code=code.replace('#include "cs2_churn_backing.h"','#include "'+str(old_h)+'"')
+  if label!='mapped':
+   old='static void *anon_mmap_fixed(void*b,size_t n,int p,int f){(void)n;(void)p;(void)f;return release_ok?b:MAP_FAILED;}'
+   replacement='static int fixture_drop_after_map;\nstatic void *anon_mmap_fixed(void*b,size_t n,int p,int f){(void)n;(void)p;(void)f;if(release_ok&&fixture_drop_after_map)native_available=UINT64_C(512)<<20;return release_ok?b:MAP_FAILED;}'
+   assert old in code;code=code.replace(old,replacement)
   src=p/(label+'.c');src.write_text(code.replace('host_page_size','fixture_host_page_size'))
   for san in (False,True):
    binary=p/(label+('-san' if san else ''));cmd=[os.getenv('CC','cc'),'-std=c11','-O1' if san else '-O2','-g','-pthread','-Wall','-Wextra','-Werror','-Wno-unused-function','-Wno-unused-variable','-Wno-misleading-indentation','-I'+str(root/'build/ntdll-unix')]
