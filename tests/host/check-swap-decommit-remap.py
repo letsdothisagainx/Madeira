@@ -5,6 +5,7 @@ The data, mappings and hole punches are real owned sparse-file operations. Only
 the native-call delay/failures are injected; these are controlled host tests,
 not measurements of iPhone loading speed or APFS latency.
 """
+from private_receipt_link import optional_private_link
 from pathlib import Path
 import hashlib
 import os
@@ -502,7 +503,7 @@ def main():
                 command.insert(1, '-DBASELINE_OLD=1')
             if os.environ.get('MADEIRA_REMAP_SANITIZERS') == '1':
                 command[1:1] = ['-fsanitize=address,undefined', '-fno-omit-frame-pointer']
-            subprocess.run(command, check=True, timeout=90)
+            subprocess.run(command+optional_private_link(), check=True, timeout=90)
             cases = ['blocked'] if name == 'old' else ['blocked', 'overlap', 'thread', 'offset', 'map', 'discard', 'queue', 'capacity', 'punch-failure', 'sync-failure', 'split-fallback']
             for case in cases:
                 subprocess.run([str(binary), case], check=True, timeout=15)

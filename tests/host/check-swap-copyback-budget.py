@@ -5,6 +5,7 @@ Runs the production swap core on owned sparse-file/anonymous mappings. The old
 release routine below is verbatim 7e6ce444. Allocation ceilings/map failures are
 injected. Scratch bytes are measured, not iPhone footprint or CS2 performance.
 """
+from private_receipt_link import optional_private_link
 from pathlib import Path
 import hashlib
 import os
@@ -268,7 +269,7 @@ with tempfile.TemporaryDirectory() as tmp:
         source = Path(tmp) / (label + '.c')
         binary = Path(tmp) / label
         source.write_text(prelude + actual + PROTECTION + HARNESS)
-        subprocess.run(['cc','-O1','-Wall','-Werror','-Wno-unused-function','-pthread',f'-DNEW_POLICY={enabled}','-o',str(binary),str(source),str(ns['write_budget_provider'](tmp))],check=True)
+        subprocess.run(['cc',*optional_private_link(),'-O1','-Wall','-Werror','-Wno-unused-function','-pthread',f'-DNEW_POLICY={enabled}','-o',str(binary),str(source),str(ns['write_budget_provider'](tmp))],check=True)
         result = subprocess.run([str(binary)],capture_output=True,text=True,env=dict(os.environ))
         if result.returncode:
             raise SystemExit(result.stdout + result.stderr + f'FAIL: {label} exited {result.returncode}')
@@ -335,7 +336,7 @@ with tempfile.TemporaryDirectory() as tmp:
             # fixture; production still links/verifies its real backend.
             link = ['-Wl,-U,_madeira_native_memory_relief_request',
                     '-Wl,-U,_madeira_native_memory_relief_poll']
-        subprocess.run(['cc', '-O1', '-Wall', '-Werror', f'-DWITH_BACKEND={enabled}',
+        subprocess.run(['cc',*optional_private_link(), '-O1', '-Wall', '-Werror', f'-DWITH_BACKEND={enabled}',
                         '-o', str(binary), str(source)] + link, check=True)
         if link:
             symbols = subprocess.check_output(['nm', '-m', str(binary)], text=True)
