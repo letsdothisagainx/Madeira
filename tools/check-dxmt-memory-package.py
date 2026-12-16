@@ -28,7 +28,7 @@ COMMON_MEMORY_MARKERS = (b'[dynamic-memory-pressure-v1]', b'policy=bounded-hot-v
 # previously required native marker without claiming native D3D9 uses it.
 SHADER_BYTECODE_MARKERS = (b'[shader-bytecode-v1]', b'policy=lossless-lz-v1')
 PE_MARKERS = (*COMMON_MEMORY_MARKERS, *SHADER_BYTECODE_MARKERS)
-NATIVE_MARKERS = (*COMMON_MEMORY_MARKERS, b'private-lifetime-receipts-v1', b'[small-buffer-heap-v1] policy=placement-lease-v1', b'[madeira-memory-pressure-v1]', b'[native-heap-relief-v1]',
+NATIVE_MARKERS = (*COMMON_MEMORY_MARKERS, b'materialized-private-receipts-v1', b'[small-buffer-heap-v1] policy=placement-lease-v1', b'[madeira-memory-pressure-v1]', b'[native-heap-relief-v1]',
                   b'[metal-resource-batch-v1]', b'release-probe=opt-in',
                   b'[texture-growth-budget-v1]', b'[metal-vertex-descriptor-owner-v1]',
                   b'[texture-live-budget-v2]', b'[texture-gpu-events-v1]')

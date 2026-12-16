@@ -7,6 +7,7 @@ from pathlib import Path
 import hashlib
 import importlib.util
 import json
+import re
 import shutil
 import subprocess
 import tempfile
@@ -18,6 +19,12 @@ spec.loader.exec_module(stage)
 spec = importlib.util.spec_from_file_location('dxmt_memory_package', ROOT / 'tools/check-dxmt-memory-package.py')
 package = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(package)
+
+# Bind the package gate to the real native producer. Generating every fixture
+# from NATIVE_MARKERS alone cannot detect a stale marker expectation there.
+private_source = (ROOT / 'build/dxmt-ios/private_commit_native.h').read_text()
+private_policy = re.search(r'md_private_commit_policy\[\]="([^"]+)"', private_source).group(1).encode()
+assert private_policy in package.NATIVE_MARKERS, 'package gate differs from compiled private producer'
 
 
 def run(repo, operation, state):
@@ -107,7 +114,7 @@ with tempfile.TemporaryDirectory(prefix='madeira-dxmt-transaction-') as director
     native = Path(directory) / 'native.a'
     native.write_bytes(b'archive fixture' + b'\0'.join(package.NATIVE_MARKERS))
     package.markers(native, package.NATIVE_MARKERS)
-    for lane in (b'[texture-live-budget-v2]', b'[transient-reuse-v2]', b'[cpu-command-cache-v1]', b'[cpu-command-vm-v1]', b'feedback=post-release-batch-v1', b'credit=constrained-fifo-v1', b'texture-reclaim=retirement-epoch-v1', b'incomplete=bounded-owner-retry-v1', b'[incomplete-reclaim-v1]'):
+    for lane in (private_policy, b'[texture-live-budget-v2]', b'[transient-reuse-v2]', b'[cpu-command-cache-v1]', b'[cpu-command-vm-v1]', b'feedback=post-release-batch-v1', b'credit=constrained-fifo-v1', b'texture-reclaim=retirement-epoch-v1', b'incomplete=bounded-owner-retry-v1', b'[incomplete-reclaim-v1]'):
         assert lane in package.NATIVE_MARKERS
         native.write_bytes(b'archive fixture' + b'\0'.join(marker for marker in package.NATIVE_MARKERS if marker != lane))
         try:
@@ -117,6 +124,16 @@ with tempfile.TemporaryDirectory(prefix='madeira-dxmt-transaction-') as director
         else:
             raise AssertionError('old native memory producer passed compiled marker gate: ' + lane.decode())
     print('PASS native budget with every previous capability but no compiled completion lane is rejected')
+    native.write_bytes(b'old private producer' + b'\0'.join(
+        b'private-lifetime-receipts-v1' if marker == private_policy else marker
+        for marker in package.NATIVE_MARKERS))
+    try:
+        package.markers(native, package.NATIVE_MARKERS)
+    except AssertionError as error:
+        assert private_policy.decode() in str(error), error
+    else:
+        raise AssertionError('old unmaterialized private producer passed current package gate')
+    print('PASS package marker matches actual private producer and rejects the previous private policy')
     # D3D11's cache is compiled in PE, not the native D3D9 frontend. Reject
     # stale actual D3D11 policy while keeping all existing native requirements.
     native_recipe=(ROOT/'build/dxmt-ios/build.sh').read_text()
