@@ -3,6 +3,7 @@
 Owned VM/view/ledger/file-offset and graphics-budget adapters are explicit.
 Darwin counters are measured; budget values are modeled, not phone headroom.
 """
+from private_receipt_link import optional_private_link
 from pathlib import Path
 import argparse,hashlib,json,os,subprocess,sys,tempfile
 root=Path(__file__).resolve().parents[2]
@@ -141,7 +142,7 @@ with tempfile.TemporaryDirectory(prefix='madeira-successive-') as tmp:
   elif variant=='suffix32':
    header=(root/'build/ntdll-unix/cs2_churn_backing.h').read_text().replace('#define MD_CHURN_RESERVATION_CAP (UINT64_C(24) << 20)','#define MD_CHURN_RESERVATION_CAP (UINT64_C(32) << 20)');hp=work/'suffix32.h';hp.write_text(header);c=c.replace('#include "cs2_churn_backing.h"','#include "'+str(hp)+'"')
   c='#define BENCH_VARIANT "'+variant+'"\n'+c;c=c.replace('host_page_size','fixture_host_page_size');src=work/(variant+'.c');src.write_text(c)
-  cmd=[os.getenv('CC','cc'),'-std=c11','-O2','-g','-pthread','-Wall','-Wextra','-Werror','-Wno-unused-function','-Wno-unused-variable','-Wno-misleading-indentation','-I'+str(root/'build/ntdll-unix')]
+  cmd=[os.getenv('CC','cc'),*optional_private_link(),'-std=c11','-O2','-g','-pthread','-Wall','-Wextra','-Werror','-Wno-unused-function','-Wno-unused-variable','-Wno-misleading-indentation','-I'+str(root/'build/ntdll-unix')]
   if variant=='installed':cmd+=['-DINSTALLED=1']
   if variant in ('installed','even32'):cmd+=['-DEVEN_PLAN=1']
   if variant=='candidate':cmd+=['-DCANDIDATE=1']

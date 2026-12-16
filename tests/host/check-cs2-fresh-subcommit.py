@@ -4,6 +4,7 @@
 No mapped/protected guest pages, captured instructions or fault experiments.
 Native success/failure receipts are modeled as data, never forced on the app.
 """
+from private_receipt_link import optional_private_link
 from pathlib import Path
 import hashlib, os, subprocess, tempfile
 root=Path(__file__).resolve().parents[2]
@@ -144,7 +145,8 @@ static void ios_swap_commit(void*b,size_t n,unsigned p,struct file_view*v,enum i
  (void)f;baseline_commit(b,n,p,v);
 }
 '''+mixed+caller+unmap_adapters+setup+r'''
-int main(void){reset();CHECK(!commit(32u<<20,2u<<20));CHECK(maps==1&&mapped_bytes==(2u<<20));
+int main(void){
+ CHECK(!md_churn_private_receipts());reset();CHECK(!commit(32u<<20,2u<<20));CHECK(maps==1&&mapped_bytes==(2u<<20));
  CHECK(!query_calls&&!MD_CHURN_GET(bypasses));
  puts("BASELINE fb64f16a: actual decoder/caller sends flags without COMMITTED; fresh subcommit takes full file mapping, zero budget queries");return 0;}
 '''
@@ -225,7 +227,7 @@ with tempfile.TemporaryDirectory(prefix='madeira-subcommit-normal-') as tmp:
     p=Path(tmp);(p/'provider.c').write_text(provider)
     for name,code in [('baseline',before),('candidate',after)]:
         (p/(name+'.c')).write_text(code)
-        subprocess.run([os.getenv('CC','cc'),'-std=c11','-O2','-Wall','-Wextra','-Werror','-Wno-unused-function',
+        subprocess.run([os.getenv('CC','cc'),*optional_private_link(),'-std=c11','-O2','-Wall','-Wextra','-Werror','-Wno-unused-function',
           '-Wno-unused-variable','-I'+str(root/'build/ntdll-unix'),str(p/(name+'.c')),str(p/'provider.c'),'-o',str(p/name)],check=True)
         subprocess.run([str(p/name)],check=True)
 # Actual allocator integration and authoritative replacement/release ordering.

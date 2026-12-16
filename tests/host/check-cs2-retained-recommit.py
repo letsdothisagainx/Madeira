@@ -4,6 +4,7 @@ Guest protection metadata, TLS and budget are controlled adapters. mmap and the
 standalone file producer use real owned mappings; no guest instructions,
 protected-page accesses, pressure injection or deliberate faults are executed.
 """
+from private_receipt_link import optional_private_link
 from pathlib import Path
 import hashlib,os,subprocess,tempfile
 root=Path(__file__).resolve().parents[2]
@@ -239,7 +240,7 @@ with tempfile.TemporaryDirectory(prefix='madeira-retained-zero-') as tmp:
             cmd=[cc,'-std=c11','-O1' if sanitized else '-O2','-g','-Wall','-Wextra','-Werror','-Wno-unused-function','-Wno-unused-variable','-I'+str(root/'build/ntdll-unix')]
             if label=='baseline':cmd+=['-DBASELINE=1']
             if sanitized:cmd+=['-fsanitize=address,undefined','-fno-omit-frame-pointer']
-            subprocess.run(cmd+[str(path),str(p/'provider.c'),'-o',str(binary)],check=True)
+            subprocess.run(cmd+optional_private_link()+[str(path),str(p/'provider.c'),'-o',str(binary)],check=True)
             subprocess.run([str(binary)],check=True,timeout=30)
             print('PASS',label,'ASan/UBSan' if sanitized else 'normal','owned writable mmap fixture',flush=True)
 # Integration checks supplement real executed producer/caller tests above.

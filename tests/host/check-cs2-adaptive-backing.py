@@ -4,6 +4,7 @@ Distribution replay uses owned metadata and a modeled graphics-adjusted native
 budget, not measured RAM. Separate native cases use real owned RW mmap/file
 producers and sentinels. No live guest mapping, protected-page probe or fault.
 """
+from private_receipt_link import optional_private_link
 from pathlib import Path
 import hashlib,os,subprocess,tempfile
 root=Path(__file__).resolve().parents[2]
@@ -197,7 +198,7 @@ with tempfile.TemporaryDirectory(prefix='madeira-adaptive-') as tmp:
    assert old in code;code=code.replace(old,replacement)
   src=p/(label+'.c');src.write_text(code.replace('host_page_size','fixture_host_page_size'))
   for san in (False,True):
-   binary=p/(label+('-san' if san else ''));cmd=[os.getenv('CC','cc'),'-std=c11','-O1' if san else '-O2','-g','-pthread','-Wall','-Wextra','-Werror','-Wno-unused-function','-Wno-unused-variable','-Wno-misleading-indentation','-I'+str(root/'build/ntdll-unix')]
+   binary=p/(label+('-san' if san else ''));cmd=[os.getenv('CC','cc'),*optional_private_link(),'-std=c11','-O1' if san else '-O2','-g','-pthread','-Wall','-Wextra','-Werror','-Wno-unused-function','-Wno-unused-variable','-Wno-misleading-indentation','-I'+str(root/'build/ntdll-unix')]
    if label=='baseline':cmd+=['-DFROZEN=1']
    if san:cmd+=['-fsanitize=address,undefined','-fno-omit-frame-pointer']
    subprocess.run(cmd+[str(src),str(p/'provider.c'),'-o',str(binary)],check=True);subprocess.run([str(binary)],check=True,timeout=45)

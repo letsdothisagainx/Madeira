@@ -4,6 +4,7 @@ Logical other-view reservations are explicit metadata adapters, not resident RAM
 Normal release-store workload only; no msync, eviction, protected pages or faults
 are injected. Timing is a host sample, not an iPhone pager benchmark.
 """
+from private_receipt_link import optional_private_link
 from pathlib import Path
 import os,subprocess,tempfile
 root=Path(__file__).resolve().parents[2]
@@ -80,7 +81,7 @@ with tempfile.TemporaryDirectory(prefix='madeira-interior-mapped-') as tmp:
   if label=='baseline':c=c.replace('#include "cs2_churn_backing.h"','#include "'+str(root/'tests/fixtures/cs2-allowance-ad43b5dc.h')+'"')
   src=p/(label+'.c');src.write_text(c)
   for san in (False,True):
-   binary=p/(label+('-san' if san else ''));cmd=[os.getenv('CC','cc'),'-std=c11','-O1' if san else '-O2','-g','-Wall','-Wextra','-Werror','-Wno-unused-function','-Wno-unused-variable','-I'+str(root/'build/ntdll-unix')]
+   binary=p/(label+('-san' if san else ''));cmd=[os.getenv('CC','cc'),*optional_private_link(),'-std=c11','-O1' if san else '-O2','-g','-Wall','-Wextra','-Werror','-Wno-unused-function','-Wno-unused-variable','-I'+str(root/'build/ntdll-unix')]
    if label=='baseline':cmd+=['-DFROZEN=1']
    if san:cmd+=['-fsanitize=address,undefined','-fno-omit-frame-pointer']
    subprocess.run(cmd+[str(src),str(p/'provider.c'),'-o',str(binary)],check=True);subprocess.run([str(binary)],check=True,timeout=45)

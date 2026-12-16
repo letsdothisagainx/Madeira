@@ -5,6 +5,7 @@ No mmap, mprotect, fault, captured instruction or guest payload is executed.
 The file-map adapter counts normal calls; it does not invent allocation success
 for a guest. Native budget/credit locking is tested by the real-header fixture.
 """
+from private_receipt_link import optional_private_link
 from pathlib import Path
 import os, subprocess, tempfile, hashlib
 
@@ -217,11 +218,11 @@ int main(void){
 }
 '''
     (p/'baseline.c').write_text(before)
-    subprocess.run([os.getenv('CC','cc'),'-std=c11','-D_POSIX_C_SOURCE=200809L','-O2','-Wall','-Wextra','-Werror',
+    subprocess.run([os.getenv('CC','cc'),*optional_private_link(),'-std=c11','-D_POSIX_C_SOURCE=200809L','-O2','-Wall','-Wextra','-Werror',
                     '-Wno-unused-function','-Wno-unused-variable','-Wno-unused-parameter','-I'+str(root/'build/ntdll-unix'),str(p/'baseline.c'),str(p/'budget.c'),
                     '-o',str(p/'baseline')],check=True)
     subprocess.run([str(p/'baseline')],check=True)
-    subprocess.run([os.getenv('CC','cc'),'-std=c11','-D_POSIX_C_SOURCE=200809L','-O2','-Wall','-Wextra','-Werror','-pthread',
+    subprocess.run([os.getenv('CC','cc'),*optional_private_link(),'-std=c11','-D_POSIX_C_SOURCE=200809L','-O2','-Wall','-Wextra','-Werror','-pthread',
                     '-I'+str(root/'build/ntdll-unix'),str(p/'test.c'),str(p/'budget.c'),'-o',str(p/'test')],check=True)
     subprocess.run([str(p/'test')],check=True)
 

@@ -3,6 +3,7 @@
 Adapters: VM metadata/identity/observation hooks and serialized map setup. No
 page revocation, discard, protected accesses, forced faults, or guest execution.
 """
+from private_receipt_link import optional_private_link
 from pathlib import Path
 import argparse,os,subprocess,tempfile,json
 root=Path(__file__).resolve().parents[2]
@@ -159,7 +160,7 @@ int main(int argc,char**argv){assert(argc==2);mode=atoi(argv[1]);assert(mode>=0&
 '''
 with tempfile.TemporaryDirectory(prefix='madeira-pager-pressure-') as tmp:
  code=code.replace('host_page_size','fixture_host_page_size')
- p=Path(tmp);src=p/'bench.c';src.write_text(code);binary=p/'bench';cmd=[os.getenv('CC','cc'),'-std=c11','-O2','-g','-pthread','-Wall','-Wextra','-Werror','-Wno-unused-function','-Wno-unused-variable','-I'+str(root/'build/ntdll-unix')]
+ p=Path(tmp);src=p/'bench.c';src.write_text(code);binary=p/'bench';cmd=[os.getenv('CC','cc'),*optional_private_link(),'-std=c11','-O2','-g','-pthread','-Wall','-Wextra','-Werror','-Wno-unused-function','-Wno-unused-variable','-I'+str(root/'build/ntdll-unix')]
  if a.require_darwin:cmd+=['-DREQUIRE_DARWIN=1']
  if a.writeback_control:cmd+=['-DBENCH_WRITEBACK=1']
  subprocess.run(cmd+[str(src),'-o',str(binary)],check=True)

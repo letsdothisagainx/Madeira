@@ -3,6 +3,7 @@
 Owned VM/identity/ledger adapters and graphics-adjusted budget model are explicit.
 Darwin measurements do not establish the phone kernel cause or gameplay speed.
 """
+from private_receipt_link import optional_private_link
 from pathlib import Path
 import argparse,ast,hashlib,json,os,subprocess,sys,tempfile
 root=Path(__file__).resolve().parents[2]
@@ -195,7 +196,7 @@ with tempfile.TemporaryDirectory(prefix='madeira-large-coverage-') as tmp:
    c=c.replace(n['n']['function']('static void ios_swap_commit('),frozen['cs2-large-commit-01d9d636.c'].read_text())
   c=c.replace('host_page_size','fixture_host_page_size')
   src=work/(variant+'.c');src.write_text(c);binary=work/variant
-  command=[os.getenv('CC','cc'),'-std=c11','-O2','-g','-pthread','-Wall','-Wextra','-Werror','-Wno-unused-function','-Wno-unused-variable','-Wno-misleading-indentation','-I'+str(root/'build/ntdll-unix')]
+  command=[os.getenv('CC','cc'),*optional_private_link(),'-std=c11','-O2','-g','-pthread','-Wall','-Wextra','-Werror','-Wno-unused-function','-Wno-unused-variable','-Wno-misleading-indentation','-I'+str(root/'build/ntdll-unix')]
   if variant=='installed':command+=['-DFROZEN=1']
   if a.require_darwin:command+=['-DREQUIRE_DARWIN=1']
   if a.sanitizers:command+=['-fsanitize=address,undefined','-fno-omit-frame-pointer']
