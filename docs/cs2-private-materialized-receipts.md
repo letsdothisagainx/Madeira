@@ -27,7 +27,10 @@ identity-bound native ledger retains the former until actual native removal.
 Materialization queues transfer of future debt into OS footprint accounting.
 Graphics admission drains that queue while holding its mutex **before** taking
 a new OS measurement. A completion racing with a measurement stays reserved
-until the next measurement. Retirement refunds only still-live logical pages
+until the next measurement. If this verified completion races with a graphics
+budget refusal, that call may remeasure once without waiting or resetting its
+existing deadline. A second racing completion cannot create a loop. Retirement
+refunds only still-live logical pages
 and still-future pages; queued transfers are not refunded twice.
 
 The accounting premise is explicit: XNU charges materialized dirty internal

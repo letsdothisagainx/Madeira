@@ -330,7 +330,7 @@ static void __attribute__((noinline,unused)) md_resource_growth_acquire(struct m
   void *owner = NULL, *current_owner = NULL;
   int identity, wait_status, cancel_state;
   uint64_t cookies[MD_RESOURCE_GROWTH_RECEIPTS];
-  unsigned slot, occupied, index, cookie_count;
+  unsigned slot, occupied, index, cookie_count, private_resample=0;
   (void)md_resource_growth_contract[0];
   (void)md_resource_live_contract[0];
   args->ret = 0; args->ptr = 0; args->len = 0;
@@ -391,6 +391,18 @@ static void __attribute__((noinline,unused)) md_resource_growth_acquire(struct m
     observe_available = available;
     observe_floor = floor;
     args->ret = 3; goto unlock;
+  }
+  /* A CPU producer can finish materialization after this query's initial
+   * debt transfer. If the query already reflects that charge, keeping its
+   * verified-ready debt would double count it and spuriously refuse growth.
+   * Revisit this actual completion ONCE, without waiting or resetting the GPU
+   * deadline. The retry drains ready debt BEFORE a fresh physical measurement.
+   * CPU backing admission itself cannot race another materialization writer:
+   * both own Wine's global virtual_mutex. Conservative op46 forecasts only
+   * choose upload block size; they never replace this final admission. */
+  if(private_debt && (effective<=floor || bytes>effective-floor) && !private_resample &&
+     __atomic_load_n(&md_private_commit_ready,__ATOMIC_ACQUIRE)) {
+    private_resample=1;goto retry;
   }
   /* Private debt covers only still-prospective anonymous physical backing.
    * Do not wait on unrelated GPU completion when their own debt forbids growth. */

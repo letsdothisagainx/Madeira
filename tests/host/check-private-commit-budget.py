@@ -18,11 +18,33 @@ n['code']=n['code'].replace('static std::atomic<bool> fail_query{false};',
  'static std::atomic<bool> fail_query{false};static void (*query_completed_hook)()=nullptr;')
 n['code']=n['code'].replace('errno=42;return available.load();',
  'errno=42;auto snapshot=available.load();if(query_completed_hook){auto h=query_completed_hook;query_completed_hook=nullptr;h();}return snapshot;')
+# Freeze the prior native implementation by removing only the new bounded
+# verified-ready resample. All admission math, locking, identity and failure
+# behavior are the actual production function, not a parallel budget model.
+native=(r/'build/dxmt-ios/memory_pressure_native.h').read_text()
+frozen=n['function'](native,'static void __attribute__((noinline,unused)) md_resource_growth_acquire(')
+begin=frozen.index('  /* A CPU producer can finish materialization')
+end=frozen.index('  /* Private debt covers only',begin)
+frozen=frozen[:begin]+frozen[end:]
+frozen=frozen.replace(', private_resample=0','').replace('md_resource_growth_acquire(','frozen_resource_growth_acquire(',1)
+n['code']+=frozen
 n['code']+=r'''
 static md_private_commit_range cpu(uintptr_t base,uint64_t bytes,uint64_t gen=1){return {(uintptr_t)caller,base,1,gen,bytes,0};}
 static void drop(md_private_commit_range r){madeira_private_commit_retire(r.token,r.owner,r.lease,r.generation,r.base,r.bytes);}
 static bool reserve(md_private_commit_range *r,unsigned n){errno=EDOM;int ok=madeira_private_commit_acquire(r,n,madeira_private_commit_reserved());assert(errno==EDOM);return ok;}
 static md_private_commit_range completing;
+static void completed_after_charge(){
+ madeira_private_commit_materialized(completing.token,completing.owner,completing.lease,completing.generation,completing.base,completing.bytes);
+}
+static md_private_commit_range completing_again;
+static unsigned completion_query_hooks;
+static void second_completed_after_charge(){
+ ++completion_query_hooks;
+ madeira_private_commit_materialized(completing_again.token,completing_again.owner,completing_again.lease,completing_again.generation,completing_again.base,completing_again.bytes);
+}
+static void first_completed_after_charge(){
+ ++completion_query_hooks;completed_after_charge();query_completed_hook=second_completed_after_charge;
+}
 static void completed_during_query(){
  madeira_private_commit_materialized(completing.token,completing.owner,completing.lease,completing.generation,completing.base,completing.bytes);
  sample(296*MiB);
@@ -119,6 +141,36 @@ int main(){
  assert(!query_completed_hook&&available==296*MiB);
  auto fresh=acquire(104*MiB);assert(fresh.ptr&&!md_private_commit_debt()&&release(fresh.ptr));
  assert(acquire(104*MiB+1).ret==3);drop(completing);assert(!madeira_private_commit_reserved());sample(683*MiB);
+ // The frozen pre-resample producer spuriously refuses when the OS query
+ // ALREADY reflects dirty CPU backing, but its verified completion is queued
+ // during the query. The candidate remeasures once and admits the same bytes.
+ for(unsigned baseline=0;baseline<2;baseline++) {
+  sample(700*MiB);completing=cpu(0xc00000000ull,4*MiB,738+baseline);assert(reserve(&completing,1));
+  madeira_private_commit_finish(&completing,1,1);sample(296*MiB);query_completed_hook=completed_after_charge;
+  unsigned before=queries;madeira_ctl_args result={41,0,104*MiB,0,{0}};
+  if(!baseline)frozen_resource_growth_acquire(&result);else md_resource_growth_acquire(&result);
+  if(!baseline)assert(result.ret==3&&detail(result,3)==5&&queries==before+1);
+  else assert(result.ptr&&queries==before+2&&release(result.ptr));
+  assert(!query_completed_hook);drop(completing);settle();assert(!md_private_commit_debt());
+ }
+ // No verified completion means no resample. Persistently unavailable budget
+ // remains a truthful refusal instead of a generic sleep/poll loop.
+ sample(700*MiB);completing=cpu(0xc00000000ull,4*MiB,740);assert(reserve(&completing,1));
+ madeira_private_commit_finish(&completing,1,1);sample(296*MiB);
+ unsigned without_ready=queries;auto still_pending=acquire(104*MiB);
+ assert(still_pending.ret==3&&detail(still_pending,3)==5&&queries==without_ready+1);
+ drop(completing);assert(!md_private_commit_debt());
+ // A second acknowledgement arriving in the retry cannot create another
+ // unrestricted pass. It remains conservatively reserved for the next API.
+ sample(700*MiB);completing=cpu(0xc00000000ull,4*MiB,741);completing_again=cpu(0xc01000000ull,4*MiB,742);
+ assert(reserve(&completing,1));madeira_private_commit_finish(&completing,1,1);
+ assert(reserve(&completing_again,1));madeira_private_commit_finish(&completing_again,1,1);
+ sample(296*MiB);completion_query_hooks=0;query_completed_hook=first_completed_after_charge;
+ unsigned limited_before=queries;auto limited=acquire(104*MiB);
+ assert(limited.ret==3&&detail(limited,3)==5&&completion_query_hooks==2&&queries==limited_before+2);
+ assert(md_private_commit_ready==4*MiB);auto next_api=acquire(104*MiB);assert(next_api.ptr&&release(next_api.ptr));
+ drop(completing);drop(completing_again);assert(!madeira_private_commit_reserved()&&!md_private_commit_debt());sample(683*MiB);
+ puts("PASS frozen native budget refused post-charge completion race; candidate remeasures once and admits without changing floor/deadline; no-ready and repeated-ready cases remain bounded");
  // Retiring a materialized range before ready credit is drained cannot
  // transfer identity to a successor at the same address, even with stale calls.
  sample(700*MiB);auto old_materialized=cpu(0xb00000000ull,4*MiB,736);
