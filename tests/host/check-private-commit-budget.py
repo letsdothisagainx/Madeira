@@ -9,10 +9,31 @@ r=Path(__file__).resolve().parents[2];src=r/'tests/host/check-dxmt-resource-budg
 old=sys.argv;sys.argv=[str(src)]
 try:exec(compile(src.read_text().split('abi=')[0],str(src),'exec'),n)
 finally:sys.argv=old
-n['code']=n['code'][:n['code'].index('int main()')]+r'''
+n['code']=n['code'][:n['code'].index('int main()')]
+# This one-shot query adapter models a CPU materialization completing AFTER the
+# graphics controller drained ready debt but BEFORE that stale OS query returns.
+# It is absent from the production producer and never changes its lock ordering.
+n['code']=n['code'].replace('#include <atomic>', '#include <atomic>\n#include <sys/mman.h>\n#include <unistd.h>')
+n['code']=n['code'].replace('static std::atomic<bool> fail_query{false};',
+ 'static std::atomic<bool> fail_query{false};static void (*query_completed_hook)()=nullptr;')
+n['code']=n['code'].replace('errno=42;return available.load();',
+ 'errno=42;auto snapshot=available.load();if(query_completed_hook){auto h=query_completed_hook;query_completed_hook=nullptr;h();}return snapshot;')
+n['code']+=r'''
 static md_private_commit_range cpu(uintptr_t base,uint64_t bytes,uint64_t gen=1){return {(uintptr_t)caller,base,1,gen,bytes,0};}
 static void drop(md_private_commit_range r){madeira_private_commit_retire(r.token,r.owner,r.lease,r.generation,r.base,r.bytes);}
-static bool reserve(md_private_commit_range *r,unsigned n){errno=EDOM;int ok=madeira_private_commit_acquire(r,n,md_private_commit_debt());assert(errno==EDOM);return ok;}
+static bool reserve(md_private_commit_range *r,unsigned n){errno=EDOM;int ok=madeira_private_commit_acquire(r,n,madeira_private_commit_reserved());assert(errno==EDOM);return ok;}
+static md_private_commit_range completing;
+static void completed_during_query(){
+ madeira_private_commit_materialized(completing.token,completing.owner,completing.lease,completing.generation,completing.base,completing.bytes);
+ sample(296*MiB);
+}
+static void materialized(md_private_commit_range r){
+ madeira_private_commit_materialized(r.token,r.owner,r.lease,r.generation,r.base,r.bytes);
+}
+static void rearm(md_private_commit_range r){
+ madeira_private_commit_rearm(r.token,r.owner,r.lease,r.generation,r.base,r.bytes);
+}
+static void settle(){uint64_t h=0,f=0;assert(madeira_private_commit_budget(&h,&f));assert(f==192*MiB);}
 int main(){
  sample(835*MiB);std::vector<md_private_commit_range> retained;
  for(unsigned batch=0;batch<2;batch++){
@@ -37,8 +58,8 @@ int main(){
  assert(md_resource_growth_held==0&&reserve(&delayed,1));madeira_private_commit_finish(&delayed,1,0);
  assert(md_private_commit_debt()==240*MiB);
  auto snapshot=dxmt::resourceGrowthBudgetSnapshot();assert(snapshot.valid&&snapshot.available==443*MiB&&snapshot.pending==0&&snapshot.floor==192*MiB);
- // All anonymous bytes may be touched arbitrarily late. Never use residency
- // to refund a receipt; take the worst-case future touch before GPU admission.
+ // Without the materialization handshake, all bytes may be touched arbitrarily
+ // late. Protect that worst-case future growth before GPU admission.
  sample(683*MiB);auto g=acquire(64*MiB);assert(g.ptr&&md_resource_growth_held==64*MiB);
  assert(available-md_private_commit_debt()-md_resource_growth_held>=192*MiB);
  sample(443*MiB);assert(available-md_resource_growth_held>=192*MiB);
@@ -62,6 +83,64 @@ int main(){
  r=cpu(0x300000000ull,4*MiB);assert(reserve(&r,1));
  madeira_private_commit_native_removed(r.base,r.bytes);assert(!md_private_commit_debt());
  madeira_private_commit_finish(&r,1,1);assert(!md_private_commit_debt());
+ // A genuine owned anonymous mapping is populated with one zero byte per
+ // host-page-sized unit. The native producer receives only its copied identity.
+ // This tests actual writes/zero preservation separately from modeled OS H.
+ void *allocation=mmap(nullptr,4*MiB+16384,PROT_READ|PROT_WRITE,MAP_PRIVATE|MAP_ANON,-1,0);
+ assert(allocation!=MAP_FAILED);uintptr_t aligned=((uintptr_t)allocation+16383)&~uintptr_t(16383);
+ r=cpu(aligned,4*MiB,733);sample(700*MiB);assert(reserve(&r,1));
+ materialized(r);assert(md_private_commit_debt()==4*MiB); // pending acknowledgements rejected
+ madeira_private_commit_finish(&r,1,1);
+ auto wrong=r;wrong.lease++;materialized(wrong);assert(!md_private_commit_ready);
+ for(unsigned p=0;p<r.bytes;p+=16384)*reinterpret_cast<volatile unsigned char*>(r.base+p)=0;
+ std::atomic_thread_fence(std::memory_order_seq_cst);
+ sample(696*MiB);materialized(r);materialized(r);assert(madeira_private_commit_reserved()==4*MiB);
+ assert(md_private_commit_debt()==4*MiB&&md_private_commit_ready==4*MiB);
+ settle();assert(!md_private_commit_debt()&&!md_private_commit_ready&&madeira_private_commit_reserved()==4*MiB);
+ for(unsigned p=0;p<r.bytes;p++)assert(!reinterpret_cast<unsigned char*>(r.base)[p]);
+ // Fully charged CPU pages must not be charged again against later graphics
+ // admission. The unchanged floor still rejects any actual physical shortfall.
+ sample(192*MiB+65536);auto exact_cpu=acquire(65536);assert(exact_cpu.ptr&&release(exact_cpu.ptr));
+ assert(acquire(65537).ret==3);
+ sample(700*MiB);rearm(wrong);assert(!md_private_commit_debt());
+ rearm(r);rearm(r);assert(md_private_commit_debt()==4*MiB);settle();assert(md_private_commit_debt()==4*MiB);
+ // A failed reset/remap is conservative: rearming alone is never evidence of
+ // materialization, and another identity cannot settle that reservation.
+ materialized(wrong);settle();assert(md_private_commit_debt()==4*MiB);
+ materialized(r);rearm(r); // rearm before a queued prior transfer is drained
+ assert(md_private_commit_debt()==8*MiB);settle();assert(md_private_commit_debt()==4*MiB);
+ materialized(r);drop(r);assert(!madeira_private_commit_reserved()&&md_private_commit_debt()==4*MiB);
+ settle();assert(!md_private_commit_debt());assert(!munmap(allocation,4*MiB+16384));
+ // Ready debt cannot be deducted from a stale headroom query. The first
+ // admission retains it; the next query transfers it BEFORE measuring again.
+ sample(700*MiB);completing=cpu(0x900000000ull,4*MiB,735);assert(reserve(&completing,1));
+ madeira_private_commit_finish(&completing,1,1);sample(300*MiB);query_completed_hook=completed_during_query;
+ auto stale=acquire(104*MiB);assert(stale.ptr&&md_private_commit_debt()==4*MiB&&release(stale.ptr));
+ assert(!query_completed_hook&&available==296*MiB);
+ auto fresh=acquire(104*MiB);assert(fresh.ptr&&!md_private_commit_debt()&&release(fresh.ptr));
+ assert(acquire(104*MiB+1).ret==3);drop(completing);assert(!madeira_private_commit_reserved());sample(683*MiB);
+ // Retiring a materialized range before ready credit is drained cannot
+ // transfer identity to a successor at the same address, even with stale calls.
+ sample(700*MiB);auto old_materialized=cpu(0xb00000000ull,4*MiB,736);
+ assert(reserve(&old_materialized,1));madeira_private_commit_finish(&old_materialized,1,1);
+ materialized(old_materialized);drop(old_materialized);
+ assert(!madeira_private_commit_reserved()&&md_private_commit_debt()==4*MiB);
+ auto new_materialized=cpu(old_materialized.base,4*MiB,737);assert(reserve(&new_materialized,1));
+ madeira_private_commit_finish(&new_materialized,1,1);materialized(old_materialized);rearm(old_materialized);
+ assert(madeira_private_commit_reserved()==4*MiB&&md_private_commit_debt()==4*MiB);
+ drop(new_materialized);assert(!madeira_private_commit_reserved()&&!md_private_commit_debt());
+ // Concurrent materialization/reset producers are serialized by the VM gate;
+ // readers never inspect their rows, and observe conservative atomic debt.
+ std::atomic<bool> finish_readers{false};std::thread reader([&]{
+  while(!finish_readers.load()){auto a=acquire(MiB);assert(a.ptr);assert(release(a.ptr));}
+ });
+ for(unsigned epoch=0;epoch<300;epoch++){
+  r=cpu(0xa00000000ull,4*MiB,epoch+1);
+  while(!reserve(&r,1)){std::this_thread::yield();}
+  madeira_private_commit_finish(&r,1,1);
+  materialized(r);rearm(r);materialized(r);drop(r);
+ }
+ finish_readers=true;reader.join();settle();assert(!md_private_commit_debt()&&!madeira_private_commit_reserved());
  // Token slots recycle; stale tokens, foreign generations and duplicate
  // native retirements cannot refund a new lifetime at the same address.
  for(unsigned generation=0;generation<700;generation++){
@@ -84,7 +163,7 @@ int main(){
  for(unsigned i=0;i<400;i++){r=cpu(0x300000000ull,4*MiB,1000+i);if(reserve(&r,1)){madeira_private_commit_finish(&r,1,1);assert(md_private_commit_debt()==4*MiB);drop(r);}}
  for(auto&t:workers){t.join();}
  assert(!md_private_commit_debt()&&!md_resource_growth_held);
- puts("PASS actual CPU/GPU producer: 835/768/695/683MiB, delayed full touching, graphics reservations, nonblocking contention, bounded metadata, transaction rollback, partial/duplicate/stale retirement, 700 address lifetimes, concurrent creators; measured headroom modeled, not physical memory saving");
+ puts("PASS actual CPU/GPU producer: 835/768/695/683MiB, delayed full touching, graphics reservations, nonblocking contention, bounded metadata, fresh owned mapping materialization, conservative failed reset, pre-query transfer ordering, graphics no-double-charge, transaction rollback, partial/duplicate/stale retirement, 700 address lifetimes, concurrent creators; measured headroom modeled, not physical memory saving");
 }
 '''
 # Reuse only the existing explicit Mach/task-info adapters and compile driver;

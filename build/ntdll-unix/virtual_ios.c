@@ -21985,6 +21985,10 @@ static int ios_ev_protect(void *base, size_t size, int prot)
 }
 static int ios_protect_host_range(void *base, size_t size, int prot)
 {
+    /* PROT_NONE may remove internal-page accounting; EXEC/alias transitions
+     * are outside this data policy. Reserve their future cost before the call. */
+    if (!(prot & (PROT_READ | PROT_WRITE)) || (prot & PROT_EXEC))
+        md_churn_private_rearm_range((uintptr_t)base,size,0);
     if (!(prot & PROT_WRITE) || !ios_jit_anon_alias_overlaps(base,size,NULL,NULL))
         return ios_ev_protect(base,size,prot);
     return madeira_protect_alias_writes((uintptr_t)base,size,host_page_size,prot,
@@ -24699,9 +24703,10 @@ void ios_swap_stats_line( void )
         (unsigned long long)MD_CHURN_GET(adaptive_bytes),(unsigned long long)MD_CHURN_GET(adaptive_small),
         (unsigned long long)MD_CHURN_GET(adaptive_prefix),(unsigned long long)MD_CHURN_GET(adaptive_pressure_denied),
         (unsigned long long)MD_CHURN_GET(adaptive_cap_denied),(unsigned long long)MD_CHURN_GET(adaptive_map_failures),
-        md_churn_private_receipts()?"private-lifetime-receipts-v1":"legacy-double-charge");
-    dprintf(2,"[swap-private-receipt-v1] policy=private-lifetime-receipts-v1 bridge-available=%d native-held=%llu attempts=%llu grants=%llu refused-or-busy=%llu native-map-failures=%llu scope=prospective-lifetimes-not-RAM-freed\n",
-        !!madeira_private_commit_reserved,(unsigned long long)(madeira_private_commit_reserved?madeira_private_commit_reserved():0),
+        md_churn_private_receipts()?"materialized-private-receipts-v1":"legacy-double-charge");
+    dprintf(2,"[swap-private-receipt-v1] policy=materialized-private-receipts-v1 bridge-available=%d native-held=%llu future-reserved=%llu attempts=%llu grants=%llu refused-or-busy=%llu native-map-failures=%llu scope=logical-lifetimes-and-future-charge-not-RAM-freed\n",
+        md_churn_private_receipts(),(unsigned long long)(madeira_private_commit_reserved?madeira_private_commit_reserved():0),
+        (unsigned long long)(madeira_private_commit_unmaterialized?madeira_private_commit_unmaterialized():0),
         (unsigned long long)MD_CHURN_GET(private_attempts),(unsigned long long)MD_CHURN_GET(private_grants),
         (unsigned long long)MD_CHURN_GET(private_denied),(unsigned long long)MD_CHURN_GET(private_map_failures));
     dprintf(2,"[swap-large-v1] policy=reservation-fair-suffix-v1 ordinary-cap=%llu view-cap=%llu large-cap=%llu request-cap=%llu ordinary-held=%llu reservation-held=%llu plans=%llu selected=%llu maps=%llu bytes=%llu full=%llu partial=%llu reuses=%llu reuse-bytes=%llu view-denied=%llu lane-denied=%llu physical-denied=%llu denials-scope=decision-probes scope=logical-commitments physical-freed=unmeasured\n",
@@ -24818,6 +24823,9 @@ static int __attribute__((noinline)) ios_churn_recommit_zero(uintptr_t owner, ui
         errno = saved;
         return 0;
     }
+#ifdef MD_PRIVATE_COMMIT_V1
+    md_churn_materialize_fresh(owner,lease,generation,(uintptr_t)base,size);
+#endif
     int reused = md_churn_zero_reused(owner,lease,generation,(uintptr_t)base,size);
     errno = saved;
     return reused;
@@ -24853,6 +24861,10 @@ static inline __attribute__((always_inline)) int ios_churn_private_map(
     int secured=md_churn_private_receipts();
     if(!count || count>MD_PRIVATE_COMMIT_BATCH)return 0;
     if(secured) {
+        /* The signal-side scratch recovery band has a separate native mapping
+         * lifecycle outside virtual_mutex. Never transfer its cost to physical
+         * accounting or create private receipts there. Preserve that path. */
+        if((uintptr_t)base<UINT64_C(0x8000000000) && (uintptr_t)base+size>UINT64_C(0x7c00000000))return 0;
         for(unsigned i=0;i<count;i++) {
             const struct md_churn_view *v=rows[i];
             if(!v || v->charged || v->private_token)return 0;
@@ -24875,7 +24887,10 @@ static inline __attribute__((always_inline)) int ios_churn_private_map(
     }
 #endif
 #ifdef MD_PRIVATE_COMMIT_V1
-    if(ok)for(unsigned i=0;i<count;i++)md_churn_publish_admission(rows[i]);
+    if(ok) {
+        for(unsigned i=0;i<count;i++)md_churn_publish_admission(rows[i]);
+        if(secured)md_churn_materialize_fresh(rows[0]->owner,rows[0]->lease,rows[0]->generation,(uintptr_t)base,size);
+    }
 #else
     if(ok)for(unsigned i=0;i<count;i++)if(!md_churn_admit(rows[i],available,floor))ok=0;
 #endif
@@ -32247,7 +32262,10 @@ static NTSTATUS allocate_virtual_memory( void **ret, SIZE_T *size_ptr, ULONG typ
              * so skipping it is legal. */
             extern uintptr_t ios_jit_anon_alias_lookup(uintptr_t fault_addr);
             if (!ios_jit_anon_alias_lookup( (uintptr_t)base ))
+            {
+                md_churn_zero_begin((uintptr_t)base,size,view->ios_evidence_id);
                 madvise( base, size, MADV_DONTNEED );
+            }
         }
     }
     else  /* commit the pages */

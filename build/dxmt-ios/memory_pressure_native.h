@@ -153,6 +153,7 @@ int madeira_private_commit_budget(uint64_t *available, uint64_t *floor) {
   memset(&measurement,0,sizeof(measurement));
   pthread_setcancelstate(PTHREAD_CANCEL_DISABLE,&cancel_state);
   if (pthread_mutex_trylock(&md_resource_growth_mutex)) goto done;
+  md_private_commit_settle_locked();
   md_memory_pressure_query_impl(&measurement,0);
   if (measurement.ret==1) {
     *available=measurement.len>md_resource_growth_held ? measurement.len-md_resource_growth_held : 0;
@@ -184,6 +185,7 @@ static inline void md_resource_growth_snapshot(struct madeira_ctl_args *args) {
       }
     }
   }
+  md_private_commit_settle_locked();
   md_memory_pressure_query(&measurement);
   if (measurement.ret==1) {
     floor=md_resource_growth_floor(md_resource_growth_reserve(measurement.ptr+measurement.len));
@@ -357,6 +359,7 @@ static void __attribute__((noinline,unused)) md_resource_growth_acquire(struct m
   }
   /* Every admission samples the real task. A per-thread 100ms cache is not a
    * physical allocation guarantee when several streaming workers grow at once. */
+  md_private_commit_settle_locked();
   md_memory_pressure_query(&measurement);
   if (measurement.ret != 1) goto unlock;
   available = measurement.len;
@@ -389,7 +392,7 @@ static void __attribute__((noinline,unused)) md_resource_growth_acquire(struct m
     observe_floor = floor;
     args->ret = 3; goto unlock;
   }
-  /* Private receipts include untouched and already resident anonymous pages.
+  /* Private debt covers only still-prospective anonymous physical backing.
    * Do not wait on unrelated GPU completion when their own debt forbids growth. */
   if(private_debt && (private_available<=floor || bytes>private_available-floor)) {
     md_resource_growth_pressure=1;

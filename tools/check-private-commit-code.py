@@ -70,7 +70,7 @@ def native_functions(data):
                 break
         else:
             raise AssertionError('upload function is outside file-backed text')
-        branches = []
+        branches, sites = [], []
         for i in range(0, len(raw), 4):
             word = struct.unpack_from('<I', raw, i)[0]
             if word & 0x7c000000 == 0x14000000:
@@ -78,17 +78,22 @@ def native_functions(data):
                 if imm & 0x02000000:
                     imm -= 0x04000000
                 target = start + i + imm * 4
-                branches.append(destinations.get(target, hex(target)))
-        return dict(address=start, bytes=len(raw), codeSHA256=hashlib.sha256(raw).hexdigest(), branches=branches), raw
+                destination=destinations.get(target, hex(target))
+                branches.append(destination)
+                sites.append(dict(offset=i,target=destination))
+        return dict(address=start, bytes=len(raw), codeSHA256=hashlib.sha256(raw).hexdigest(), branches=branches, branchSites=sites), raw
 
     return {name:address for name,address in defined.items() if any(a<=address<a+n and flags & 0x80000000 for a,n,flags,_,_ in sections)},body
 
 def inspect(data):
-    assert b'private-lifetime-receipts-v1' in data
+    assert b'materialized-private-receipts-v1' in data
     defined,body=native_functions(data)
     names=('_madeira_private_commit_acquire','_madeira_private_commit_finish',
         '_madeira_private_commit_retire','_madeira_private_commit_native_removed',
-        '_madeira_private_commit_reserved','_md_private_commit_debt',
+        '_madeira_private_commit_reserved','_madeira_private_commit_unmaterialized',
+        '_madeira_private_commit_materialized','_madeira_private_commit_rearm',
+        '_madeira_private_commit_budget','_md_private_commit_settle_locked','_md_private_commit_debt',
+        '_md_churn_materialize_fresh','_md_churn_private_rearm_range',
         '_ios_churn_medium_commit','_md_churn_medium_ready_plan')
     providers={name:body(name)[0] for name in names}
     def path(start,target):
@@ -106,22 +111,79 @@ def inspect(data):
         '_ios_churn_medium_commit','_ios_churn_interior_commit')
     acquired={name:path(name,'_madeira_private_commit_acquire') for name in roots}
     finished={name:path(name,'_madeira_private_commit_finish') for name in roots}
+    materialized={name:path(name,'_md_churn_materialize_fresh') for name in roots}
     for name in roots:
         assert any('mmap' in branch for branch in body(name)[0]['branches']), 'missing fresh zero producer: '+name
     reused=body('_ios_churn_recommit_zero')[0]
     assert '_madeira_private_commit_acquire' not in reused['branches'], 'paid recommit must not buy new debt'
+    materialized['_ios_churn_recommit_zero']=path('_ios_churn_recommit_zero','_md_churn_materialize_fresh')
+    transfer=path('_md_churn_materialize_fresh','_madeira_private_commit_materialized')
+    materializer,raw=body('_md_churn_materialize_fresh')
+    words=list(struct.unpack('<'+'I'*(len(raw)//4),raw))
+    # Read-only ARM64 decoding of this one initializer. STRB wzr writes one
+    # zero byte; the ADD must advance that same address/index register by a
+    # complete 16-KiB page, inside a backward conditional loop. An old scrub
+    # loop plus a new policy string cannot satisfy this compiled contract.
+    stores=[]
+    for i,w in enumerate(words):
+        if w & 0xffc0001f == 0x3900001f: # STRB wzr,[Xn,#imm12]
+            stores.append((i,{(w>>5)&31}))
+        elif w & 0xffe00c1f == 0x3820081f: # STRB wzr,[Xn,Rm,...]
+            stores.append((i,{(w>>5)&31,(w>>16)&31}))
+    loops=[]
+    for i,w in enumerate(words):
+        if w & 0xff000010 == 0x54000000 or w & 0x7e000000 == 0x34000000:
+            imm=(w>>5)&0x7ffff
+            if imm & 0x40000:imm-=0x80000
+            target=i+imm
+            if 0<=target<i:loops.append((target,i))
+    proved=[]
+    for si,registers in stores:
+        for ai,w in enumerate(words):
+            if w & 0xff000000 != 0x91000000:continue # ADD Xd,Xn,#imm{,LSL#12}
+            step=((w>>10)&0xfff)<<(12 if w&(1<<22) else 0)
+            rd,rn=w&31,(w>>5)&31
+            if step==16384 and rd==rn and rd in registers and any(lo<=si<ai<hi for lo,hi in loops):
+                proved.append(dict(storeOffset=si*4,strideOffset=ai*4,pageBytes=step))
+    assert proved,'fresh materializer lacks its compiled byte-zero/16-KiB-stride loop'
+    fences=[i*4 for i,w in enumerate(words) if w in (0xd5033bbf,0xd5033fbf)]
+    calls=[s['offset'] for s in materializer['branchSites'] if s['target']=='_madeira_private_commit_materialized']
+    assert calls and any(p['strideOffset']<f<min(calls) for p in proved for f in fences), 'missing completed-write fence before materialization receipt'
+    assert not any(n in materializer['branches'] for n in ('_memset','_memcpy','_bzero')), 'fresh materializer must not replace sparse writes with a payload clear/copy'
     gpu=path('__madeira_ctl','_md_resource_growth_acquire')
     protection=path('_md_resource_growth_acquire','_md_private_commit_debt')
+    # Settlement must precede the fresh physical measurement. Query helpers
+    # may be inlined; their actual task/OS callees then establish the order.
+    measurements=('_md_memory_pressure_query','_md_memory_pressure_query_impl','_task_info','_os_proc_available_memory')
+    settled={}
+    for name in ('_madeira_private_commit_acquire','_madeira_private_commit_budget','_md_resource_growth_acquire'):
+        proof,_=body(name)
+        settle=[s['offset'] for s in proof['branchSites'] if s['target']=='_md_private_commit_settle_locked']
+        query=[s['offset'] for s in proof['branchSites'] if s['target'] in measurements]
+        assert settle and query and min(settle)<min(query), 'debt settlement must precede fresh measurement: '+name
+        settled[name]=dict(settleOffsets=settle,measurementOffsets=query)
+    rearmed={}
+    for role,candidates in dict(decommit=('_decommit_pages_evidence_impl','_decommit_pages'),
+                                reset=('_allocate_virtual_memory',),
+                                protection=('_ios_protect_host_range','_mprotect_range_raw')).items():
+        for candidate in candidates:
+            if candidate not in defined:continue
+            try:rearmed[role]=path(candidate,'_md_churn_private_rearm_range');break
+            except AssertionError:pass
+        assert role in rearmed,'missing native charge-drop rearm path: '+role
+    rearmed['provider']=path('_md_churn_private_rearm_range','_madeira_private_commit_rearm')
     retirement=[name for name in defined if name.startswith('_md_churn_') and '_madeira_private_commit_native_removed' in body(name)[0]['branches']]
     assert retirement,'no native retirement proof reaches lifetime receipts'
     assert '_madeira_private_commit_retire' in providers['_madeira_private_commit_native_removed']['branches']
     assert '_madeira_private_commit_retire' in providers['_madeira_private_commit_finish']['branches']
     assert '_pthread_mutex_trylock' in providers['_madeira_private_commit_acquire']['branches']
     assert not any('pthread_mutex_lock' in target or 'pthread_cond_' in target for target in providers['_madeira_private_commit_acquire']['branches'])
-    return dict(policy='private-lifetime-receipts-v1',imageSHA256=hashlib.sha256(data).hexdigest(),providers=providers,
+    return dict(policy='materialized-private-receipts-v1',imageSHA256=hashlib.sha256(data).hexdigest(),providers=providers,
         acquirePaths=acquired,finishPaths=finished,graphicsConsumer=gpu,graphicsDebt=protection,nativeRetirement=retirement,
+        materializePaths=materialized,materializeTransfer=transfer,materializeLoop=proved,
+        materializeFenceOffsets=fences,settlementBeforeMeasurement=settled,rearmPaths=rearmed,
         totalCapBytes=301989888,adaptiveCapBytes=268435456,legacyCapBytes=33554432,mediumViewCapBytes=16777216,
-        recommit=reused,accounting='full prospective lifetime incl untouched/resident; no residency refunds or extra paid-reuse charge')
+        recommit=reused,accounting='logical lifetime cap separate from unmaterialized physical debt; completed sparse fresh-zero writes transfer debt before a new physical measurement; native charge-dropping operations rearm first; no extra paid-reuse charge')
 if __name__=='__main__':
     p=argparse.ArgumentParser(description=__doc__);p.add_argument('image',type=Path,nargs='?');p.add_argument('--ipa',type=Path);a=p.parse_args()
     if a.ipa:

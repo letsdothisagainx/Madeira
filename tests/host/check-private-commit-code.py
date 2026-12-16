@@ -4,38 +4,59 @@ from pathlib import Path
 import runpy,struct
 r=Path(__file__).resolve().parents[2];inspect=runpy.run_path(str(r/'tools/check-private-commit-code.py'))['inspect']
 def image(mode='valid'):
- names=['_madeira_private_commit_acquire','_madeira_private_commit_finish','_madeira_private_commit_retire','_madeira_private_commit_native_removed','_madeira_private_commit_reserved','_md_private_commit_debt','_ios_churn_medium_commit','_md_churn_medium_ready_plan','_ios_churn_adaptive_commit','_ios_churn_reservation_commit','_ios_churn_interior_commit','_ios_swap_commit','_ios_churn_recommit_zero','_md_churn_removed','_md_resource_growth_acquire','__madeira_ctl','_anon_mmap_fixed','_pthread_mutex_trylock','_pthread_mutex_lock']
+ names=['_madeira_private_commit_acquire','_madeira_private_commit_finish','_madeira_private_commit_retire','_madeira_private_commit_native_removed','_madeira_private_commit_reserved','_madeira_private_commit_unmaterialized','_madeira_private_commit_materialized','_madeira_private_commit_rearm','_madeira_private_commit_budget','_md_private_commit_settle_locked','_md_private_commit_debt','_md_churn_materialize_fresh','_md_churn_private_rearm_range','_ios_churn_medium_commit','_md_churn_medium_ready_plan','_ios_churn_adaptive_commit','_ios_churn_reservation_commit','_ios_churn_interior_commit','_ios_swap_commit','_ios_churn_recommit_zero','_md_churn_removed','_md_resource_growth_acquire','__madeira_ctl','_anon_mmap_fixed','_pthread_mutex_trylock','_pthread_mutex_lock','_task_info','_decommit_pages_evidence_impl','_allocate_virtual_memory','_ios_protect_host_range']
  calls={n:[] for n in names}
- for n in ('_ios_churn_medium_commit','_ios_churn_adaptive_commit','_ios_churn_reservation_commit','_ios_churn_interior_commit','_ios_swap_commit'):calls[n]=['_madeira_private_commit_acquire','_anon_mmap_fixed','_madeira_private_commit_finish']
- calls['_madeira_private_commit_acquire']=['_pthread_mutex_trylock','_md_private_commit_debt']
+ for n in ('_ios_churn_medium_commit','_ios_churn_adaptive_commit','_ios_churn_reservation_commit','_ios_churn_interior_commit','_ios_swap_commit'):calls[n]=['_madeira_private_commit_acquire','_anon_mmap_fixed','_madeira_private_commit_finish','_md_churn_materialize_fresh']
+ calls['_madeira_private_commit_acquire']=['_pthread_mutex_trylock','_md_private_commit_settle_locked','_task_info','_md_private_commit_debt']
+ calls['_madeira_private_commit_budget']=['_md_private_commit_settle_locked','_task_info']
  calls['_madeira_private_commit_finish']=['_madeira_private_commit_retire']
  calls['_madeira_private_commit_native_removed']=['_madeira_private_commit_retire']
- calls['_madeira_private_commit_reserved']=['_md_private_commit_debt']
+ calls['_madeira_private_commit_unmaterialized']=['_md_private_commit_debt']
  calls['_md_churn_removed']=['_madeira_private_commit_native_removed']
- calls['_md_resource_growth_acquire']=['_md_private_commit_debt']
+ calls['_md_resource_growth_acquire']=['_md_private_commit_settle_locked','_task_info','_md_private_commit_debt']
  calls['__madeira_ctl']=['_md_resource_growth_acquire']
- calls['_ios_churn_recommit_zero']=['_anon_mmap_fixed']
+ calls['_ios_churn_recommit_zero']=['_anon_mmap_fixed','_md_churn_materialize_fresh']
+ calls['_md_churn_materialize_fresh']=['_madeira_private_commit_materialized']
+ calls['_md_churn_private_rearm_range']=['_madeira_private_commit_rearm']
+ for n in ('_decommit_pages_evidence_impl','_allocate_virtual_memory','_ios_protect_host_range'):calls[n]=['_md_churn_private_rearm_range']
  if mode=='no-GPU-debt':calls['_md_resource_growth_acquire']=[]
  if mode=='extra-reuse-charge':calls['_ios_churn_recommit_zero']+=['_madeira_private_commit_acquire']
  if mode=='blocking':calls['_madeira_private_commit_acquire']+=['_pthread_mutex_lock']
- if mode=='marker-only':names=names[6:]
+ if mode=='no-materialization-call':calls['_md_churn_materialize_fresh']=[]
+ if mode=='no-rearm':calls['_ios_protect_host_range']=[]
+ if mode=='late-settlement':calls['_md_resource_growth_acquire']=['_task_info','_md_private_commit_settle_locked','_md_private_commit_debt']
+ if mode=='missing-initializer':calls['_ios_churn_adaptive_commit'].remove('_md_churn_materialize_fresh')
+ if mode=='marker-only':names=names[13:]
+ if mode=='old-all-P':names=[n for n in names if n not in ('_madeira_private_commit_unmaterialized','_madeira_private_commit_materialized','_madeira_private_commit_rearm','_md_churn_materialize_fresh','_md_churn_private_rearm_range')]
  vm=0x100000000;raw=0x400;length=len(names)*64;symoff=raw+length;stroff=symoff+16*len(names);strings=bytearray(b'\0');indices=[]
  for name in names:indices.append(len(strings));strings+=name.encode()+b'\0'
- policy=b'private-lifetime-receipts-v1';total=stroff+len(strings)+len(policy)
+ policy=b'private-lifetime-receipts-v1\0materialized-private-receipts-v1';total=stroff+len(strings)+len(policy)
  section=struct.pack('<16s16sQQIIIIIIII',b'__text',b'__TEXT',vm+raw,length,raw,2,0,0,0x80000400,0,0,0)
  segment=struct.pack('<II16sQQQQIIII',0x19,152,b'__TEXT',vm,total,0,total,5,5,1,0)+section
  commands=segment+struct.pack('<6I',2,24,symoff,len(names),stroff,len(strings));data=bytearray(total)
  data[:32]=struct.pack('<8I',0xfeedfacf,0x100000c,0,6,2,len(commands),0,0);data[32:32+len(commands)]=commands
  for index,name in enumerate(names):
   for i in range(0,64,4):struct.pack_into('<I',data,raw+index*64+i,0xd503201f)
-  for i,target in enumerate(calls[name]):
+  payload=[]
+  if name=='_md_churn_materialize_fresh':
+   # strb wzr,[x8]; add x8,x8,#4,lsl#12; cmp x8,x9;
+   # b.lo back to store; dmb ish. Owned metadata, never executed.
+   payload=[0x3900011f,0x91401108,0xeb09011f,0x54ffffa3,0xd5033bbf]
+   if mode=='wrong-stride':payload[1]=0x91400908 # 8 KiB
+   if mode=='no-zero':payload[0]=0x39000100 # strb w0,[x8]
+   if mode=='no-fence':payload[4]=0xd503201f
+   if mode=='old-scan':payload=[0xf940010a,0x91002108,0xeb09011f,0x54ffffa3,0xd5033bbf] # ldr/8-byte stride
+   for i,word in enumerate(payload):struct.pack_into('<I',data,raw+index*64+i*4,word)
+  for i,target in enumerate(calls[name],len(payload)):
    if target not in names:continue
    at=index*64+i*4;destination=names.index(target)*64;struct.pack_into('<I',data,raw+at,0x94000000|(((destination-at)//4)&0x3ffffff))
   struct.pack_into('<IBBHQ',data,symoff+16*index,indices[index],0xf,1,0,vm+raw+index*64)
  data[stroff:stroff+len(strings)]=strings;data[stroff+len(strings):]=policy;return bytes(data)
 assert inspect(image())['graphicsDebt'][-1]=='_md_private_commit_debt'
-for mode in ('no-GPU-debt','extra-reuse-charge','blocking','marker-only'):
+for mode in ('no-GPU-debt','extra-reuse-charge','blocking','marker-only','old-all-P',
+             'wrong-stride','no-zero','no-fence','old-scan','no-materialization-call',
+             'no-rearm','late-settlement','missing-initializer'):
  try:inspect(image(mode))
  except AssertionError:pass
  else:raise AssertionError('accepted invalid compiled contract '+mode)
-print('PASS actual ARM64 Mach-O decoder: private CPU/GPU/retirement paths; rejects missing graphics debt, extra paid-reuse charge, blocking admission and marker-only image; metadata-only fixtures')
+print('PASS actual ARM64 Mach-O decoder: CPU/GPU/retirement paths, sparse fresh-zero materializer and charge-drop rearm; rejects old all-P, marker-only, wrong stride, missing zero/fence/provider/rearm/consumer, late settlement, extra paid-reuse charge and blocking admission; metadata-only fixtures')

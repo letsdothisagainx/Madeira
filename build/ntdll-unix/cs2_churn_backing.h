@@ -10,12 +10,20 @@
 #include <stdint.h>
 #include <string.h>
 #include "private_commit_protocol.h"
-extern int madeira_private_commit_acquire(struct md_private_commit_range *,unsigned,uint64_t) __attribute__((weak));
-extern void madeira_private_commit_finish(const struct md_private_commit_range *,unsigned,int) __attribute__((weak));
-extern void madeira_private_commit_retire(uint64_t,uintptr_t,uint64_t,uint64_t,uintptr_t,uint64_t) __attribute__((weak));
-extern uint64_t madeira_private_commit_reserved(void) __attribute__((weak));
-extern void madeira_private_commit_native_removed(uintptr_t,uint64_t) __attribute__((weak));
-static int md_churn_private_receipts(void) {return madeira_private_commit_acquire && madeira_private_commit_finish && madeira_private_commit_retire && madeira_private_commit_native_removed;}
+#ifdef __APPLE__
+#define MD_PRIVATE_OPTIONAL __attribute__((weak_import))
+#else
+#define MD_PRIVATE_OPTIONAL __attribute__((weak))
+#endif
+extern int madeira_private_commit_acquire(struct md_private_commit_range *,unsigned,uint64_t) MD_PRIVATE_OPTIONAL;
+extern void madeira_private_commit_finish(const struct md_private_commit_range *,unsigned,int) MD_PRIVATE_OPTIONAL;
+extern void madeira_private_commit_retire(uint64_t,uintptr_t,uint64_t,uint64_t,uintptr_t,uint64_t) MD_PRIVATE_OPTIONAL;
+extern uint64_t madeira_private_commit_reserved(void) MD_PRIVATE_OPTIONAL;
+extern uint64_t madeira_private_commit_unmaterialized(void) MD_PRIVATE_OPTIONAL;
+extern void madeira_private_commit_materialized(uint64_t,uintptr_t,uint64_t,uint64_t,uintptr_t,uint64_t) MD_PRIVATE_OPTIONAL;
+extern void madeira_private_commit_rearm(uint64_t,uintptr_t,uint64_t,uint64_t,uintptr_t,uint64_t) MD_PRIVATE_OPTIONAL;
+extern void madeira_private_commit_native_removed(uintptr_t,uint64_t) MD_PRIVATE_OPTIONAL;
+static int md_churn_private_receipts(void) {return madeira_private_commit_acquire && madeira_private_commit_finish && madeira_private_commit_retire && madeira_private_commit_native_removed && madeira_private_commit_reserved && madeira_private_commit_unmaterialized && madeira_private_commit_materialized && madeira_private_commit_rearm;}
 
 #define MD_CHURN_CLASSES 64
 #define MD_CHURN_VIEWS 512
@@ -77,6 +85,47 @@ static struct md_churn_counters md_churn_stats;
 #define MD_CHURN_ADD(field,n) __atomic_add_fetch(&md_churn_stats.field,(uint64_t)(n),__ATOMIC_RELAXED)
 #define MD_CHURN_GET(field) __atomic_load_n(&md_churn_stats.field,__ATOMIC_RELAXED)
 
+/* Internal native receipts own copied metadata. All callers hold virtual_mutex.
+ * Re-arm before an operation can remove an anonymous page's physical charge;
+ * failed operations deliberately leave the conservative future reservation.
+ * Full identity is copied from the authoritative live row, never an address
+ * sample or a retired guest structure. Partial guest pages reserve a whole
+ * affected host page. Native retirement remains the only logical-cap refund. */
+static void __attribute__((noinline)) md_churn_private_rearm_range(uintptr_t base,uint64_t bytes,uint64_t generation)
+{
+    if(!md_churn_private_receipts() || !bytes || base>UINTPTR_MAX-bytes)return;
+    for(unsigned i=0;i<MD_CHURN_VIEWS;i++) {
+        const struct md_churn_view *v=&md_churn_views[i];
+        if(!v->charged || !v->private_token || (generation && v->generation!=generation) ||
+           base>=v->base+v->bytes || v->base>=base+bytes)continue;
+        uintptr_t lo=base>v->base?base:v->base,hi=base+bytes<v->base+v->bytes?base+bytes:v->base+v->bytes;
+        lo&=~(uintptr_t)(MD_CHURN_PAGE-1);
+        hi=(hi+MD_CHURN_PAGE-1)&~(uintptr_t)(MD_CHURN_PAGE-1);
+        madeira_private_commit_rearm(v->private_token,v->owner,v->lease,v->generation,lo,hi-lo);
+    }
+}
+/* ONLY immediately after a successful fresh anonymous zero replacement of a
+ * completely covered eligible writable data range. One volatile zero per host
+ * page materializes its charge without scanning/clearing payload. The entire
+ * prospective group stays reserved until every write has completed. XNU keeps
+ * internal anonymous pages charged through compression; protection/reset and
+ * decommit re-arm before they can remove that charge. Never used for live
+ * contents, file-backed pages, aliases, JIT or other executable allocations. */
+static void __attribute__((noinline)) md_churn_materialize_fresh(uintptr_t owner,uint64_t lease,
+    uint64_t generation,uintptr_t base,uint64_t bytes)
+{
+    if(!md_churn_private_receipts())return;
+    for(uint64_t at=0;at<bytes;at+=MD_CHURN_PAGE)*(volatile unsigned char *)(base+at)=0;
+    __atomic_thread_fence(__ATOMIC_SEQ_CST);
+    for(unsigned i=0;i<MD_CHURN_VIEWS;i++) {
+        const struct md_churn_view *v=&md_churn_views[i];
+        if(!v->charged || !v->private_token || v->owner!=owner || v->lease!=lease || v->generation!=generation ||
+           base>=v->base+v->bytes || v->base>=base+bytes)continue;
+        uintptr_t lo=base>v->base?base:v->base,hi=base+bytes<v->base+v->bytes?base+bytes:v->base+v->bytes;
+        madeira_private_commit_materialized(v->private_token,owner,lease,generation,lo,hi-lo);
+    }
+}
+
 /* Ordinary small/whole-view allocations cannot consume the capacity reserved
  * for later large-reservation subcommits. Each lane owns at most 128 MiB;
  * one reservation owns at most 24 MiB. Five retained views can qualify before
@@ -106,12 +155,22 @@ static uint64_t __attribute__((noinline)) md_churn_adaptive_room(uintptr_t owner
         if(kind==2)MD_CHURN_ADD(reservation_physical_denied,1);
         return 0;
     }
-    cost=2*floor+legacy;
-    if(available<cost || (available-cost)/(secured?1:2)<held) {
-        if(kind==2)MD_CHURN_ADD(reservation_physical_denied,1);
-        return 0;
+    if(secured) {
+        uint64_t future=madeira_private_commit_unmaterialized();
+        cost=2*floor;
+        if(future>available-cost) {
+            if(kind==2)MD_CHURN_ADD(reservation_physical_denied,1);
+            return 0;
+        }
+        room=available-cost-future;
+    } else {
+        cost=2*floor+legacy;
+        if(available<cost || (available-cost)/2<held) {
+            if(kind==2)MD_CHURN_ADD(reservation_physical_denied,1);
+            return 0;
+        }
+        room=(available-cost)/2-held;
     }
-    room=(available-cost)/(secured?1:2)-held;
     if(room>MD_CHURN_ADAPTIVE_CAP-held)room=MD_CHURN_ADAPTIVE_CAP-held;
     if(kind==1) {
         uint64_t ordinary=MD_CHURN_GET(ordinary_held);
@@ -181,13 +240,12 @@ static uint64_t __attribute__((noinline)) md_churn_adaptive_size(uint64_t bytes)
     return bytes>=MD_CHURN_ADAPTIVE_BULK_MIN ? MD_CHURN_ADAPTIVE_PREFIX:0;
 }
 
-/* Native budgets deduct outstanding GPU receipts. With the complete private
- * receipt bridge, leave TWO floors plus ALL prospective anonymous commitments
- * and this new request. Graphics admission reciprocally deducts every private
- * lifetime receipt, even if untouched, so concurrent growth cannot consume
- * their future budget. Residency remains conservatively also in the OS reading.
- * Without the complete bridge keep the old four-floor/double-charge policy.
- * No waiting/reclaim occurs here; virtual_mutex owns all CPU mutations. */
+/* The bridge reserves new CPU growth while sharing graphics serialization.
+ * Future debt remains reserved until fresh pages are materialized, then only a
+ * new native measurement may transfer it into XNU's physical charge. A logical
+ * lifetime remains capped/identity-bound throughout, including decommit and
+ * already-paid recommit. Missing bridge keeps the legacy conservative policy.
+ * No waiting or graphics reclamation occurs under virtual_mutex. */
 static int __attribute__((noinline)) md_churn_adaptive_can_admit(
     const struct md_churn_view *v,uint64_t available,uint64_t floor)
 {
@@ -399,11 +457,10 @@ static int md_churn_needs_budget(struct md_churn_view *v)
     return 1;
 }
 
-/* available/floor are fresh native measurements, not diagnostic snapshots.
- * Retain TWO existing safety floors plus the entire outstanding committed
- * charge and this request. Double counting resident charged pages is deliberate
- * conservatism; no virtual reservation is claimed to be physically resident.
- */
+/* available/floor are fresh native measurements after outstanding graphics
+ * credits. Secured producers retain TWO safety floors plus still-prospective
+ * CPU debt and the new request. Materialized pages are already charged by XNU;
+ * legacy producers retain the older double-charge policy without this bridge. */
 static int md_churn_can_admit(const struct md_churn_view *v, uint64_t available, uint64_t floor)
 {
     uint64_t held = MD_CHURN_GET(held), adaptive=MD_CHURN_GET(adaptive_held), next;
@@ -411,9 +468,11 @@ static int md_churn_can_admit(const struct md_churn_view *v, uint64_t available,
     if (!v || v->charged || held>MD_CHURN_CAP || !md_churn_hot(v) || v->bytes > MD_CHURN_CAP - held) return 0;
     if(v->direct && md_churn_room_limit(v->owner,v->lease,v->generation,v->streaming,v->band,v->bulk,NULL)<v->bytes) return 0;
     next = held + v->bytes;
+    uint64_t future=md_churn_private_receipts()?madeira_private_commit_unmaterialized():0;
     if (!floor || floor > UINT64_MAX / 2 || adaptive>MD_CHURN_ADAPTIVE_CAP ||
-        next > UINT64_MAX - 2 * floor || adaptive>(UINT64_MAX-2*floor-next)/(md_churn_private_receipts()?1:2) ||
-        available < 2 * floor + next + (md_churn_private_receipts()?1:2)*adaptive) {
+        (md_churn_private_receipts() ?
+            (available<2*floor || future>available-2*floor || v->bytes>available-2*floor-future) :
+            (next > UINT64_MAX-2*floor || adaptive>(UINT64_MAX-2*floor-next)/2 || available<2*floor+next+2*adaptive))) {
         MD_CHURN_ADD(pressure_denied,1); return 0;
     }
     return 1;
@@ -516,6 +575,7 @@ static inline void md_churn_zero_begin(uintptr_t base, uint64_t bytes, uint64_t 
 {
     unsigned i, p;
     if (!bytes || base > UINTPTR_MAX - bytes) return;
+    md_churn_private_rearm_range(base,bytes,generation);
     for (i = 0; i < MD_CHURN_VIEWS; ++i) {
         struct md_churn_view *v = &md_churn_views[i];
         if (!v->bytes || !v->charged || v->generation != generation ||
@@ -745,9 +805,9 @@ static uint64_t md_churn_ready_prefix(uintptr_t owner,uint64_t lease,uint64_t ge
     return (uint64_t)prefix*MD_CHURN_PAGE>=MD_CHURN_MIN ? (uint64_t)prefix*MD_CHURN_PAGE:0;
 }
 
-/* Retain an already-paid native lifetime. The secured bridge keeps its full
- * prospective charge through decommit/recommit; replacing zeros adds no second
- * debt. Missing bridge preserves the legacy conservative re-admission test.
+/* Retain an already-paid logical lifetime. Charge-dropping operations rearm
+ * its future debt before they run; replacing fresh zeros and materializing it
+ * adds no second commitment. Missing bridge preserves legacy re-admission.
  * Readiness and exact owner/lease/generation coverage remain authoritative. */
 static int __attribute__((noinline)) md_churn_reuse_zero(uintptr_t owner, uint64_t lease,
     uint64_t generation, uintptr_t base, uint64_t bytes, uint64_t available, uint64_t floor)
@@ -758,8 +818,8 @@ static int __attribute__((noinline)) md_churn_reuse_zero(uintptr_t owner, uint64
     uint64_t held = MD_CHURN_GET(held),adaptive=MD_CHURN_GET(adaptive_held);
     if (!v || held > MD_CHURN_CAP || adaptive>MD_CHURN_ADAPTIVE_CAP || bytes > held+adaptive) return 0;
     if(md_churn_private_receipts()) {
-        if(!floor || floor>UINT64_MAX/2 || held>UINT64_MAX-2*floor || adaptive>UINT64_MAX-2*floor-held ||
-           available<2*floor+held+adaptive) {
+        uint64_t future=madeira_private_commit_unmaterialized();
+        if(!floor || floor>UINT64_MAX/2 || available<2*floor || future>available-2*floor) {
             MD_CHURN_ADD(pressure_denied,1);MD_CHURN_ADD(retained_pressure_denied,1);return 0;
         }
         return 1;
