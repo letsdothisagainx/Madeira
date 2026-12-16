@@ -24874,7 +24874,7 @@ static inline __attribute__((always_inline)) int ios_churn_private_map(
         if(ok)MD_CHURN_ADD(private_grants,1);else MD_CHURN_ADD(private_map_failures,1);
     }
 #endif
-#ifdef MD_CHURN_ADAPTIVE_CAP
+#ifdef MD_PRIVATE_COMMIT_V1
     if(ok)for(unsigned i=0;i<count;i++)md_churn_publish_admission(rows[i]);
 #else
     if(ok)for(unsigned i=0;i<count;i++)if(!md_churn_admit(rows[i],available,floor))ok=0;
