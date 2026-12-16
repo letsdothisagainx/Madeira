@@ -24841,7 +24841,10 @@ static inline __attribute__((always_inline)) int ios_churn_private_map(
     for(unsigned i=0;i<count;i++) {
         const struct md_churn_view *v=rows[i];
         if(!v || v->charged || v->base!=cursor || !v->bytes || v->bytes>remaining ||
-           v->owner!=rows[0]->owner || v->lease!=rows[0]->lease || v->generation!=rows[0]->generation)return 0;
+           v->generation!=rows[0]->generation)return 0;
+#ifdef MD_PRIVATE_COMMIT_V1
+        if(v->owner!=rows[0]->owner || v->lease!=rows[0]->lease)return 0;
+#endif
         cursor+=v->bytes;remaining-=v->bytes;
     }
     if(remaining)return 0;
