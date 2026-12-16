@@ -63,6 +63,9 @@ int task_info(int,int,task_info_t out,mach_msg_type_number_t *count){
 size_t os_proc_available_memory(void){return fixture_modeled_available();}
 int sysctlbyname(const char*,void *p,size_t *size,void*,size_t){*(uint64_t*)p=UINT64_C(7672)<<20;*size=sizeof(uint64_t);return 0;}
 void madeira_native_memory_relief_request(uint64_t,uint64_t){}
+// The read-only Wine observer is a separate native producer in the app.
+// Its metadata hint is irrelevant to this owned budget/mapping fixture.
+void madeira_pressure_boundary_request(void*,unsigned long long,uint64_t,uint64_t,uint64_t,uint64_t){}
 uint64_t madeira_growth_event_retain(uint64_t,void*,unsigned long long){return 0;}
 int madeira_growth_event_value(uint64_t,uint64_t*){return 0;}
 void madeira_growth_event_release(uint64_t){}

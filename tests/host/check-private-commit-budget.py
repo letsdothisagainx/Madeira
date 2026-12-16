@@ -221,4 +221,11 @@ int main(){
 # Reuse only the existing explicit Mach/task-info adapters and compile driver;
 # the native producer, CPU ledger, GPU admission and lifetime code are unchanged.
 driver=src.read_text()[src.read_text().index('abi='):].replace("'-Werror','-pthread'","'-Werror','-Wno-unused-function','-Wno-unused-variable','-pthread'")
+# The production observer is independently linked. This metadata-only host
+# adapter preserves that translation-unit boundary; the hint never participates
+# in admission or alters a measurement. Darwin cannot leave it undefined.
+driver=driver.replace(' extra_sources=[]', ''' extra_sources=[]
+ observer=p/'private-observer.cpp'
+ observer.write_text('#include <stdint.h>\\nextern "C" void madeira_pressure_boundary_request(void*,unsigned long long,uint64_t,uint64_t,uint64_t,uint64_t) {}\\n')
+ extra_sources=[str(observer)]''')
 exec(compile(driver,str(src),'exec'),n)
