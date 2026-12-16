@@ -36,6 +36,7 @@ extents, whole-host-page copy-back and the [swap] census.
    MS_KILLPAGES dirty-disposal guarantee.
 Device runs are still required: this proves the bookkeeping, not iOS paging.
 """
+from private_receipt_link import optional_private_link
 from pathlib import Path
 import os
 import re
@@ -671,7 +672,7 @@ with tempfile.TemporaryDirectory() as tmp:
     c = Path(tmp) / 'swap.c'
     exe = Path(tmp) / 'swap'
     c.write_text(prelude + core + harness)
-    subprocess.run(['cc', '-O1', '-Wall', '-Wno-unused-function', '-Werror', '-pthread', '-o', str(exe), str(c), str(write_budget_provider(tmp))], check=True)
+    subprocess.run(['cc', *optional_private_link(), '-O1', '-Wall', '-Wno-unused-function', '-Werror', '-pthread', '-o', str(exe), str(c), str(write_budget_provider(tmp))], check=True)
     r = subprocess.run([str(exe)], capture_output=True, text=True, env=dict(os.environ))
     print(r.stdout.strip())
     check(r.returncode == 0, 'swap-tier core run failed:\n' + r.stdout + r.stderr)

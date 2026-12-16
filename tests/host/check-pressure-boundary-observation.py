@@ -29,7 +29,7 @@ classify = function(source, 'static void ios_pressure_boundary_range(unsigned lo
 thread = (ROOT / 'build/ntdll-unix/thread_ios.c').read_text()
 snapshot = function(thread, 'unsigned long long ios_thread_process_snapshot(')
 native = (ROOT / 'build/dxmt-ios/memory_pressure_native.h').read_text()
-acquire = function(native, 'static inline void md_resource_growth_acquire(')
+acquire = function(native, 'static void __attribute__((noinline,unused)) md_resource_growth_acquire(')
 assert acquire.index('pthread_mutex_unlock(&md_resource_growth_mutex);\n  if (observe_footprint') < acquire.index(
     'madeira_pressure_boundary_request(owner, lease, observe_footprint')
 assert 'available <= floor || bytes > available - floor' in acquire
