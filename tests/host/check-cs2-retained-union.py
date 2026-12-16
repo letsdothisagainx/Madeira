@@ -3,6 +3,7 @@
 Owned RW mappings and real sparse-file fallback; metadata/TLS/budget adapters
 come from the retained-zero harness. No protected access or fault experiment.
 """
+from private_receipt_link import optional_private_link
 from pathlib import Path
 import hashlib,os,subprocess,tempfile
 root=Path(__file__).resolve().parents[2]
@@ -130,7 +131,7 @@ with tempfile.TemporaryDirectory(prefix='madeira-retained-union-') as tmp:
    code=code.replace(n['function']('static void ios_swap_commit(').replace('host_page_size','fixture_host_page_size'),(root/'tests/fixtures/cs2-allowance-cd40f520.c').read_text().replace('host_page_size','fixture_host_page_size'))
   src=p/(label+'.c');src.write_text(code)
   for san in (False,True):
-   binary=p/(label+('-san' if san else ''));cmd=[os.getenv('CC','cc'),'-std=c11','-g','-O1' if san else '-O2','-Wall','-Wextra','-Werror','-Wno-unused-function','-Wno-unused-variable','-I'+str(root/'build/ntdll-unix')]
+   binary=p/(label+('-san' if san else ''));cmd=[os.getenv('CC','cc'),*optional_private_link(),'-std=c11','-g','-O1' if san else '-O2','-Wall','-Wextra','-Werror','-Wno-unused-function','-Wno-unused-variable','-I'+str(root/'build/ntdll-unix')]
    if label=='baseline':cmd+=['-DFROZEN_UNION=1']
    if san:cmd+=['-fsanitize=address,undefined','-fno-omit-frame-pointer']
    subprocess.run(cmd+[str(src),str(p/'provider.c'),'-o',str(binary)],check=True)

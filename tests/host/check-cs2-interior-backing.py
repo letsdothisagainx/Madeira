@@ -3,6 +3,7 @@
 The six animation offsets are fixture data only. No captured code executes.
 Native budget/headroom is modeled; separate owned mmap workload measures CPU.
 """
+from private_receipt_link import optional_private_link
 from pathlib import Path
 import hashlib,os,subprocess,tempfile
 root=Path(__file__).resolve().parents[2]
@@ -96,7 +97,7 @@ with tempfile.TemporaryDirectory(prefix='madeira-interior-') as tmp:
   if label=='premature':c=c.replace('#include "cs2_churn_backing.h"','#include "'+str(premature_h)+'"')
   src=p/(label+'.c');src.write_text(c)
   for san in (False,True):
-   binary=p/(label+('-san' if san else ''));cmd=[os.getenv('CC','cc'),'-std=c11','-O1' if san else '-O2','-g','-pthread','-Wall','-Wextra','-Werror','-Wno-unused-function','-Wno-unused-variable','-I'+str(root/'build/ntdll-unix')]
+   binary=p/(label+('-san' if san else ''));cmd=[os.getenv('CC','cc'),*optional_private_link(),'-std=c11','-O1' if san else '-O2','-g','-pthread','-Wall','-Wextra','-Werror','-Wno-unused-function','-Wno-unused-variable','-I'+str(root/'build/ntdll-unix')]
    if label=='baseline':cmd+=['-DFROZEN=1']
    if label=='premature':cmd+=['-DPREMATURE=1']
    if san:cmd+=['-fsanitize=address,undefined','-fno-omit-frame-pointer']

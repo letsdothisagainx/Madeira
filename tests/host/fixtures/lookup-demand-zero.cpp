@@ -61,7 +61,7 @@ struct reserved_area{void* base;size_t size;bool fex_only=true,thin_only=false;}
 #define ROUND_SIZE(z,x,m) (((uintptr_t)(x)+(m))&~uintptr_t(m))
 #define ROUND_ADDR(x,m) ((void*)(uintptr_t(x)&~uintptr_t(m)))
 static void* find_reserved_free_area_outside_preloader(void* lo,void* hi,size_t n,int,size_t mask){if(occupied||reserve_unavailable)return nullptr;uintptr_t p=(uintptr_t(lo)+mask)&~mask;return p<=uintptr_t(hi)&&n<=uintptr_t(hi)-p?(void*)p:nullptr;}
-struct file_view{void* base;size_t size;unsigned protect;};static file_view view;
+struct file_view{void* base;size_t size;unsigned protect;uint64_t ios_evidence_id{};};static file_view view;
 static bool fex_arena_covers(void* a,void* b){return uintptr_t(a)>=slot&&uintptr_t(b)<=slot+MaxBody;}
 static bool is_view_valloc(file_view*){return true;}static bool ios_swap_churny(size_t){return false;}static unsigned ios_swap_churn_skips;
 static int get_unix_prot(unsigned p){return (p&VPROT_COMMITTED)?PROT_READ|PROT_WRITE:PROT_NONE;}
@@ -88,6 +88,9 @@ static uintptr_t ios_jit_anon_alias_lookup(uintptr_t){return 0;}
 static unsigned get_page_vprot(const void*){return VPROT_COMMITTED|VPROT_WRITE;}
 static file_view* find_view(void*,size_t){return nullptr;}
 static int ios_commit_existing_view(file_view*,void*,size_t,unsigned){assert(false);return -1;}
+// This fixture exercises combined fresh FEX reserve/commit only. The complete
+// production allocator also contains an unrelated CS2 MEM_RESET callback.
+static void md_churn_zero_begin(uintptr_t,size_t,uint64_t){assert(false && "MEM_RESET outside lookup fixture route");}
 struct FakeReq{void* base;size_t offset,size;};
 #define SERVER_START_REQ(n) {FakeReq req_store;FakeReq* req=&req_store;
 #define SERVER_END_REQ }

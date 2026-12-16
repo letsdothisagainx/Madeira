@@ -4,6 +4,7 @@ The replay matches observed early count/bytes and large-reservation class, not
 an unavailable exact allocation trace. TLS, VM metadata, budget and file-map
 receipts are explicit adapters. No guest payload or captured code executes.
 """
+from private_receipt_link import optional_private_link
 from pathlib import Path
 import hashlib, os, subprocess, tempfile
 root=Path(__file__).resolve().parents[2]
@@ -163,7 +164,7 @@ int madeira_private_commit_budget(uint64_t*a,uint64_t*f){++query_calls;*a=native
   if label=='baseline':c=c.replace('#include "cs2_churn_backing.h"','#include "'+str(old_h)+'"')
   src=p/(label+'.c');src.write_text(c)
   for san in (False,True):
-   binary=p/(label+('-san' if san else ''));cmd=[os.getenv('CC','cc'),'-std=c11','-O1' if san else '-O2','-g','-pthread','-Wall','-Wextra','-Werror','-Wno-unused-function','-Wno-unused-variable','-I'+str(root/'build/ntdll-unix')]
+   binary=p/(label+('-san' if san else ''));cmd=[os.getenv('CC','cc'),*optional_private_link(),'-std=c11','-O1' if san else '-O2','-g','-pthread','-Wall','-Wextra','-Werror','-Wno-unused-function','-Wno-unused-variable','-I'+str(root/'build/ntdll-unix')]
    if label=='baseline':cmd+=['-DFROZEN=1']
    if san:cmd+=['-fsanitize=address,undefined','-fno-omit-frame-pointer']
    subprocess.run(cmd+[str(src),str(p/'provider.c'),'-o',str(binary)],check=True)
