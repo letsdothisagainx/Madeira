@@ -1,0 +1,9 @@
+{
+  "source": "fa0e51813787679436e30ebfe82e26f599c7769a",
+  "sha256": {
+    "cs2-private-header-fa0e5181.h": "1defa6d8f9937f8b7df6db6835f936e7c493ec67f59e53eeb25e9267eec3bd13",
+    "cs2-private-native-fa0e5181.h": "98eda83a7180707e262ac7d28e68427b1d3bf8bb6d08bdc427c5be308b6018d6",
+    "cs2-private-adaptive-fa0e5181.c": "4e25a52351040f84bfb2aa43567c09d90aa1908d618a1ca9f74ccf8335f16d4b",
+    "cs2-private-commit-fa0e5181.c": "c0732fe6df5eaaad886d037f9200af0acce2e7aa958aada1f196530b616a4198"
+  }
+}

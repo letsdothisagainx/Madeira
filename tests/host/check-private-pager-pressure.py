@@ -50,6 +50,7 @@ static void ios_evidence_end(uint64_t t,int status,int e){(void)t;(void)status;(
 pre+=n['function']('static void ios_swap_private_pager_advice(')+n['function']('static void *ios_ev_swap_map(')
 pre+=n['ns']['decoder']+n['ns']['enum']+n['function']('static int ios_swap_why(')
 pre+=n['function']('static int __attribute__((noinline)) ios_churn_recommit_zero(')
+pre+=n['function']('static inline __attribute__((always_inline)) int ios_churn_private_map(')
 pre+=n['ns']['adaptive']+n['function']('static int __attribute__((noinline)) ios_churn_interior_commit(')+n['function']('static void ios_swap_commit(')
 pre+='\nint madeira_private_commit_budget(uint64_t*a,uint64_t*f){*a=UINT64_C(875)<<20;*f=UINT64_C(192)<<20;return 1;}\n'
 code=pre+r'''

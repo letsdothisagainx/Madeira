@@ -95,7 +95,7 @@ static NTSTATUS set_protection(struct file_view*v,void*b,size_t n,ULONG p){
 '''
 enum=source[source.index('enum ios_swap_fresh_commit {'):source.index('static void ios_swap_commit(')]
 mixed=source[source.index('/* mixed-fresh core begin:'):source.index('/* mixed-fresh core end */')]
-common=pre+decoder+protection+enum+function('static int __attribute__((noinline)) ios_churn_recommit_zero(')+function('static int ios_swap_why(')+'\n#ifdef MD_CHURN_BULK_MIN\n'+function('static int __attribute__((noinline)) ios_churn_interior_commit(')+'\n#endif\n'
+common=pre+decoder+protection+enum+function('static int __attribute__((noinline)) ios_churn_recommit_zero(')+function('static inline __attribute__((always_inline)) int ios_churn_private_map(')+function('static int ios_swap_why(')+'\n#ifdef MD_CHURN_BULK_MIN\n'+function('static int __attribute__((noinline)) ios_churn_interior_commit(')+'\n#endif\n'
 # Keep the established 32-MiB lane tests below the adaptive tier's four-floor
 # entry threshold. The separate headroom fixture exercises the new tier using
 # this same production caller and the real native mapping producer.

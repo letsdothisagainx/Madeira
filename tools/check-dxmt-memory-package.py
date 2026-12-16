@@ -28,7 +28,7 @@ COMMON_MEMORY_MARKERS = (b'[dynamic-memory-pressure-v1]', b'policy=bounded-hot-v
 # previously required native marker without claiming native D3D9 uses it.
 SHADER_BYTECODE_MARKERS = (b'[shader-bytecode-v1]', b'policy=lossless-lz-v1')
 PE_MARKERS = (*COMMON_MEMORY_MARKERS, *SHADER_BYTECODE_MARKERS)
-NATIVE_MARKERS = (*COMMON_MEMORY_MARKERS, b'[small-buffer-heap-v1] policy=placement-lease-v1', b'[madeira-memory-pressure-v1]', b'[native-heap-relief-v1]',
+NATIVE_MARKERS = (*COMMON_MEMORY_MARKERS, b'private-lifetime-receipts-v1', b'[small-buffer-heap-v1] policy=placement-lease-v1', b'[madeira-memory-pressure-v1]', b'[native-heap-relief-v1]',
                   b'[metal-resource-batch-v1]', b'release-probe=opt-in',
                   b'[texture-growth-budget-v1]', b'[metal-vertex-descriptor-owner-v1]',
                   b'[texture-live-budget-v2]', b'[texture-gpu-events-v1]')
@@ -48,10 +48,10 @@ RECIPES = (
     'tools/build/stage-dxmt-descriptor-lifetime.py',
     'tools/build/build-dxmt-memory-compat.sh', 'tools/build/build-dxmt-ios.sh',
     'tools/build/build-shader-headers.sh',
-    'tools/check-dxmt-memory-package.py', 'tools/check-dxmt-incomplete-code.py', 'tools/check-dxmt-upload-code.py', 'tools/check-system-programs.py',
+    'tools/check-dxmt-memory-package.py', 'tools/check-dxmt-incomplete-code.py', 'tools/check-dxmt-upload-code.py', 'tools/check-private-commit-code.py', 'tools/check-system-programs.py',
     'build/dxmt-ios/build.sh', 'build/dxmt-ios/memory_pressure.hpp',
     'build/dxmt-ios/shader_bytecode.hpp',
-    'build/dxmt-ios/memory_pressure_native.h', 'build/dxmt-ios/graphics_diagnostics.h',
+    'build/dxmt-ios/memory_pressure_native.h', 'build/dxmt-ios/private_commit_native.h', 'build/ntdll-unix/private_commit_protocol.h', 'build/dxmt-ios/graphics_diagnostics.h',
     'build/dxmt-ios/resource_growth_event_native.h', 'build/dxmt-ios/native_heap_relief.h',
     'build/dxmt-ios/metal_lifecycle.h', 'build/dxmt-ios/metal_submission_gate.h',
     'tools/build/stage-dxmt-diagnostics.py', 'tools/build/stage-dxmt-lifecycle.py',

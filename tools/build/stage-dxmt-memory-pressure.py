@@ -93,6 +93,8 @@ def main():
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_bytes(output)
     shutil.copyfile(args.headers / 'memory_pressure_native.h', args.output.parent / 'memory_pressure_native.h')
+    shutil.copyfile(args.headers / 'private_commit_native.h', args.output.parent / 'private_commit_native.h')
+    shutil.copyfile(args.headers.parent / 'ntdll-unix/private_commit_protocol.h', args.output.parent / 'private_commit_protocol.h')
     shutil.copyfile(args.headers / 'small_buffer_heap.h', args.output.parent / 'small_buffer_heap.h')
     shutil.copyfile(args.headers / 'native_heap_relief.h', args.output.parent / 'native_heap_relief.h')
     shutil.copyfile(args.headers / 'resource_growth_event_native.h', args.output.parent / 'resource_growth_event_native.h')

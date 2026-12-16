@@ -1,0 +1,16 @@
+{
+  "scope": "test-only relative offsets; view geometry does not establish original commit geometry; no addresses/generation used in production",
+  "viewBytes": 16580608,
+  "offsets": [
+    9306096,
+    9306096,
+    9094320,
+    10171847,
+    9891826,
+    10219832,
+    11418800,
+    9893388,
+    11845088,
+    11824288
+  ]
+}

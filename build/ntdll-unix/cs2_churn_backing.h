@@ -9,6 +9,13 @@
 #define MADEIRA_CS2_CHURN_BACKING_H
 #include <stdint.h>
 #include <string.h>
+#include "private_commit_protocol.h"
+extern int madeira_private_commit_acquire(struct md_private_commit_range *,unsigned,uint64_t) __attribute__((weak));
+extern void madeira_private_commit_finish(const struct md_private_commit_range *,unsigned,int) __attribute__((weak));
+extern void madeira_private_commit_retire(uint64_t,uintptr_t,uint64_t,uint64_t,uintptr_t,uint64_t) __attribute__((weak));
+extern uint64_t madeira_private_commit_reserved(void) __attribute__((weak));
+extern void madeira_private_commit_native_removed(uintptr_t,uint64_t) __attribute__((weak));
+static int md_churn_private_receipts(void) {return madeira_private_commit_acquire && madeira_private_commit_finish && madeira_private_commit_retire && madeira_private_commit_native_removed;}
 
 #define MD_CHURN_CLASSES 64
 #define MD_CHURN_VIEWS 512
@@ -45,7 +52,7 @@ struct md_churn_view {
     uintptr_t base;
     uint64_t bytes, generation, born, pages[4];
     uintptr_t owner;
-    uint64_t lease, zero_ready[4];
+    uint64_t lease, zero_ready[4], private_token;
     unsigned class_index, charged, learned, direct, streaming, bulk, adaptive, prepared;
     uint64_t band;
 };
@@ -64,7 +71,7 @@ struct md_churn_counters {
              ordinary_held, reservation_held, reservation_plans, reservation_selected,
              reservation_maps, reservation_bytes, reservation_full, reservation_partial,
              reservation_reuses, reservation_reuse_bytes, reservation_view_denied,
-             reservation_lane_denied, reservation_physical_denied;
+             reservation_lane_denied, reservation_physical_denied, private_attempts, private_denied, private_grants, private_map_failures;
 };
 static struct md_churn_counters md_churn_stats;
 #define MD_CHURN_ADD(field,n) __atomic_add_fetch(&md_churn_stats.field,(uint64_t)(n),__ATOMIC_RELAXED)
@@ -92,18 +99,19 @@ static uint64_t __attribute__((noinline)) md_churn_adaptive_room(uintptr_t owner
     uint64_t generation,unsigned kind,uint64_t available,uint64_t floor)
 {
     uint64_t held=MD_CHURN_GET(adaptive_held),legacy=MD_CHURN_GET(held),room,cost;
+    int secured=md_churn_private_receipts();
     if(!owner || !lease || !generation || (kind!=1 && kind!=2) ||
        held>MD_CHURN_ADAPTIVE_CAP || legacy>MD_CHURN_CAP || !floor ||
-       floor>UINT64_MAX/4 || available<4*floor || legacy>UINT64_MAX-2*floor) {
+       floor>UINT64_MAX/4 || available<(secured?2:4)*floor || legacy>UINT64_MAX-2*floor) {
         if(kind==2)MD_CHURN_ADD(reservation_physical_denied,1);
         return 0;
     }
     cost=2*floor+legacy;
-    if(available<cost || (available-cost)/2<held) {
+    if(available<cost || (available-cost)/(secured?1:2)<held) {
         if(kind==2)MD_CHURN_ADD(reservation_physical_denied,1);
         return 0;
     }
-    room=(available-cost)/2-held;
+    room=(available-cost)/(secured?1:2)-held;
     if(room>MD_CHURN_ADAPTIVE_CAP-held)room=MD_CHURN_ADAPTIVE_CAP-held;
     if(kind==1) {
         uint64_t ordinary=MD_CHURN_GET(ordinary_held);
@@ -169,21 +177,21 @@ static uint64_t __attribute__((noinline)) md_churn_adaptive_size(uint64_t bytes)
     static const volatile char policy[]="cs2-headroom-private-v1";
     (void)policy[0];
     if(bytes&(MD_CHURN_PAGE-1))return 0;
-    if(bytes>=MD_CHURN_ADAPTIVE_MIN && bytes<=MD_CHURN_MAX)return bytes;
+    if(bytes>=(md_churn_private_receipts()?MD_CHURN_MIN:MD_CHURN_ADAPTIVE_MIN) && bytes<=MD_CHURN_MAX)return bytes;
     return bytes>=MD_CHURN_ADAPTIVE_BULK_MIN ? MD_CHURN_ADAPTIVE_PREFIX:0;
 }
 
-/* Budget is a fresh native reading AFTER outstanding graphics reservations.
- * Require four safety floors before NEW adaptive admission, and leave two
- * floors plus the entire old commitment and TWICE the next adaptive charge.
- * Charge includes resident/compressed pages and prospective untouched pages;
- * this intentionally double counts residency, never calls compression free,
- * and grants at most half the remaining conservative physical headroom.
- * No waiting or reclamation occurs here. virtual_mutex owns all mutations. */
+/* Native budgets deduct outstanding GPU receipts. With the complete private
+ * receipt bridge, leave TWO floors plus ALL prospective anonymous commitments
+ * and this new request. Graphics admission reciprocally deducts every private
+ * lifetime receipt, even if untouched, so concurrent growth cannot consume
+ * their future budget. Residency remains conservatively also in the OS reading.
+ * Without the complete bridge keep the old four-floor/double-charge policy.
+ * No waiting/reclaim occurs here; virtual_mutex owns all CPU mutations. */
 static int __attribute__((noinline)) md_churn_adaptive_can_admit(
     const struct md_churn_view *v,uint64_t available,uint64_t floor)
 {
-    if(!v || !v->direct || v->charged || v->bytes<MD_CHURN_ADAPTIVE_MIN || v->bytes>MD_CHURN_MAX)return 0;
+    if(!v || !v->direct || v->charged || v->bytes<(md_churn_private_receipts()?MD_CHURN_MIN:MD_CHURN_ADAPTIVE_MIN) || v->bytes>MD_CHURN_MAX)return 0;
     if(v->bytes>md_churn_adaptive_room(v->owner,v->lease,v->generation,v->adaptive,available,floor)) {
         MD_CHURN_ADD(adaptive_pressure_denied,1);return 0;
     }
@@ -404,8 +412,8 @@ static int md_churn_can_admit(const struct md_churn_view *v, uint64_t available,
     if(v->direct && md_churn_room_limit(v->owner,v->lease,v->generation,v->streaming,v->band,v->bulk,NULL)<v->bytes) return 0;
     next = held + v->bytes;
     if (!floor || floor > UINT64_MAX / 2 || adaptive>MD_CHURN_ADAPTIVE_CAP ||
-        next > UINT64_MAX - 2 * floor || adaptive>(UINT64_MAX-2*floor-next)/2 ||
-        available < 2 * floor + next + 2*adaptive) {
+        next > UINT64_MAX - 2 * floor || adaptive>(UINT64_MAX-2*floor-next)/(md_churn_private_receipts()?1:2) ||
+        available < 2 * floor + next + (md_churn_private_receipts()?1:2)*adaptive) {
         MD_CHURN_ADD(pressure_denied,1); return 0;
     }
     return 1;
@@ -437,7 +445,7 @@ static void md_churn_publish_admission(struct md_churn_view *v)
     return;
 }
 
-static int md_churn_admit(struct md_churn_view *v,uint64_t available,uint64_t floor)
+static int __attribute__((unused)) md_churn_admit(struct md_churn_view *v,uint64_t available,uint64_t floor)
 {
     if(!md_churn_can_admit(v,available,floor))return 0;
     md_churn_publish_admission(v);return 1;
@@ -451,6 +459,7 @@ static void md_churn_removed(uintptr_t base, uint64_t bytes, uint64_t now, int c
 {
     unsigned i, p;
     if (!bytes || base > UINTPTR_MAX - bytes) return;
+    if(madeira_private_commit_native_removed)madeira_private_commit_native_removed(base,bytes);
     for (i = 0; i < MD_CHURN_VIEWS; ++i) {
         struct md_churn_view *v = &md_churn_views[i];
         uintptr_t lo, hi;
@@ -466,6 +475,7 @@ static void md_churn_removed(uintptr_t base, uint64_t bytes, uint64_t now, int c
             if (v->pages[p / 64] & bit) { v->pages[p / 64] &= ~bit; removed += MD_CHURN_PAGE; }
         }
         if (v->charged && removed) {
+
             if(v->adaptive) {
                 __atomic_sub_fetch(&md_churn_stats.adaptive_held,removed,__ATOMIC_RELAXED);
                 if(v->adaptive==2)__atomic_sub_fetch(&md_churn_stats.reservation_held,removed,__ATOMIC_RELAXED);
@@ -574,6 +584,7 @@ static unsigned __attribute__((noinline)) md_churn_coverage(uintptr_t owner, uin
             if (!owner || !lease || v->owner != owner || v->lease != lease || v->generation != generation ||
                 (ready && !(v->zero_ready[p / 64] & bit))) return 0;
             if(ready==2 && v->adaptive!=2)return 0;
+            if(ready==3 && v->adaptive!=1)return 0;
             unsigned page = (unsigned)((v->base + (uint64_t)p * MD_CHURN_PAGE - base) / MD_CHURN_PAGE);
             uint64_t selected = UINT64_C(1) << (page % 64);
             if (seen[page / 64] & selected) return 0;
@@ -604,6 +615,14 @@ static struct md_churn_view *md_churn_reservation_zero(uintptr_t owner,uint64_t 
     return md_churn_coverage(owner,lease,generation,base,bytes,2,&v) ? v:NULL;
 }
 
+static struct md_churn_view *md_churn_ordinary_zero(uintptr_t owner,uint64_t lease,
+    uint64_t generation,uintptr_t base,uint64_t bytes)
+{
+    struct md_churn_view *v=NULL;
+    if(!md_churn_private_receipts() || !owner || !lease || !generation || bytes>MD_CHURN_ADAPTIVE_BULK_MIN)return NULL;
+    return md_churn_coverage(owner,lease,generation,base,bytes,3,&v)?v:NULL;
+}
+
 /* Collect existing ready coverage independently of free quota. This preserves
  * a partial distributed grant through full-range decommit/recommit at a full
  * cap. Metadata only; each native replacement still rechecks complete coverage.
@@ -617,6 +636,47 @@ static unsigned __attribute__((noinline)) md_churn_large_ready_plan(uintptr_t ow
     for(unsigned i=0;i<MD_CHURN_VIEWS;i++) {
         const struct md_churn_view *v=&md_churn_views[i];
         if(!v->charged || v->adaptive!=2 || v->owner!=owner || v->lease!=lease || v->generation!=generation)continue;
+        if(v->bytes>MD_CHURN_MAX || v->base>UINTPTR_MAX-v->bytes)return 0;
+        if(base>=v->base+v->bytes || v->base>=base+bytes)continue;
+        unsigned first=(unsigned)(((base>v->base?base:v->base)-v->base)/MD_CHURN_PAGE);
+        unsigned last=(unsigned)(((base+bytes<v->base+v->bytes?base+bytes:v->base+v->bytes)-v->base)/MD_CHURN_PAGE);
+        for(unsigned p=first;p<last;) {
+            uint64_t bit=UINT64_C(1)<<(p%64);
+            if(!(v->pages[p/64]&v->zero_ready[p/64]&bit)){p++;continue;}
+            unsigned begin=p++;
+            while(p<last && (v->pages[p/64]&v->zero_ready[p/64]&(UINT64_C(1)<<(p%64))))p++;
+            uintptr_t lo=v->base+(uint64_t)begin*MD_CHURN_PAGE,hi=v->base+(uint64_t)p*MD_CHURN_PAGE;
+            unsigned at=0;while(at<count && plan[at].base<lo)at++;
+            if(at && plan[at-1].base+plan[at-1].bytes>lo)return 0;
+            if(at<count && hi>plan[at].base)return 0;
+            if(at && plan[at-1].base+plan[at-1].bytes==lo) {
+                plan[at-1].bytes=hi-plan[at-1].base;
+                if(at<count && hi==plan[at].base) {
+                    plan[at-1].bytes+=plan[at].bytes;
+                    for(unsigned j=at;j+1<count;j++)plan[j]=plan[j+1];
+                    count--;
+                }
+            } else if(at<count && hi==plan[at].base) {
+                plan[at].bytes+=plan[at].base-lo;plan[at].base=lo;
+            } else {
+                if(count==MD_CHURN_LARGE_INTERVALS)return 0;
+                for(unsigned j=count;j>at;j--)plan[j]=plan[j-1];
+                plan[at]=(struct md_churn_large_range){lo,hi-lo};count++;
+            }
+        }
+    }
+    return count;
+}
+
+static unsigned __attribute__((noinline)) md_churn_medium_ready_plan(uintptr_t owner,uint64_t lease,
+    uint64_t generation,uintptr_t base,uint64_t bytes,struct md_churn_large_range plan[MD_CHURN_LARGE_INTERVALS])
+{
+    unsigned count=0;
+    if(!owner || !lease || !generation || !bytes || base>UINTPTR_MAX-bytes ||
+       (base&(MD_CHURN_PAGE-1)) || (bytes&(MD_CHURN_PAGE-1)))return 0;
+    for(unsigned i=0;i<MD_CHURN_VIEWS;i++) {
+        const struct md_churn_view *v=&md_churn_views[i];
+        if(!v->charged || v->adaptive!=1 || v->owner!=owner || v->lease!=lease || v->generation!=generation)continue;
         if(v->bytes>MD_CHURN_MAX || v->base>UINTPTR_MAX-v->bytes)return 0;
         if(base>=v->base+v->bytes || v->base>=base+bytes)continue;
         unsigned first=(unsigned)(((base>v->base?base:v->base)-v->base)/MD_CHURN_PAGE);
@@ -685,17 +745,25 @@ static uint64_t md_churn_ready_prefix(uintptr_t owner,uint64_t lease,uint64_t ge
     return (uint64_t)prefix*MD_CHURN_PAGE>=MD_CHURN_MIN ? (uint64_t)prefix*MD_CHURN_PAGE:0;
 }
 
-/* Retain an already-charged commitment, never admit new capacity. Use the same
- * conservative two-floor + held + request headroom test as new admission even
- * though the request is already in held. A receipt is single-use and identity-
- * bound; no elapsed time, address-only match or guest decommit grants reuse. */
+/* Retain an already-paid native lifetime. The secured bridge keeps its full
+ * prospective charge through decommit/recommit; replacing zeros adds no second
+ * debt. Missing bridge preserves the legacy conservative re-admission test.
+ * Readiness and exact owner/lease/generation coverage remain authoritative. */
 static int __attribute__((noinline)) md_churn_reuse_zero(uintptr_t owner, uint64_t lease,
     uint64_t generation, uintptr_t base, uint64_t bytes, uint64_t available, uint64_t floor)
 {
     struct md_churn_view *v = bytes>MD_CHURN_MAX ? md_churn_reservation_zero(owner,lease,generation,base,bytes):
         md_churn_retained_zero(owner,lease,generation,base,bytes);
+    if(!v && bytes>MD_CHURN_MAX)v=md_churn_ordinary_zero(owner,lease,generation,base,bytes);
     uint64_t held = MD_CHURN_GET(held),adaptive=MD_CHURN_GET(adaptive_held);
     if (!v || held > MD_CHURN_CAP || adaptive>MD_CHURN_ADAPTIVE_CAP || bytes > held+adaptive) return 0;
+    if(md_churn_private_receipts()) {
+        if(!floor || floor>UINT64_MAX/2 || held>UINT64_MAX-2*floor || adaptive>UINT64_MAX-2*floor-held ||
+           available<2*floor+held+adaptive) {
+            MD_CHURN_ADD(pressure_denied,1);MD_CHURN_ADD(retained_pressure_denied,1);return 0;
+        }
+        return 1;
+    }
     if (!floor || floor > UINT64_MAX / 2 || held > UINT64_MAX - bytes ||
         held + bytes > UINT64_MAX - 2 * floor || adaptive>(UINT64_MAX-2*floor-held-bytes)/2 ||
         available < 2 * floor + held + bytes + 2*adaptive) {
@@ -711,9 +779,10 @@ static int __attribute__((noinline)) md_churn_reuse_zero(uintptr_t owner, uint64
 static inline int md_churn_zero_reused(uintptr_t owner, uint64_t lease, uint64_t generation,
                                        uintptr_t base, uint64_t bytes)
 {
-    unsigned i, p, records;
+    unsigned i, p, records,kind=bytes>MD_CHURN_MAX?2:1;
+    if(bytes>MD_CHURN_MAX && md_churn_ordinary_zero(owner,lease,generation,base,bytes))kind=3;
     if (bytes < MD_CHURN_MIN || bytes > MD_CHURN_LARGE_CAP ||
-        !(records = md_churn_coverage(owner,lease,generation,base,bytes,bytes>MD_CHURN_MAX ? 2:1,NULL))) return 0;
+        !(records = md_churn_coverage(owner,lease,generation,base,bytes,kind,NULL))) return 0;
     /* Successful fresh replacement and unchanged VM lifetime lock precede
      * consumption. Clear exactly these live pages across every covered row. */
     for (i = 0; i < MD_CHURN_VIEWS; ++i) {

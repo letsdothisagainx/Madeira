@@ -137,6 +137,8 @@ static inline uint64_t md_resource_growth_floor(uint64_t reserve) {
   return floor < minimum ? minimum : floor > maximum ? maximum : floor;
 }
 
+#include "private_commit_native.h"
+
 /* Native VM backing choice, not a GPU allocation grant. Never wait for the
  * graphics receipt mutex while Wine holds virtual_mutex. Include outstanding
  * creation credits and the exact existing floor in a fresh, read-only view. */
@@ -186,6 +188,8 @@ static inline void md_resource_growth_snapshot(struct madeira_ctl_args *args) {
   if (measurement.ret==1) {
     floor=md_resource_growth_floor(md_resource_growth_reserve(measurement.ptr+measurement.len));
     const uint64_t details[3]={held,floor,1};
+    uint64_t debt=md_private_commit_debt();
+    measurement.len=measurement.len>debt?measurement.len-debt:0;
     args->ptr=measurement.ptr;args->len=measurement.len;memcpy(args->name,details,sizeof(details));args->ret=1;
   }
   pthread_mutex_unlock(&md_resource_growth_mutex);
@@ -314,11 +318,11 @@ static void md_resource_growth_wait_canceled(void *unused) {
  * A grant returns ptr=token and
  * len=actual measured physical headroom. No successful allocation is implied.
  */
-static inline void md_resource_growth_acquire(struct madeira_ctl_args *args) {
+static void __attribute__((noinline,unused)) md_resource_growth_acquire(struct madeira_ctl_args *args) {
   const int saved_errno = errno;
   const uint64_t bytes = args->ptr, completion_retry = args->len;
   struct madeira_ctl_args measurement = {0, 0, 0, 0, {0}};
-  uint64_t available, reserve, floor, effective, recovery, now, deadline = 0;
+  uint64_t available, reserve, floor, effective, recovery, now, private_debt, private_available, deadline = 0;
   uint64_t lease = 0, current_lease = 0;
   uint64_t observe_footprint = 0, observe_available = 0, observe_floor = 0;
   void *owner = NULL, *current_owner = NULL;
@@ -358,7 +362,9 @@ static inline void md_resource_growth_acquire(struct madeira_ctl_args *args) {
   available = measurement.len;
   reserve = md_resource_growth_reserve(measurement.ptr + available);
   floor = md_resource_growth_floor(reserve);
-  effective = available > md_resource_growth_held ? available - md_resource_growth_held : 0;
+  private_debt=md_private_commit_debt();
+  private_available=available>private_debt?available-private_debt:0;
+  effective = private_available > md_resource_growth_held ? private_available - md_resource_growth_held : 0;
   recovery = reserve + reserve / 4;
   if (effective >= recovery) {
     md_resource_growth_pressure = 0;
@@ -382,6 +388,13 @@ static inline void md_resource_growth_acquire(struct madeira_ctl_args *args) {
     observe_available = available;
     observe_floor = floor;
     args->ret = 3; goto unlock;
+  }
+  /* Private receipts include untouched and already resident anonymous pages.
+   * Do not wait on unrelated GPU completion when their own debt forbids growth. */
+  if(private_debt && (private_available<=floor || bytes>private_available-floor)) {
+    md_resource_growth_pressure=1;
+    md_resource_growth_diagnostics(args,measurement.ptr,md_resource_growth_held,floor,5);
+    args->ret=3;goto unlock;
   }
   if (effective <= floor || bytes > effective - floor || slot == MD_RESOURCE_GROWTH_RECEIPTS) {
     md_resource_growth_pressure = 1;

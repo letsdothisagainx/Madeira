@@ -32,7 +32,7 @@ EXTRA_SOURCES = {
                 'build/ntdll-unix/fex_alias_contract.h',
                 'build/ntdll-unix/fex_view_ownership.h',
                 'build/ntdll-unix/fex_view_ownership.h',
-                'build/dxmt-ios/memory_pressure_native.h',
+                'build/dxmt-ios/memory_pressure_native.h', 'build/dxmt-ios/private_commit_native.h', 'build/ntdll-unix/private_commit_protocol.h',
                 'build/dxmt-ios/small_buffer_heap.h', 'tools/build/stage-dxmt-small-buffers.py',
                 'build/ntdll-unix/pread_observation.h',
                 'build/ntdll-unix/run_evidence.h',

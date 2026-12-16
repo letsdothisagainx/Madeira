@@ -286,6 +286,8 @@ int task_info(int, int, task_info_t, mach_msg_type_number_t *);
                     '--headers', str(ROOT / 'build/dxmt-ios')], check=True)
     assert output.read_text() == staged
     assert (output.parent / 'memory_pressure_native.h').read_bytes() == (ROOT / 'build/dxmt-ios/memory_pressure_native.h').read_bytes()
+    assert (output.parent / 'private_commit_native.h').read_bytes() == (ROOT / 'build/dxmt-ios/private_commit_native.h').read_bytes()
+    assert (output.parent / 'private_commit_protocol.h').read_bytes() == (ROOT / 'build/ntdll-unix/private_commit_protocol.h').read_bytes()
     assert (output.parent / 'native_heap_relief.h').read_bytes() == (ROOT / 'build/dxmt-ios/native_heap_relief.h').read_bytes()
     assert (output.parent / 'resource_growth_event_native.h').read_bytes() == (ROOT / 'build/dxmt-ios/resource_growth_event_native.h').read_bytes()
     assert hashlib.sha256(native_source.read_bytes()).digest() == hashlib.sha256(original).digest()
