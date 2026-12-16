@@ -53,11 +53,14 @@ def mach_retry_contract(data, symbols, functions):
     return dict(producer=producer,machCallers=mach_callers,posixCallers=posix_callers)
 
 
+PRIVATE_BUDGET_POLICY = b'materialized-private-receipts-v1'
+
+
 def retained_zero_contract(data, symbols, functions):
     for marker in (b'[swap-retained-zero-v1]', b'policy=retained-zero-v1', b'cs2-retained-zero-recommit-v1',
                    b'cs2-retained-zero-union-v1',b'coverage=live-zero-union-v1',b'cs2-reservation-fair-v1',b'[swap-distribution-v1]',
                    b'cs2-interior-borrow-v1',b'[swap-interior-v1]',b'growth=second-half',
-                   b'cs2-headroom-private-v1',b'[swap-adaptive-v1]',b'budget=graphics-adjusted-two-floor-double-charge',
+                   b'cs2-headroom-private-v1',b'[swap-adaptive-v1]',PRIVATE_BUDGET_POLICY,
                    b'cs2-reservation-fair-suffix-v1',b'[swap-large-v1]',b'policy=reservation-fair-suffix-v1'):
         if marker not in data:
             raise ValueError('retained zero recommit policy missing: '+marker.decode())

@@ -186,7 +186,8 @@ assert report['machCallers']==['_ios_mach_exception_thread'] and report['posixCa
 print('PASS compiled retry caller contract preserves Mach-server inlining and cold POSIX fragments')
 
 # Metadata-only call graph fixtures for the actual newly required native path.
-zero_data=b'[swap-retained-zero-v1] policy=retained-zero-v1 cs2-retained-zero-recommit-v1 cs2-retained-zero-union-v1 coverage=live-zero-union-v1 cs2-reservation-fair-v1 [swap-distribution-v1] cs2-interior-borrow-v1 [swap-interior-v1] growth=second-half cs2-headroom-private-v1 [swap-adaptive-v1] budget=graphics-adjusted-two-floor-double-charge cs2-reservation-fair-suffix-v1 [swap-large-v1] policy=reservation-fair-suffix-v1'
+assert module.PRIVATE_BUDGET_POLICY in (root/'build/dxmt-ios/private_commit_native.h').read_bytes(), 'recovery package gate differs from current native budget producer'
+zero_data=b'[swap-retained-zero-v1] policy=retained-zero-v1 cs2-retained-zero-recommit-v1 cs2-retained-zero-union-v1 coverage=live-zero-union-v1 cs2-reservation-fair-v1 [swap-distribution-v1] cs2-interior-borrow-v1 [swap-interior-v1] growth=second-half cs2-headroom-private-v1 [swap-adaptive-v1] '+module.PRIVATE_BUDGET_POLICY+b' cs2-reservation-fair-suffix-v1 [swap-large-v1] policy=reservation-fair-suffix-v1'
 zero_symbols=[(name,0xe,1,0x1000+i*16) for i,name in enumerate(('_ios_churn_decommit_zero','_ios_churn_recommit_zero','_md_churn_reuse_zero','_madeira_private_commit_budget','_md_churn_coverage','_md_churn_select','_md_churn_abort_direct','_ios_churn_interior_commit','_md_churn_interior_plan','_ios_churn_adaptive_commit','_md_churn_adaptive_size','_md_churn_adaptive_can_admit','_ios_churn_reservation_commit','_md_churn_large_plan','_md_churn_large_ready_plan','_md_churn_adaptive_room','_md_churn_reservation_room'))]
 zero_calls={'_decommit_pages_evidence_impl':[(0x2000,'_ios_churn_decommit_zero')],
             '_ios_swap_commit':[(0x3000,'_ios_churn_recommit_zero'),(0x3010,'_md_churn_select'),(0x3020,'_md_churn_abort_direct'),(0x3030,'_anon_mmap_fixed'),(0x3040,'_ios_churn_interior_commit'),(0x3050,'_ios_churn_adaptive_commit')],
@@ -202,6 +203,9 @@ zero_calls={'_decommit_pages_evidence_impl':[(0x2000,'_ios_churn_decommit_zero')
             '_ios_churn_reservation_commit':[(0x8000,'_md_churn_large_plan'),(0x8004,'_md_churn_large_ready_plan'),(0x8008,'_md_churn_adaptive_room'),(0x800c,'_md_churn_abort_direct'),(0x8010,'_anon_mmap_fixed'),(0x8014,'_ios_churn_recommit_zero'),(0x8018,'_ios_churn_budget_query')],
             '_md_churn_large_plan':[],'_md_churn_large_ready_plan':[],'_md_churn_adaptive_room':[(0x9000,'_md_churn_reservation_room')],'_md_churn_reservation_room':[]}
 assert module.retained_zero_contract(zero_data,zero_symbols,zero_calls)['policy']=='retained-zero-v1'
+try: module.retained_zero_contract(zero_data.replace(module.PRIVATE_BUDGET_POLICY,b'budget=graphics-adjusted-two-floor-double-charge'),zero_symbols,zero_calls)
+except ValueError as error: assert module.PRIVATE_BUDGET_POLICY.decode() in str(error)
+else: raise AssertionError('old private-budget policy accepted by current recovery package gate')
 # A marker and quota calls without the new fresh-zero producer are insufficient.
 no_admission_zero=dict(zero_calls);no_admission_zero['_ios_swap_commit']=[(p,t) for p,t in zero_calls['_ios_swap_commit'] if 'mmap' not in t]
 try:module.retained_zero_contract(zero_data,zero_symbols,no_admission_zero)
