@@ -15,6 +15,16 @@ for name,sha in frozen['sha256'].items():assert hashlib.sha256((root/'tests/fixt
 code=n['code'].replace('installed-01d9d636','installed-fa0e5181')
 query='int madeira_private_commit_budget(uint64_t*a,uint64_t*f){++query_calls;*a=native_available;*f=native_floor;return budget_valid;}'
 assert query in code;code=code.replace(query,'')
+# Fixed ordinary pressure: identical8 cycles/256MiB per phase. First cycle
+# populates outside timing; the worker then waits for the measured interval.
+# Complete/clean all remaining work in both variants, regardless of main speed.
+assert 'static atomic_int go,stop;' in code
+code=code.replace('static atomic_int go,stop;','static atomic_int go,stop,fixture_pressure_start;')
+code=code.replace('cycle<64','cycle<8')
+needle='atomic_fetch_add(&pressure_cycles,1);atomic_fetch_add(&pressure_bytes,32*M);cycle++;'
+assert needle in code
+code=code.replace(needle,needle+'if(cycle==1)while(!atomic_load(&fixture_pressure_start))sched_yield();')
+
 code+=r'''
 extern uint64_t fixture_private_debt(void),fixture_graphics_acquire(uint64_t);
 extern void fixture_graphics_release(uint64_t);
@@ -54,8 +64,9 @@ static void setup(void){mode=3;native_available=2048*M;
 }
 static unsigned coverage(size_t at,size_t bytes){unsigned cover=0;for(unsigned i=0;i<sizeof(offsets)/sizeof(*offsets);i++){size_t off=offsets[i];assert(off<bytes);cover+=!file[(at+off)/page_size];}return cover;}
 static void measure(unsigned id,const char*stage,size_t at,size_t bytes,unsigned pattern,int stress){workload=id;working_bytes=bytes;working_anonymous=0;uint64_t lat[128],logical=0;pthread_t worker;
- if(stress){atomic_store(&go,0);atomic_store(&stop,0);assert(!pthread_create(&worker,NULL,pressure,NULL));atomic_store(&go,1);}
- struct counters b=counters();unsigned rounds=stress?128:32;
+ uint64_t pressure_before=atomic_load(&pressure_cycles);
+ if(stress){atomic_store(&go,0);atomic_store(&stop,0);atomic_store(&fixture_pressure_start,0);assert(!pthread_create(&worker,NULL,pressure,NULL));atomic_store(&go,1);while(atomic_load(&pressure_cycles)==pressure_before)sched_yield();}
+ struct counters b=counters();if(stress)atomic_store(&fixture_pressure_start,1);unsigned rounds=stress?128:32;
  for(unsigned round=0;round<rounds;round++){uint64_t begin=ns();for(unsigned i=0;i<32768;i++){size_t offset;
  if(pattern==0)offset=offsets[(i+round)%(sizeof(offsets)/sizeof(*offsets))]&~(size_t)7;
  else if(pattern==2)offset=prior_dust[(i+round)%(sizeof(prior_dust)/sizeof(*prior_dust))]%(bytes-8)&~(size_t)7;
@@ -67,7 +78,8 @@ static void measure(unsigned id,const char*stage,size_t at,size_t bytes,unsigned
  else if(pattern==8)offset=((i+round)%(bytes/P-1)+1)*P-8;
  else offset=((uint64_t)i*7919+round*P)%(bytes/8)*8;
  if(pattern==8){unsigned char *p=(void*)(reservation+at+offset);unsigned char value[16];memset(value,0x12,16);memcpy(p,value,16);atomic_thread_fence(memory_order_release);assert(!memcmp(p,value,16));logical+=16;continue;}assert(offset+8<=bytes);unsigned char*p=(void*)(reservation+at+offset);if(i&1){atomic_store_explicit((_Atomic uint32_t*)p,UINT32_C(0x12345678),memory_order_release);assert(atomic_load_explicit((_Atomic uint32_t*)p,memory_order_relaxed)==UINT32_C(0x12345678));logical+=4;}else{atomic_store_explicit((_Atomic uint64_t*)p,UINT64_C(0x1234567812345678),memory_order_release);assert(atomic_load_explicit((_Atomic uint64_t*)p,memory_order_relaxed)==UINT64_C(0x1234567812345678));logical+=8;}}lat[round]=ns()-begin;}
- struct counters e=counters();if(stress){atomic_store(&stop,1);assert(!pthread_join(worker,NULL));}result(stage,bytes,b,e,lat,rounds,logical);
+ struct counters e=counters();result(stage,bytes,b,e,lat,rounds,logical);
+ if(stress){assert(!pthread_join(worker,NULL));struct counters final=counters();assert(atomic_load(&pressure_cycles)-pressure_before==8);unsigned foreground=workload;workload=foreground+1000;uint64_t total=final.wall-b.wall;result("pressure-completed",bytes,b,final,&total,1,logical);workload=foreground;printf("RECEIPT_PRESSURE variant=%s workload=%u cycles=8 dirty-bytes=268435456 prefix-cycles-outside-timing=1 foreground-waits=0\n",BENCH_VARIANT,workload);}
 }
 static void verify(size_t at,size_t bytes){unsigned char*b=(void*)(reservation+at);for(size_t i=0;i<bytes;i++)assert(!b[i]||b[i]==0x5d||b[i]==0x12||b[i]==0x34||b[i]==0x56||b[i]==0x78);}
 int main(int argc,char **argv){setvbuf(stdout,NULL,_IONBF,0);assert(argc==2);unsigned delay=atoi(argv[1]);
