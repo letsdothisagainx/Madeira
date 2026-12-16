@@ -1,0 +1,38 @@
+name: Diagnose owned real Metal fixture failure
+on:
+  push:
+    branches: [codex/private-artifact-inspect-f6d92fe5]
+    paths: [.github/workflows/metal-private-triage.yml, tools/diagnostics/metal-private-triage.py]
+permissions:
+  contents: read
+concurrency:
+  group: metal-private-triage-f6d92fe5
+  cancel-in-progress: false
+jobs:
+  diagnostic-only:
+    runs-on: xcode-27
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: 6e4144f8f67a05ae1efa38eebc27d03f9f84cff9
+          path: triage-source
+          persist-credentials: false
+      - name: Fetch exact pinned DXMT source
+        run: git -C triage-source submodule update --init --depth 1 dxmt
+      - name: Real Metal sanitizer-first failure localization, no IPA qualification
+        run: |
+          python3 tools/diagnostics/metal-private-triage.py \
+            --source-root "$GITHUB_WORKSPACE/triage-source" \
+            --output "$RUNNER_TEMP/metal-private-triage"
+      - name: Retain real failure, incremental logs, source identity and natural crash reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Metal-private-triage-diagnostic-only
+          path: ${{ runner.temp }}/metal-private-triage/
+          if-no-files-found: warn
+          retention-days: 7
