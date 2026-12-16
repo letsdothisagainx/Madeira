@@ -13,7 +13,7 @@ permissions:
   contents: write
 
 concurrency:
-  group: publish-ipa-fa0e5181
+  group: publish-ipa-6e4144f8
   cancel-in-progress: false
 
 jobs:
@@ -22,23 +22,23 @@ jobs:
     timeout-minutes: 10
     env:
       GH_TOKEN: ${{ github.token }}
-      SOURCE_REVISION: fa0e51813787679436e30ebfe82e26f599c7769a
-      SOURCE_RUN: '49207015856'
-      CHECKS_RUN: '49205456736'
-      UDP_RUN: '49205462623'
-      UDP_REFERENCE_RUN: '49205465488'
-      SOURCE_UUID: B752825C-FA81-30BB-AB62-E106B54EC68B
-      SOURCE_ARCHIVE_SHA256: 15718bf51930b62a9dc29a27f4536e53f5774b7e97014db4918775686c40c144
-      SOURCE_ARTIFACT_ID: '16716071312'
-      SYMBOL_ARTIFACT_ID: '16715762211'
-      SYMBOL_ARCHIVE_SHA256: cd61187bf2467358ce8be0d85497dcef43790689b2c8e6fdc85c78611bc10176
-      METAL_RUN: '49205459781'
-      METAL_ARTIFACT_ID: '16714897392'
-      METAL_ARCHIVE_SHA256: 8188d594400d3be4994536c741a3f949ce6469e30db3b38c4517fde9882285ac
-      PAGER_RUN: '49205453664'
-      PAGER_ARTIFACT_ID: '16714867243'
-      PAGER_ARCHIVE_SHA256: fab5e42e7045758449ccdd38b5ccf4b06cda719388c198131b2fad8080972b59
-      RELEASE_TAG: ipa-fa0e5181
+      SOURCE_REVISION: 6e4144f8f67a05ae1efa38eebc27d03f9f84cff9
+      SOURCE_RUN: '49804020038'
+      CHECKS_RUN: '49803929939'
+      UDP_RUN: '49803957077'
+      UDP_REFERENCE_RUN: '49803974356'
+      SOURCE_UUID: CB2E130B-86E9-3F0C-B7FA-877F9163A4C0
+      SOURCE_ARCHIVE_SHA256: 11deb8fe922670d0869a88805ee5c2d80d0eeb5bdfb4fd4d158197a8207d043c
+      SOURCE_ARTIFACT_ID: '17009780800'
+      SYMBOL_ARTIFACT_ID: '17008970910'
+      SYMBOL_ARCHIVE_SHA256: 92bba522aeb315a5710e5589df0b1e6ed18d40d5fd9e105a9f5699a81457f250
+      METAL_RUN: '49813153027'
+      METAL_ARTIFACT_ID: '17010515255'
+      METAL_ARCHIVE_SHA256: a93dc30017eba425267489f518d8dedc0f685babfe2aa98774709d5f672c2cf7
+      PAGER_RUN: '49803915970'
+      PAGER_ARTIFACT_ID: '17005088765'
+      PAGER_ARCHIVE_SHA256: 651fd7959870f19ea31717672338d8c675d315e4c297eb8aa325de93fe96f245
+      RELEASE_TAG: ipa-6e4144f8
     steps:
       - name: Require the exact successful build and artifact
         run: |
@@ -109,7 +109,7 @@ jobs:
           PY
       - uses: actions/checkout@v4
         with:
-          ref: fa0e51813787679436e30ebfe82e26f599c7769a
+          ref: 6e4144f8f67a05ae1efa38eebc27d03f9f84cff9
           persist-credentials: false
       - uses: actions/checkout@v4
         with:
@@ -363,21 +363,21 @@ jobs:
           assert package['loaderCleanupProtocol'] == 1
           from pathlib import Path
           import hashlib
-          assert hashlib.sha256(Path('build/ntdll-unix/virtual_ios.c').read_bytes()).hexdigest()=='65018f727937770cbb6d7803534d19c0e1e4cb24247fb44281f49dd94dfc8135'
-          assert hashlib.sha256(Path('build/ntdll-unix/cs2_churn_backing.h').read_bytes()).hexdigest()=='1defa6d8f9937f8b7df6db6835f936e7c493ec67f59e53eeb25e9267eec3bd13'
-          assert hashlib.sha256(Path('tools/check-store-recovery-package.py').read_bytes()).hexdigest()=='3dcd1470422da56b09eeb478ea62720e931608db3749cdebeae8906b324c5e67'
+          assert hashlib.sha256(Path('build/ntdll-unix/virtual_ios.c').read_bytes()).hexdigest()=='f348e05aa7257c7bfe5ec8fcca20232a8a86736a8862f03695032ed4ed12ff52'
+          assert hashlib.sha256(Path('build/ntdll-unix/cs2_churn_backing.h').read_bytes()).hexdigest()=='062f4a0a579023f694be144351573bf3bb25ffe167bba86bb415d389d073ff8e'
+          assert hashlib.sha256(Path('tools/check-store-recovery-package.py').read_bytes()).hexdigest()=='34e5ab377ce20394b8ddb8b6740972cb356df036f141ef31fec95ee991ca864d'
           native=json.load(open('release-output/upload-batch-package.json'))['native']
-          receipt=dict(source=os.environ['SOURCE_REVISION'],build=os.environ['SOURCE_RUN'],nativeUUID=os.environ['SOURCE_UUID'],policy='live-zero-union-v1',compiledCoverage=package['retainedZeroRecommit'],nativeImageSHA256=native['nativeSHA256'],sourceSHA256={'build/ntdll-unix/virtual_ios.c': '65018f727937770cbb6d7803534d19c0e1e4cb24247fb44281f49dd94dfc8135', 'build/ntdll-unix/cs2_churn_backing.h': '1defa6d8f9937f8b7df6db6835f936e7c493ec67f59e53eeb25e9267eec3bd13', 'tools/check-store-recovery-package.py': '3dcd1470422da56b09eeb478ea62720e931608db3749cdebeae8906b324c5e67'})
+          receipt=dict(source=os.environ['SOURCE_REVISION'],build=os.environ['SOURCE_RUN'],nativeUUID=os.environ['SOURCE_UUID'],policy='live-zero-union-v1',compiledCoverage=package['retainedZeroRecommit'],nativeImageSHA256=native['nativeSHA256'],sourceSHA256={'build/ntdll-unix/virtual_ios.c': 'f348e05aa7257c7bfe5ec8fcca20232a8a86736a8862f03695032ed4ed12ff52', 'build/ntdll-unix/cs2_churn_backing.h': '062f4a0a579023f694be144351573bf3bb25ffe167bba86bb415d389d073ff8e', 'tools/check-store-recovery-package.py': '34e5ab377ce20394b8ddb8b6740972cb356df036f141ef31fec95ee991ca864d'})
           Path('release-output/retained-union-package.json').write_text(json.dumps(receipt,sort_keys=True)+'\n')
-          assert hashlib.sha256(Path('build/ntdll-unix/virtual_ios.c').read_bytes()).hexdigest()=='65018f727937770cbb6d7803534d19c0e1e4cb24247fb44281f49dd94dfc8135'
-          assert hashlib.sha256(Path('build/ntdll-unix/cs2_churn_backing.h').read_bytes()).hexdigest()=='1defa6d8f9937f8b7df6db6835f936e7c493ec67f59e53eeb25e9267eec3bd13'
+          assert hashlib.sha256(Path('build/ntdll-unix/virtual_ios.c').read_bytes()).hexdigest()=='f348e05aa7257c7bfe5ec8fcca20232a8a86736a8862f03695032ed4ed12ff52'
+          assert hashlib.sha256(Path('build/ntdll-unix/cs2_churn_backing.h').read_bytes()).hexdigest()=='062f4a0a579023f694be144351573bf3bb25ffe167bba86bb415d389d073ff8e'
           assert hashlib.sha256(Path('build/ntdll-unix/run_evidence_native.h').read_bytes()).hexdigest()=='cbac95a5c4664ce2766afff85c8c4bbaccbc87d25943b9a223f0350f40ceb9ca'
           assert hashlib.sha256(Path('app/Madeira/RunEvidence.swift').read_bytes()).hexdigest()=='ba1f6b8b65dedd629348524ebf7605916f2795ad900a8693c6c4a44870c274a6'
           assert hashlib.sha256(Path('app/Madeira/RunDiagnostics.swift').read_bytes()).hexdigest()=='c4b696d5b03b8b1b664b6e14a84bff149412231f1ea2ac8da1af3936e2aa8f0e'
           assert hashlib.sha256(Path('app/Madeira/LogStore.swift').read_bytes()).hexdigest()=='0696bf8e7b8a9de3ed4b1b0c0767455bb8c793efc639afe63f4fd69526204abf'
-          assert hashlib.sha256(Path('tools/check-store-recovery-package.py').read_bytes()).hexdigest()=='3dcd1470422da56b09eeb478ea62720e931608db3749cdebeae8906b324c5e67'
+          assert hashlib.sha256(Path('tools/check-store-recovery-package.py').read_bytes()).hexdigest()=='34e5ab377ce20394b8ddb8b6740972cb356df036f141ef31fec95ee991ca864d'
           assert hashlib.sha256(Path('tools/check-run-evidence-package.py').read_bytes()).hexdigest()=='dd91a1f533c944487aabb080d68168b32209e7fb85eaa004f57626222edf7e32'
-          distribution=dict(source=os.environ['SOURCE_REVISION'],build=os.environ['SOURCE_RUN'],nativeUUID=os.environ['SOURCE_UUID'],policy='reservation-fair-v1',compiledCoverage=package['retainedZeroRecommit'],nativeImageSHA256=native['nativeSHA256'],sourceSHA256={'build/ntdll-unix/virtual_ios.c': '65018f727937770cbb6d7803534d19c0e1e4cb24247fb44281f49dd94dfc8135', 'build/ntdll-unix/cs2_churn_backing.h': '1defa6d8f9937f8b7df6db6835f936e7c493ec67f59e53eeb25e9267eec3bd13', 'build/ntdll-unix/run_evidence_native.h': 'cbac95a5c4664ce2766afff85c8c4bbaccbc87d25943b9a223f0350f40ceb9ca', 'app/Madeira/RunEvidence.swift': 'ba1f6b8b65dedd629348524ebf7605916f2795ad900a8693c6c4a44870c274a6', 'app/Madeira/RunDiagnostics.swift': 'c4b696d5b03b8b1b664b6e14a84bff149412231f1ea2ac8da1af3936e2aa8f0e', 'app/Madeira/LogStore.swift': '0696bf8e7b8a9de3ed4b1b0c0767455bb8c793efc639afe63f4fd69526204abf', 'tools/check-store-recovery-package.py': '3dcd1470422da56b09eeb478ea62720e931608db3749cdebeae8906b324c5e67', 'tools/check-run-evidence-package.py': 'dd91a1f533c944487aabb080d68168b32209e7fb85eaa004f57626222edf7e32'},graphicsSnapshot='final-owned-native-graphics-v1')
+          distribution=dict(source=os.environ['SOURCE_REVISION'],build=os.environ['SOURCE_RUN'],nativeUUID=os.environ['SOURCE_UUID'],policy='reservation-fair-v1',compiledCoverage=package['retainedZeroRecommit'],nativeImageSHA256=native['nativeSHA256'],sourceSHA256={'build/ntdll-unix/virtual_ios.c': 'f348e05aa7257c7bfe5ec8fcca20232a8a86736a8862f03695032ed4ed12ff52', 'build/ntdll-unix/cs2_churn_backing.h': '062f4a0a579023f694be144351573bf3bb25ffe167bba86bb415d389d073ff8e', 'build/ntdll-unix/run_evidence_native.h': 'cbac95a5c4664ce2766afff85c8c4bbaccbc87d25943b9a223f0350f40ceb9ca', 'app/Madeira/RunEvidence.swift': 'ba1f6b8b65dedd629348524ebf7605916f2795ad900a8693c6c4a44870c274a6', 'app/Madeira/RunDiagnostics.swift': 'c4b696d5b03b8b1b664b6e14a84bff149412231f1ea2ac8da1af3936e2aa8f0e', 'app/Madeira/LogStore.swift': '0696bf8e7b8a9de3ed4b1b0c0767455bb8c793efc639afe63f4fd69526204abf', 'tools/check-store-recovery-package.py': '34e5ab377ce20394b8ddb8b6740972cb356df036f141ef31fec95ee991ca864d', 'tools/check-run-evidence-package.py': 'dd91a1f533c944487aabb080d68168b32209e7fb85eaa004f57626222edf7e32'},graphicsSnapshot='final-owned-native-graphics-v1')
           Path('release-output/reservation-distribution-package.json').write_text(json.dumps(distribution,sort_keys=True)+'\n')
           interior=dict(distribution,policy='interior-borrow-v1')
           Path('release-output/interior-backing-package.json').write_text(json.dumps(interior,sort_keys=True)+'\n')
@@ -410,6 +410,35 @@ jobs:
           print('PASS actual A64/ARM64EC/i386 registration executables, initialized ABI and source/image receipts')
           PY_PROGRAMS
           python3 delivery-tools/tools/check-run-evidence-package.py --ipa release-output/Madeira.ipa > release-output/run-evidence-package.json
+          python3 - <<'PY_PRIVATE_COMMIT'
+          import hashlib,json,os,plistlib,runpy,zipfile
+          from pathlib import Path
+          expected_sources={'build/ntdll-unix/virtual_ios.c': 'f348e05aa7257c7bfe5ec8fcca20232a8a86736a8862f03695032ed4ed12ff52', 'build/ntdll-unix/cs2_churn_backing.h': '062f4a0a579023f694be144351573bf3bb25ffe167bba86bb415d389d073ff8e', 'build/ntdll-unix/private_commit_protocol.h': '4fc10a92ecbeda35a4993e28d1f4e1d556588aecf8160b6b03a43028fff2e987', 'build/dxmt-ios/private_commit_native.h': '157f5129b25ec3d400b27f267bfc264de1799f3b53f1ce9440906e5e88e5fbb3', 'build/dxmt-ios/memory_pressure_native.h': '2c9049c601b814f8ffd1aae24e45dcf051ae901163d5315c565603eaf6f50fca', 'tools/check-private-commit-code.py': '949f6cc9fd5c3bf375b3132bfebe46e2da0aa7770404d4512668fd593d785d70', 'tools/build/native-provenance.py': '139be6d3ab04a20af12200db1424070cb2af145dfc37345360e2b7680e96a90a', 'tools/build/stage-dxmt-memory-pressure.py': 'afb2d2d2c8f4848070715c5702733b379ffabcc9a89e5bc60bb0fedfb6ca48ae', 'tools/check-dxmt-memory-package.py': '9af0e8c7eb74b1ac5e2ff8f26e9cd931e330ed65a5be6acd573e20a77d5d1619', 'tests/host/check-private-commit-budget.py': '42e535f5e847c727b87637ff1d06b477085809dcda0fea28d7d6b063f6060c39', 'tests/host/check-cs2-private-receipts.py': '92fe0731b0c0143f6c0dbee9cf6ffc51bc580e41a9ef656a9f83d5e1dc89e4d7', 'tests/host/fixtures/private-budget-provider.cpp': '3cb8888e6a892b5d97a9d446f9dae84205a8c8dea72aaa729cac454242f493e2'}
+          for name,digest in expected_sources.items():
+              assert hashlib.sha256(Path(name).read_bytes()).hexdigest()==digest,(name,'not exact built input')
+          with zipfile.ZipFile('release-output/Madeira.ipa') as archive:
+              native=archive.read('Payload/Madeira.app/Madeira.debug.dylib')
+              info=plistlib.loads(archive.read('Payload/Madeira.app/Info.plist'))
+              proof=runpy.run_path('tools/check-private-commit-code.py')['inspect'](native)
+              provenance=runpy.run_path('tools/build/native-provenance.py')
+              assert provenance['image_uuid'](native)==os.environ['SOURCE_UUID']
+              linked=provenance['check'](Path.cwd(),os.environ['SOURCE_REVISION'],archive.read('Payload/Madeira.app/Info.plist'),native)
+              assert proof['policy']=='materialized-private-receipts-v1'
+              assert proof['imageSHA256']==hashlib.sha256(native).hexdigest() and proof['imageSHA256']!='39a84de86100d1c250db923328d698205b644a179b961046a644bf5543527ab9'
+              assert proof['totalCapBytes']==301989888 and proof['adaptiveCapBytes']==268435456 and proof['legacyCapBytes']==33554432
+              assert proof['materializeLoop'] and proof['materializeFenceOffsets'] and proof['settlementBeforeMeasurement']
+              assert {'decommit','reset','protection','provider'}<=set(proof['rearmPaths'])
+              assert info['CFBundleIdentifier']=='com.willfaust.madeora'
+              assert linked['expectedJITImageArenaMB']==768 and linked['expectedJITCodeTailLimitMB']==384
+              assert b'credit=constrained-fifo-v1' in native and b'feedback=post-release-batch-v1' in native
+              assert b'cs2-reservation-fair-v1' in native and b'cs2-retained-zero-recommit-v1' in native
+          receipt=dict(schema='madeira-materialized-private-receipts-v1',source=os.environ['SOURCE_REVISION'],build=os.environ['SOURCE_RUN'],
+              implementation='0568ce703a2f5caec1503caf1bd48723060cd42c',nativeUUID=os.environ['SOURCE_UUID'],policy=proof['policy'],nativeImageSHA256=proof['imageSHA256'],
+              sourceSHA256=expected_sources,compiled=proof,provenance=linked,oldNativeSHA256='39a84de86100d1c250db923328d698205b644a179b961046a644bf5543527ab9',
+              accounting='logical lifetime caps separate from prospective charge; sparse writes only to freshly zero-mapped eligible private data; completed charge transfers before a new physical measurement; native charge-dropping operations rearm first; caller lifetime/lease/generation and real failure preserved')
+          Path('release-output/private-commit-package.json').write_text(json.dumps(receipt,sort_keys=True)+'\n')
+          print('PASS actual compiled private budget acquire/materialize/settle/rearm/retire, GPU consumer, source and native UUID; preserved JIT768+384 and prior policies')
+          PY_PRIVATE_COMMIT
           (cd release-output && sha256sum Madeira.ipa > SHA256SUMS)
       - name: Verify immutable same-source Darwin private-backing measurements
         run: |
@@ -424,62 +453,179 @@ jobs:
           assert metadata['digest']=='sha256:'+os.environ['PAGER_ARCHIVE_SHA256']
           archive=Path(os.environ['RUNNER_TEMP'])/'private-pager.zip'
           assert archive.stat().st_size==metadata['size_in_bytes']
+          import statistics
+          
           def fields(line):
-           row={}
-           for field in line.split()[1:]:
-            if '=' not in field:continue
-            k,val=field.split('=',1);row[k]=int(val) if val.isdigit() else val
-           return row
-          rows=[];large=[];coverage=[];delays=[];successive=[];fair=[]
-          with zipfile.ZipFile(archive) as z:
-           assert z.testzip() is None
-           for name in z.namelist():
-            if not name.endswith('.log'):continue
-            t=z.read(name).decode()
-            if name.startswith('successive-reservations/'):
-             assert 'PASS actual successive production producers' in t and 'platform=Darwin' in t
-             for line in t.splitlines():
-              if line.startswith('PAGER '):successive.append(fields(line))
-              elif line.startswith('FAIR_'):fair.append(dict(fields(line),kind=line.split()[0]))
-            elif name.startswith('large-reservations/'):
-             assert 'PASS actual original/candidate producer' in t
-             assert 'platform=Darwin' in t
-             for line in t.splitlines():
-              if line.startswith('PAGER '):large.append(fields(line))
-              elif line.startswith('COVERAGE '):coverage.append(fields(line))
-              elif line.startswith('DELAY '):delays.append(fields(line))
-            else:
-             assert 'PASS normal owned RW' in t
-             for line in t.splitlines():
-              if line.startswith('PAGER '):rows.append(dict(fields(line),explicitWritebackControl=name.startswith('writeback-control/'),file=name))
-          assert len(rows)==210 and len(large)==36 and len(coverage)==12 and len(delays)==2
-          for mode in ('installed-01d9d636','candidate'):
-           assert len([r for r in large if r['mode']==mode])==18
-           assert len([d for d in delays if d['variant']==mode and d['actual-hold-ns']>=180_000_000_000 and d['locks-held']==0])==1
-           for workload in range(6,12):
-            assert len([r for r in large if r['mode']==mode and r['workload']==workload])==3
-          c={r['variant']:r for r in coverage if r['workload']==6};assert c['installed-01d9d636']['selected-hot-pages']=='0/19' and 0<int(c['candidate']['selected-hot-pages'].split('/')[0])<19
-          assert len(successive)==40
-          for variant in ('installed','even32','suffix32','candidate'):
-           assert len([r for r in successive if r['mode']==variant])==10
-           assert len([r for r in fair if r['kind']=='FAIR_DELAY' and r['variant']==variant and r['actual-hold-ns']>=60_000_000_000 and r['locks-held']==0])==1
-           logical=next(r for r in fair if r['kind']=='FAIR_LOGICAL' and r['variant']==variant)
-           assert logical['early']==('10/18' if variant in ('installed','even32') else '7/18')
-           assert logical['late']==('1/22' if variant in ('installed','even32') else '22/22')
-          fourth={r['variant']:r for r in fair if r['kind']=='FAIR_COVERAGE'}
-          assert fourth['installed']['fourth-late']=='0/22' and fourth['candidate']['fourth-late']=='22/22'
-          assert fourth['candidate']['per-view']<=24*(1<<20)
-          assert next(r for r in fair if r['kind']=='FAIR_FIFTH' and r['variant']=='candidate')['per-view']>0
-          mid={r['variant']:r for r in fair if r['kind']=='FAIR_MIDCALL'}
-          assert mid['installed']['late']=='0/22' and mid['candidate']['late']=='22/22'
-          summary=[]
-          for w in range(6,12):
-           old=next(r for r in large if r['mode']=='installed-01d9d636' and r['workload']==w and r['stage']=='dirty-turnover-pressure')
-           new=next(r for r in large if r['mode']=='candidate' and r['workload']==w and r['stage']=='dirty-turnover-pressure')
-           cv={r['variant']:r['selected-hot-pages'] for r in coverage if r['workload']==w}
-           summary.append(dict(workload=w,coverage=cv,installed=old,candidate=new))
-          receipt=dict(source=os.environ['SOURCE_REVISION'],run=os.environ['PAGER_RUN'],artifact=os.environ['PAGER_ARTIFACT_ID'],archiveBytes=archive.stat().st_size,archiveSHA256=hashlib.sha256(archive.read_bytes()).hexdigest(),rows=rows,largeRows=large,coverage=coverage,delays=delays,summary=summary,successiveRows=successive,fairRecords=fair,limits='Owned Darwin production map/zero/advice/fresh caller with explicit view/ledger/offset and graphics-adjusted budget adapters. One delayed trial per variant; process IO/faults not file or physical storage attribution. No claim of phone speed, eliminated kernel stall or uniform improvement.')
+              result={}
+              for item in line.split()[1:]:
+                  if '=' not in item:continue
+                  key,value=item.split('=',1)
+                  result[key]=int(value) if value.isdigit() else value
+              return result
+          
+          def parse_archive(archive,root):
+              M=1<<20;captured=252395520;floor=201326592
+              manifest=json.loads((root/'tests/fixtures/cs2-private-fa0e5181.json').read_text())
+              assert manifest['source']=='fa0e51813787679436e30ebfe82e26f599c7769a'
+              assert len(manifest['sha256'])==4
+              for name,digest in manifest['sha256'].items():
+                  assert hashlib.sha256((root/'tests/fixtures'/name).read_bytes()).hexdigest()==digest
+              source_files=['tests/host/check-cs2-private-receipts.py','tests/host/fixtures/private-budget-provider.cpp',
+                  'tests/fixtures/cs2-private-fa0e5181.json','tests/fixtures/cs2-private-medium-access.json',
+                  'tests/host/check-private-pager-pressure.py','tests/host/check-cs2-large-coverage.py',
+                  'tests/host/check-cs2-successive-coverage.py','build/ntdll-unix/virtual_ios.c',
+                  'build/ntdll-unix/cs2_churn_backing.h','build/ntdll-unix/private_commit_protocol.h',
+                  'build/dxmt-ios/private_commit_native.h','build/dxmt-ios/memory_pressure_native.h']
+              sources={name:hashlib.sha256((root/name).read_bytes()).hexdigest() for name in source_files}
+              rows=[];large=[];coverage=[];delays=[];successive=[];fair=[]
+              private=[];records=[];files=[]
+              stages={'startup-commit-and-materialize':1,'commit-and-materialize':9,
+                  'decommit-and-recommit':4,'initial-prefix':4,'delayed-scatter':4,
+                  'resident-scatter':4,'dirty-turnover':4,'independent-uniform':4,
+                  'pressure-completed':13,'conservative-commit-and-materialize':2,
+                  'conservative-delayed-scatter':2,'prior-independent-pressure':5,
+                  'ordinary-crossing16':5,'all-outstanding-population':1}
+              metric_keys=('elapsed-ns','main-user-us','main-kernel-us','p50-ns','p95-ns','max-ns',
+                  'process-faults','process-pageins','process-read-bytes','process-write-bytes',
+                  'footprint','resident','compressed','internal','external')
+              with zipfile.ZipFile(archive) as z:
+                  assert z.testzip() is None
+                  for name in z.namelist():
+                      if not name.endswith('.log'):continue
+                      text=z.read(name).decode()
+                      # This MUST precede generic and historical controls. These logs
+                      # execute the actual CPU/GPU receipt producer in a separate TU.
+                      if name.startswith('private-receipts/'):
+                          parts=name.split('/');assert len(parts)==3
+                          trial,variant=parts[1],parts[2][:-4]
+                          assert trial in ('forward-1','reverse-2','forward-3') and variant in ('installed','candidate')
+                          mode='installed-fa0e5181' if variant=='installed' else 'candidate'
+                          assert 'PASS actual private receipts/producer:' in text
+                          raw=[dict(fields(line),kind=line.split()[0],file=name,trial=trial)
+                               for line in text.splitlines() if line.startswith('RECEIPT_')]
+                          by=lambda kind:[r for r in raw if r['kind']==kind]
+                          identity=by('RECEIPT_IDENTITY');assert len(identity)==1
+                          identity=identity[0]
+                          assert identity['variant']==mode and identity['platform']=='Darwin'
+                          assert identity['native-producer']=='actual-budget-and-graphics-receipts'
+                          assert identity['VM-view-ledger']=='owned-adapters'
+                          assert identity['headroom']=='modeled-minus-new-settled-charge' and identity['real-counters']=='separate-TU'
+                          measured=[dict(fields(line),file=name,trial=trial) for line in text.splitlines() if line.startswith('PAGER ')]
+                          assert len(measured)==62 and {r['mode'] for r in measured}=={mode}
+                          assert {stage:sum(r['stage']==stage for r in measured) for stage in stages}==stages
+                          assert len({(r['workload'],r['stage']) for r in measured})==62
+                          for r in measured:
+                              assert all(key in r and isinstance(r[key],int) and r[key]>=0 for key in metric_keys)
+                              assert r['elapsed-ns']>0 and r['samples']>0 and r['footprint']>0 and r['resident']>0
+                              assert 0<r['p50-ns']<=r['p95-ns']<=r['max-ns']
+                          startup=by('RECEIPT_STARTUP');assert len(startup)==1
+                          assert startup[0]['adaptive']==219627520 and startup[0]['legacy']==32768000
+                          assert startup[0]['native-debt']==(0 if variant=='installed' else captured)
+                          pressure=by('RECEIPT_PRESSURE');assert len(pressure)==13
+                          assert len({r['workload'] for r in pressure})==13
+                          for r in pressure:
+                              assert r['variant']==mode and r['cycles']==8 and r['dirty-bytes']==268435456
+                              assert r['prefix-cycles-outside-timing']==1 and r['foreground-waits']==0
+                          delay=by('RECEIPT_DELAY');assert len(delay)==1
+                          assert delay[0]['variant']==mode and delay[0]['workload']==2 and delay[0]['locks-held']==0 and delay[0]['hold-ns']>=60_000_000_000
+                          cv=by('RECEIPT_COVERAGE');assert len(cv)==4
+                          assert {r['workload'] for r in cv}==set(range(4))
+                          for r in cv:
+                              test=r['workload'];assert r['variant']==mode
+                              assert r['headroom']==(835,768,695,683)[test]
+                              assert r['whole-or-step']==(16580608,524288,262144,16580608)[test]
+                              assert r['graphics']==(32 if test<2 else 16)*M
+                              assert r['new-anonymous']+r['external']==16580608
+                              hits,total=map(int,r['selected-accesses'].split('/'));assert total==10
+                              assert 0<=r['debt']<=301989888 and r['future']==0
+                              if variant=='installed':assert not hits and not r['new-anonymous'] and not r['debt']
+                              else:
+                                  assert hits>0 and r['new-anonymous']>0 and r['debt']==captured+r['new-anonymous']
+                                  assert r['modeled-available']+r['new-anonymous']==r['headroom']*M
+                          conservative=by('RECEIPT_CONSERVATIVE');assert len(conservative)==2
+                          assert {r['captured-snapshot-MiB'] for r in conservative}=={695,683}
+                          for r in conservative:
+                              assert r['variant']==mode and r['extra-startup-charge']==captured
+                              assert r['input-available']==r['captured-snapshot-MiB']*M-captured
+                              assert r['graphics']==16*M
+                              assert r['post-growth-available']+r['graphics']+r['new-anonymous']==r['input-available']
+                              assert r['post-growth-available']>=2*floor
+                              hits,total=map(int,r['selected-accesses'].split('/'));assert total==10
+                              if variant=='installed':assert not hits and not r['new-anonymous']
+                              else:assert hits>0 and r['new-anonymous']>0
+                          charge=by('RECEIPT_DARWIN_CHARGE');transfer=by('RECEIPT_TRANSFER')
+                          if variant=='installed':assert not charge and not transfer
+                          else:
+                              assert len(charge)==len(transfer)==4
+                              assert {r['workload'] for r in charge}=={r['workload'] for r in transfer}==set(range(4))
+                              for test in range(4):
+                                  c=next(r for r in charge if r['workload']==test)
+                                  t=next(r for r in transfer if r['workload']==test)
+                                  r=next(r for r in cv if r['workload']==test)
+                                  assert c['variant']==t['variant']==mode and c['tolerance']==65536
+                                  assert c['expected-materialized']==t['new-settled']==r['new-anonymous']
+                                  assert c['after-footprint']+c['tolerance']>=c['before-footprint']+c['expected-materialized']
+                                  assert t['prospective']==0
+                                  assert t['raw-modeled-available']+t['new-settled']==r['headroom']*M
+                                  assert t['graphics-adjusted-available']+r['graphics']==t['raw-modeled-available']
+                          private.extend(measured);records.extend(raw);files.append(name)
+                      elif name.startswith('successive-reservations/'):
+                          assert 'PASS actual successive production producers' in text and 'platform=Darwin' in text
+                          for line in text.splitlines():
+                              if line.startswith('PAGER '):successive.append(fields(line))
+                              elif line.startswith('FAIR_'):fair.append(dict(fields(line),kind=line.split()[0]))
+                      elif name.startswith('large-reservations/'):
+                          assert 'PASS actual original/candidate producer' in text and 'platform=Darwin' in text
+                          for line in text.splitlines():
+                              if line.startswith('PAGER '):large.append(fields(line))
+                              elif line.startswith('COVERAGE '):coverage.append(fields(line))
+                              elif line.startswith('DELAY '):delays.append(fields(line))
+                      else:
+                          assert 'PASS normal owned RW' in text
+                          for line in text.splitlines():
+                              if line.startswith('PAGER '):rows.append(dict(fields(line),explicitWritebackControl=name.startswith('writeback-control/'),file=name))
+              assert len(files)==6 and set(files)=={f'private-receipts/{trial}/{variant}.log' for trial in ('forward-1','reverse-2','forward-3') for variant in ('installed','candidate')}
+              assert len(rows)==210 and len(large)==36 and len(successive)==40 and len(private)==372
+              assert len(coverage)==12 and len(delays)==2
+              for mode in ('installed-01d9d636','candidate'):
+                  assert len([r for r in large if r['mode']==mode])==18
+                  assert len([d for d in delays if d['variant']==mode and d['actual-hold-ns']>=180_000_000_000 and d['locks-held']==0])==1
+                  for workload in range(6,12):assert len([r for r in large if r['mode']==mode and r['workload']==workload])==3
+              c={r['variant']:r for r in coverage if r['workload']==6}
+              assert c['installed-01d9d636']['selected-hot-pages']=='0/19' and 0<int(c['candidate']['selected-hot-pages'].split('/')[0])<19
+              for variant in ('installed','even32','suffix32','candidate'):
+                  assert len([r for r in successive if r['mode']==variant])==10
+                  assert len([r for r in fair if r['kind']=='FAIR_DELAY' and r['variant']==variant and r['actual-hold-ns']>=60_000_000_000 and r['locks-held']==0])==1
+                  logical=next(r for r in fair if r['kind']=='FAIR_LOGICAL' and r['variant']==variant)
+                  assert logical['early']==('10/18' if variant in ('installed','even32') else '7/18')
+                  assert logical['late']==('1/22' if variant in ('installed','even32') else '22/22')
+              fourth={r['variant']:r for r in fair if r['kind']=='FAIR_COVERAGE'}
+              assert fourth['installed']['fourth-late']=='0/22' and fourth['candidate']['fourth-late']=='22/22' and fourth['candidate']['per-view']<=24*M
+              assert next(r for r in fair if r['kind']=='FAIR_FIFTH' and r['variant']=='candidate')['per-view']>0
+              mid={r['variant']:r for r in fair if r['kind']=='FAIR_MIDCALL'}
+              assert mid['installed']['late']=='0/22' and mid['candidate']['late']=='22/22'
+              summary=[]
+              for w in range(6,12):
+                  old=next(r for r in large if r['mode']=='installed-01d9d636' and r['workload']==w and r['stage']=='dirty-turnover-pressure')
+                  new=next(r for r in large if r['mode']=='candidate' and r['workload']==w and r['stage']=='dirty-turnover-pressure')
+                  summary.append(dict(workload=w,coverage={r['variant']:r['selected-hot-pages'] for r in coverage if r['workload']==w},installed=old,candidate=new))
+              comparisons=[]
+              for workload,stage in sorted({(r['workload'],r['stage']) for r in private}):
+                  group={variant:[r for r in private if r['mode']==variant and r['workload']==workload and r['stage']==stage] for variant in ('installed-fa0e5181','candidate')}
+                  assert all(len(values)==3 for values in group.values())
+                  measured={variant:{key:dict(median=statistics.median(r[key] for r in values),minimum=min(r[key] for r in values),maximum=max(r[key] for r in values)) for key in metric_keys} for variant,values in group.items()}
+                  comparisons.append(dict(workload=workload,stage=stage,intervalsPerVariant=3,metrics=measured))
+              assert len(comparisons)==62
+              return dict(rows=rows,largeRows=large,coverage=coverage,delays=delays,summary=summary,
+                  successiveRows=successive,fairRecords=fair,privateRows=private,privateRecords=records,
+                  privateFiles=sorted(files),privateComparisons=comparisons,benchmarkSources=sources,
+                  frozenInstalled=manifest,totalRows=658,
+                  limits='Actual Darwin normal owned map/commit/zero/advice producers and native CPU/GPU receipt admission, settlement and retirement; explicit owner/view/ledger/file-offset adapters and modeled headroom. New physical charge reduces modeled available memory. Actual Mach/libproc counters remain in a separate native TU. Includes measured upfront materialization, full delayed population, three forward/reverse comparison pairs, fixed eight-cycle pressure and conservative extra startup charge. Three intervals do not establish universal speedup or iPhone performance. Main CPU is thread-specific; faults/IO are process-wide, not attributable to a particular file or physical storage writes. Logical selected/backed bytes are not RAM freed. Eager fresh-page charging trades startup time/footprint for bounded delayed cost. Phone headroom, texture correctness, frame/input progress and sustained gameplay remain unverified.')
+          data=parse_archive(archive,Path.cwd())
+          receipt=dict(source=os.environ['SOURCE_REVISION'],run=os.environ['PAGER_RUN'],artifact=os.environ['PAGER_ARTIFACT_ID'],
+              archiveBytes=archive.stat().st_size,archiveSHA256=hashlib.sha256(archive.read_bytes()).hexdigest(),**data)
           Path('release-output/private-pager-results.json').write_text(json.dumps(receipt,sort_keys=True)+'\n')
+          print('PASS immutable same-source Darwin:658 rows incl372 actual frozen-fa0/candidate rows; real materialization charge, fixed pressure, delays and modeled budgets verified')
           PY_PAGER
       - name: Verify matching retained native symbols
         run: |
@@ -502,49 +648,106 @@ jobs:
       - name: Publish the same IPA as a stable prerelease asset
         run: |
           cat > "$RUNNER_TEMP/ipa-release-notes.txt" <<'NOTES'
-          Madeira fa0e51813787679436e30ebfe82e26f599c7769a - fair fresh reservation shares and suffix priority
+          Madeira 6e4144f8f67a05ae1efa38eebc27d03f9f84cff9 - shared private backing receipts with measured physical ownership
 
-          Implementation and built source: fa0e51813787679436e30ebfe82e26f599c7769a
+          Implementation: 0568ce703a2f5caec1503caf1bd48723060cd42c
+          Built source: 6e4144f8f67a05ae1efa38eebc27d03f9f84cff9
           Branch: codex/cs2-live-memory-upload-reuse-20261116
-          Native UUID: B752825C-FA81-30BB-AB62-E106B54EC68B
-          Build and independent package verification: https://github.com/letsdothisagainx/Madeira/actions/runs/49207015856
-          Regressions/iPhone SDK: https://github.com/letsdothisagainx/Madeira/actions/runs/49205456736
-          Actual Darwin installed/alternative/candidate mapping comparison: https://github.com/letsdothisagainx/Madeira/actions/runs/49205453664
-          Real Metal: https://github.com/letsdothisagainx/Madeira/actions/runs/49205459781
-          UDP: https://github.com/letsdothisagainx/Madeira/actions/runs/49205462623
-          Windows/Darwin references: https://github.com/letsdothisagainx/Madeira/actions/runs/49205465488
-          Matching symbols: Madeira-native-symbols in build 49207015856
+          Native UUID: CB2E130B-86E9-3F0C-B7FA-877F9163A4C0
+          Build and independent package verification: https://github.com/letsdothisagainx/Madeira/actions/runs/49804020038
+          Regressions/iPhone SDK: https://github.com/letsdothisagainx/Madeira/actions/runs/49803929939
+          Actual Darwin frozen-fa0/candidate native producer/mapping comparison: https://github.com/letsdothisagainx/Madeira/actions/runs/49803915970
+          Real Metal: https://github.com/letsdothisagainx/Madeira/actions/runs/49813153027
+          UDP: https://github.com/letsdothisagainx/Madeira/actions/runs/49803957077
+          Windows/Darwin references: https://github.com/letsdothisagainx/Madeira/actions/runs/49803974356
+          Matching symbols: Madeira-native-symbols in build49804020038
+          The first source6e real-Metal qualification run https://github.com/letsdothisagainx/Madeira/actions/runs/49803997228 failed with one candidate-process SIGSEGV after three baseline passes. Its cause remains unknown; source review found no demonstrated allocator defect. This was not described as a passing run or as a repaired driver failure. The pool and fixture production code remain unchanged. An isolated source-identical diagnostic https://github.com/letsdothisagainx/Madeira/actions/runs/49811882656 passed nine ordinary real-Metal processes, with ASan/UBSan first, bounded phase evidence, capacity, concurrency, native view lifetimes and GPU readback. The original fault did not reproduce. The required qualification linked above is a separate fresh run of the unchanged full fixture, including upload-tail and final sanitizer gates. The diagnostic alone is not qualification; this unresolved host-test incident remains a validation limit.
           Publication revision: __PUBLICATION_REVISION__
           IPA SHA256: __BUILT_IPA_SHA256__
 
-          Installed b100's one-view128-MiB quota permits two early64-MiB requests to consume the entire reservation lane. Later views receive no adaptive grant, regardless of useful interior placement. The candidate limits NEW commitment to24 MiB per owner/lease/view-generation, preserving the same256-MiB adaptive,128-MiB ordinary,128-MiB reservation and32-MiB legacy ceilings. Five full view shares and a partial sixth can qualify; unlimited simultaneous views cannot be promised. Native retirement alone restores exact capacity, including partial/duplicate/lifetime-safe handling. No live payload is migrated.
+          The installed fa0 policy's four-floor entry and double adaptive charge require834.15625 MiB at the captured219627520-byte adaptive plus32768000-byte legacy commitment, before a further grant. Geometrically eligible medium heaps and256/512-KiB fresh subcommits can also miss its ordinary adaptive tier. Fair reservation shares remain active; this candidate preserves them.
 
-          Partial plans put approximately half the approved bytes in a contiguous suffix and distribute the rest across seven prefix/interior strata in the disjoint remaining span. Complete bounded bodies remain one interval. Low budgets reduce stratum count without reducing minimum size. The suffix gets the first native admission opportunity; each later interval resamples actual graphics-adjusted headroom. The plan stays sorted for file-gap construction. Data/protection/zero-fill semantics, pre-mutation freshness, VM serialization, alias/image/JIT exclusions, prepared-row rollback and genuine failures remain intact. The four-floor entry and two-floor plus legacy plus double adaptive charge are unchanged. Policy: [swap-large-v1] policy=reservation-fair-suffix-v1. Census decisions/logical bytes are not RAM freed or unique failed requests.
+          New eligible CPU backing buys bounded owner/lease/generation-bound native receipts under the same admission serialization used by graphics. Acquisition only TRY-locks while the VM lock is held. Future backing, outstanding graphics growth and two graphics safety floors are reserved before fresh anonymous mapping; unknown/busy/invalid inputs conservatively use file backing. Sparse byte-zero writes initialize one byte per16-KiB page only in NEW zero-filled eligible data. Their physical charge replaces prospective debt before the next fresh OS measurement, while logical lifetime caps remain charged until actual native retirement. Compression does not make the charged page free. Decommit, reset and applicable protection changes rearm prospective debt first. Failed maps and partial/duplicate/stale retirement remain bounded and lifetime-safe. Prepared executable/JIT mappings are excluded.
 
-          Hash-frozen ACTUAL installed b100 header/adaptive/commit producers versus fair32/even, fair32/suffix and fair24/suffix are compiled with identical owned fixtures on real standard-runner Darwin.112 MiB of ordinary data competes with three retained1-GiB reservations and repeated early commits in the first view. A fourth96-MiB mapping receives early writes,60-second delayed late writes and pressure; a fifth arrives with lower modeled headroom. Native retirement, later fresh subcommits, prior DustII scatter, independent64/128-MiB interior/prefix/uniform writes, dirty turnover, full/partial poisoned recommits, payload/neighbors and fresh zero contents are verified. VM/view/ledger/file-offset and graphics-adjusted budget adapters are explicit. Physical counters are measured; the1152->875->848-MiB budget is modeled.
+          The logical adaptive256-MiB, ordinary/reservation128-MiB lanes, legacy32-MiB and192-MiB graphics floor remain unchanged. Already-paid zero recommit buys no duplicate receipt. The ordinary tier now handles eligible256-KiB to4-MiB fresh requests and bounded interior/suffix coverage for ordinary4-64-MiB views. Freshness is proven before protection mutation; the original guest commit result remains authoritative. Existing file extents and committed payloads are preserved. Optional backing failure remains truthful and falls back safely.
 
-          Spatial comparison at a32-MiB planning input: installed even10/18 early and1/22 late; suffix7/18 and22/22. Through the actual caller with early competition, installed grants the fourth view nothing. Fair32/even covers0/22 late, fair32/suffix13/22 under the falling budget, and the candidate24-MiB share covers22/22 with a further partial fifth share. If the modeled headroom drops abruptly between native operations, installed retains only its initial prefix whereas the candidate retains the admitted suffix and safely file-backs the rest. These are logical eligibility/ownership results, not physical savings.
+          Benchmark admission headroom is explicitly modeled, not a substituted iPhone reading. The actual frozen fa0 header/native budget/caller/selector and candidate are compared on standard-runner Darwin with identical ordinary owned mapping, file-offset and view adapters. Startup competition matches the captured logical219627520+32768000-byte commitment. Whole15.8125-MiB views and256/512-KiB subcommits are tested at835/768/695/683-MiB inputs with genuine native graphics reservations. A second conservative comparison deducts ALL252395520 captured bytes once more from695/683-MiB inputs. Delayed writes, full late population, Inferno/DustII fixtures, independent prefix/interior/uniform and ordinary crossing stores, decommit/recommit and native retirement are verified. No live guest bytes migrate.
 
-          Actual Darwin measured comparisons, installed->candidate:
-          Early population: elapsed9.503->10.625 ms; main kernel CPU0.331->0.426 ms; p95557.000->536.000 us; footprint256526784->197708288 bytes.
-          Delayed late first touch: elapsed13.617->6.520 ms; main kernel CPU1.737->0.133 ms; p951698.000->215.000 us; footprint256526848->198085184 bytes.
-          Late dirty turnover: elapsed91.827->91.015 ms; main kernel CPU0.528->0.424 ms; p95693.000->525.000 us; footprint256592576->198167360 bytes.
-          Previous DustII scatter: elapsed61.183->51.010 ms; main kernel CPU0.769->0.349 ms; p95412.000->231.000 us; footprint256576128->198183744 bytes.
-          Independent uniform96MiB: elapsed1131.944->782.538 ms; main kernel CPU203.457->108.366 ms; p951819.000->610.000 us; footprint256609024->222693952 bytes.
-          Fifth view under falling headroom: elapsed97.466->103.946 ms; main kernel CPU0.523->0.852 ms; p95533.000->546.000 us; footprint256691136->222841856 bytes.
-          Independent64MiB interior: elapsed129.141->138.950 ms; main kernel CPU0.910->2.700 ms; p95576.000->678.000 us; footprint131384896->129337024 bytes.
-          Independent128MiB interior: elapsed131.634->125.416 ms; main kernel CPU3.109->3.621 ms; p95608.000->623.000 us; footprint125109888->123045568 bytes.
-          Independent128MiB prefix: elapsed55.308->53.826 ms; main kernel CPU0.277->0.386 ms; p95303.000->239.000 us; footprint123127424->123160256 bytes.
+          Actual warmed Mach footprint gates establish fresh anonymous pages became charged before debt transfer. Startup, allocation/materialization and recommit costs are measured before full content checks. Three forward/reverse comparison pairs retain372 primary rows plus286 earlier controls. Each pressure phase completes the same eight-cycle256-MiB workload, with the first32-MiB population outside timing. Per-thread CPU, process-wide faults/IO, footprint/residency/internal/compressed/external and latency distributions are preserved. IO is not attributed to a particular file or physical storage. Eager page charge can increase startup work and footprint; it is not a free-memory claim. Repeated intervals do not establish a universal speedup or the cause of the phone's kernel stalls.
 
-          All raw210 original pressure rows,36 prior large-range rows and40 new successive/alternative rows, coverage, charges, delays, faults, IO and footprint/residency/compression are included in private-pager-results.json. Main CPU is thread-specific on Darwin; faults/IO are process-wide and do not identify a file, main-thread IO or physical storage writes. Pressure worker overlap can differ. One run per variant and fixed phase order limit statistical claims. No prolonged iPhone kernel saturation or universal speedup is claimed; reducing early-view coverage is a deliberate fairness tradeoff. Real phone headroom, stall behavior and sustained play remain unverified.
+          All primary measured phases, installed->candidate medians (three intervals per variant):
+          w190 startup-commit-and-materialize: median elapsed1.362->18.575 ms; main kernel0.929->15.727 ms; p951353.000->18554.000 us; footprint4817856->257574912 bytes.
+          w200 initial-prefix: median elapsed6.734->6.153 ms; main kernel0.217->0.022 ms; p95342.000->208.000 us; footprint4834304->272058432 bytes.
+          w201 delayed-scatter: median elapsed6.081->6.103 ms; main kernel0.056->0.064 ms; p95215.000->206.000 us; footprint4834304->272058432 bytes.
+          w202 resident-scatter: median elapsed6.468->5.979 ms; main kernel0.011->0.009 ms; p95216.000->204.000 us; footprint4834304->272058432 bytes.
+          w203 dirty-turnover: median elapsed23.655->24.320 ms; main kernel0.155->0.092 ms; p95212.000->208.000 us; footprint4916480->272140608 bytes.
+          w204 independent-uniform: median elapsed49.718->48.426 ms; main kernel5.854->3.151 ms; p95749.000->423.000 us; footprint4867072->272074816 bytes.
+          w205 commit-and-materialize: median elapsed0.024->1.177 ms; main kernel0.008->0.998 ms; p9521.000->1159.000 us; footprint4817856->272058432 bytes.
+          w206 decommit-and-recommit: median elapsed0.835->1.530 ms; main kernel0.560->1.318 ms; p95827.000->1504.000 us; footprint4817856->272058432 bytes.
+          w210 initial-prefix: median elapsed6.254->5.933 ms; main kernel0.229->0.024 ms; p95227.000->214.000 us; footprint4834304->272074816 bytes.
+          w211 delayed-scatter: median elapsed6.302->5.894 ms; main kernel0.074->0.030 ms; p95218.000->199.000 us; footprint4834304->272074816 bytes.
+          w212 resident-scatter: median elapsed6.142->5.763 ms; main kernel0.009->0.013 ms; p95215.000->200.000 us; footprint4834304->272074816 bytes.
+          w213 dirty-turnover: median elapsed25.416->24.717 ms; main kernel0.064->0.117 ms; p95212.000->212.000 us; footprint4916480->272156992 bytes.
+          w214 independent-uniform: median elapsed52.506->45.407 ms; main kernel8.396->2.686 ms; p95404.000->372.000 us; footprint4883584->272091200 bytes.
+          w215 commit-and-materialize: median elapsed0.981->2.037 ms; main kernel0.118->0.920 ms; p9536.000->75.000 us; footprint4817856->272074816 bytes.
+          w216 decommit-and-recommit: median elapsed0.792->1.336 ms; main kernel0.537->1.139 ms; p95774.000->1326.000 us; footprint4817856->272074816 bytes.
+          w220 initial-prefix: median elapsed6.757->6.187 ms; main kernel0.205->0.018 ms; p95230.000->210.000 us; footprint4834304->272009280 bytes.
+          w221 delayed-scatter: median elapsed8.594->6.062 ms; main kernel0.258->0.095 ms; p95382.000->230.000 us; footprint4834304->272009280 bytes.
+          w222 resident-scatter: median elapsed7.280->6.389 ms; main kernel0.041->0.032 ms; p95270.000->266.000 us; footprint4834304->272009280 bytes.
+          w223 dirty-turnover: median elapsed24.251->25.489 ms; main kernel0.088->0.163 ms; p95215.000->239.000 us; footprint4916480->272075008 bytes.
+          w224 independent-uniform: median elapsed54.005->64.259 ms; main kernel6.970->2.669 ms; p95385.000->781.000 us; footprint4916224->272140544 bytes.
+          w225 commit-and-materialize: median elapsed2.013->2.720 ms; main kernel0.184->0.800 ms; p9537.000->49.000 us; footprint4817856->272009280 bytes.
+          w226 decommit-and-recommit: median elapsed1.577->2.471 ms; main kernel0.644->1.912 ms; p951554.000->2436.000 us; footprint4817856->272009280 bytes.
+          w230 initial-prefix: median elapsed6.693->6.970 ms; main kernel0.236->0.088 ms; p95386.000->415.000 us; footprint4834304->272058432 bytes.
+          w231 delayed-scatter: median elapsed6.252->6.332 ms; main kernel0.068->0.180 ms; p95212.000->238.000 us; footprint4834304->272058432 bytes.
+          w232 resident-scatter: median elapsed6.222->6.184 ms; main kernel0.018->0.020 ms; p95209.000->214.000 us; footprint4834304->272058432 bytes.
+          w233 dirty-turnover: median elapsed24.724->23.556 ms; main kernel0.173->0.148 ms; p95213.000->208.000 us; footprint4916480->272140608 bytes.
+          w234 independent-uniform: median elapsed54.157->49.509 ms; main kernel4.443->1.330 ms; p95918.000->688.000 us; footprint4850688->272091264 bytes.
+          w235 commit-and-materialize: median elapsed0.041->1.732 ms; main kernel0.034->0.996 ms; p9536.000->1718.000 us; footprint4817856->272058432 bytes.
+          w236 decommit-and-recommit: median elapsed0.964->1.698 ms; main kernel0.602->1.460 ms; p95947.000->1671.000 us; footprint4817856->272058432 bytes.
+          w242 prior-independent-pressure: median elapsed25.052->26.198 ms; main kernel0.355->0.224 ms; p95245.000->268.000 us; footprint4916480->282790336 bytes.
+          w243 prior-independent-pressure: median elapsed53.608->52.816 ms; main kernel0.637->0.148 ms; p95534.000->508.000 us; footprint4900032->282790336 bytes.
+          w244 prior-independent-pressure: median elapsed38.091->43.366 ms; main kernel3.459->3.465 ms; p95289.000->659.000 us; footprint4916480->282773888 bytes.
+          w245 prior-independent-pressure: median elapsed28.783->34.461 ms; main kernel2.053->1.011 ms; p95248.000->560.000 us; footprint4916480->282806784 bytes.
+          w246 prior-independent-pressure: median elapsed28.404->27.211 ms; main kernel0.836->0.220 ms; p95261.000->234.000 us; footprint4916480->282806784 bytes.
+          w252 ordinary-crossing16: median elapsed98.065->113.767 ms; main kernel6.438->5.087 ms; p953652.000->5927.000 us; footprint4867200->282708160 bytes.
+          w253 ordinary-crossing16: median elapsed95.574->112.905 ms; main kernel5.987->4.941 ms; p953555.000->5183.000 us; footprint4867200->282708160 bytes.
+          w254 ordinary-crossing16: median elapsed78.282->71.613 ms; main kernel3.556->2.329 ms; p952725.000->2772.000 us; footprint4850752->282691712 bytes.
+          w255 ordinary-crossing16: median elapsed141.323->123.423 ms; main kernel9.156->6.474 ms; p955066.000->5103.000 us; footprint4883648->282724608 bytes.
+          w256 ordinary-crossing16: median elapsed109.047->119.135 ms; main kernel7.991->6.042 ms; p954736.000->4922.000 us; footprint4883648->282724608 bytes.
+          w262 commit-and-materialize: median elapsed0.068->1.818 ms; main kernel0.043->1.499 ms; p9563.000->1795.000 us; footprint4817856->282708160 bytes.
+          w263 commit-and-materialize: median elapsed0.075->1.708 ms; main kernel0.035->1.418 ms; p9571.000->1690.000 us; footprint4817856->282708160 bytes.
+          w264 commit-and-materialize: median elapsed0.049->1.746 ms; main kernel0.041->1.459 ms; p9545.000->1727.000 us; footprint4817856->282691712 bytes.
+          w265 commit-and-materialize: median elapsed0.067->1.854 ms; main kernel0.044->1.524 ms; p9562.000->1827.000 us; footprint4817856->282724608 bytes.
+          w266 commit-and-materialize: median elapsed0.066->1.793 ms; main kernel0.051->1.504 ms; p9561.000->1774.000 us; footprint4817856->282724608 bytes.
+          w270 all-outstanding-population: median elapsed16.397->169.838 ms; main kernel14.046->8.046 ms; p9516349.000->169791.000 us; footprint257575168->282724608 bytes.
+          w280 conservative-commit-and-materialize: median elapsed0.045->1.158 ms; main kernel0.041->0.962 ms; p9541.000->1132.000 us; footprint4817856->272058432 bytes.
+          w281 conservative-delayed-scatter: median elapsed6.216->6.303 ms; main kernel0.079->0.066 ms; p95218.000->238.000 us; footprint4834304->272058432 bytes.
+          w282 conservative-commit-and-materialize: median elapsed0.033->1.053 ms; main kernel0.032->0.893 ms; p9531.000->1041.000 us; footprint4817856->272058432 bytes.
+          w283 conservative-delayed-scatter: median elapsed6.222->6.379 ms; main kernel0.081->0.057 ms; p95226.000->219.000 us; footprint4834304->272058432 bytes.
+          w1203 pressure-completed: median elapsed32.513->34.872 ms; main kernel0.214->0.172 ms; p9532513.000->34872.000 us; footprint4834304->272058432 bytes.
+          w1204 pressure-completed: median elapsed53.613->54.154 ms; main kernel5.965->3.225 ms; p9553613.000->54154.000 us; footprint4834304->272058432 bytes.
+          w1213 pressure-completed: median elapsed39.692->37.707 ms; main kernel0.131->0.194 ms; p9539692.000->37707.000 us; footprint4834304->272074816 bytes.
+          w1214 pressure-completed: median elapsed54.394->53.477 ms; main kernel8.460->2.776 ms; p9554394.000->53477.000 us; footprint4834304->272074816 bytes.
+          w1223 pressure-completed: median elapsed40.436->100.802 ms; main kernel0.161->0.253 ms; p9540436.000->100802.000 us; footprint4834304->272009280 bytes.
+          w1224 pressure-completed: median elapsed57.234->73.406 ms; main kernel7.002->2.748 ms; p9557234.000->73406.000 us; footprint4899840->272074816 bytes.
+          w1233 pressure-completed: median elapsed42.493->41.980 ms; main kernel0.255->0.217 ms; p9542493.000->41980.000 us; footprint4834304->272058432 bytes.
+          w1234 pressure-completed: median elapsed54.229->49.574 ms; main kernel4.536->1.401 ms; p9554229.000->49574.000 us; footprint4834304->272058432 bytes.
+          w1242 pressure-completed: median elapsed52.654->55.491 ms; main kernel0.394->0.309 ms; p9552654.000->55491.000 us; footprint4834304->282708160 bytes.
+          w1243 pressure-completed: median elapsed60.033->61.809 ms; main kernel0.698->0.234 ms; p9560033.000->61809.000 us; footprint4834304->282708160 bytes.
+          w1244 pressure-completed: median elapsed60.461->68.715 ms; main kernel3.563->3.534 ms; p9560461.000->68715.000 us; footprint4834304->282691712 bytes.
+          w1245 pressure-completed: median elapsed59.089->52.388 ms; main kernel2.099->1.079 ms; p9559089.000->52388.000 us; footprint4834304->282724608 bytes.
+          w1246 pressure-completed: median elapsed53.395->50.396 ms; main kernel0.892->0.298 ms; p9553395.000->50396.000 us; footprint4834304->282724608 bytes.
 
-          The user's supplied03:xx Inferno77.081670-second foreground gap and21 later refusals are kept separate from the attached package's internal CURRENT run3A3038B9-CD08-446B-B9C1-0ECACC0901BE, export2026-12-13T20:56:41Z. That current namespace also verifies b100/UUID4460FABD and the full128-MiB lane/four unchanged plans/twelve maps, but its retained frame counts/generations differ and its latest graphics counters have26,269 nonfailure results and zero recorded allocation failures. No old crash, file-specific IO attribution or network diagnosis is imported. The21 refusals remain a regression guard; graphics floor192 MiB and full quality are preserved.
+          Raw per-trial data, min/max and medians, actual materialization-charge receipts, modeled transfer checks and conservative startup-charge results are in private-pager-results.json. Logical coverage is separate from measured memory. Holding more useful CPU data anonymously can affect later texture headroom; the real phone must establish that tradeoff and sustained frame/input improvement. No guaranteed physical saving or playable gameplay is claimed.
 
-          All required same-source gates pass on standard public runners, with real Metal/GPU/readback/lifetime checks and Windows/Darwin UDP references. The qualifying third unchanged Metal attempt passed. Earlier attempts included a baseline process fault and completion-event timeouts; these failures were retained rather than weakening assertions. The successful requested50-ms upload wait took57.505 ms wall time, so scheduler overhead is not presented as a hard50-ms bound. Package checks bind source/header hashes, compiled fair quota and suffix planner/ready-reuse/budget/native-zero/rollback providers and actual callers, module hashes and matching Native UUID/symbols. Marker-only relabeling of the old policy is rejected. The public IPA is the immutable built artifact and is independently downloaded without authentication and inspected again.
+          Current phone evidence is F6D92FE5-E6BB-44FC-A4C7-B77E9235A28C on fa0/UUID B752825C. Its foreground Mirage pause and timeout remain distinct from the later tier0.dll+0x5693f worker null read. The actual fault registerx27/guestRBX is zero; saved guest registers are stale. No demonstrated translator or CAS defect is patched or suppressed. Menu survival after failed connection remains a stability check.
 
-          Preserved: installation/bundle/entitlements/upgrade compatibility, Steam/account/prefix/game/configuration, controller/keyboard/mouse/touch, JIT768+384 MiB and prepared executable backing, TSO/recovery, graphics floor/credits/quality, buffer pooling/FIFO/retirement, upload completion/tail, shader compression, zero-on-reuse and backing retirement/quarantine, lookup/callret no-scan and existing UDP behavior. No guest binary changes, timeout increases, live data migration or executable-pool discard.
+          New private-commit-package.json binds exact critical source hashes, actual compiled acquire/materialize/settle/rearm/retire functions and callers, GPU consumer, native UUID and provenance. It rejects a marker-only old binary. All preserved package receipts remain: loader/WOW64/i386/registration, Mach recovery, retained-zero/union/fair-suffix, upload completion/tail, constrained FIFO, real small-buffer Metal lifetime checks, shader compression, lookup/callret no-scan, UDP and export-tail coverage. Required same-source gates use standard public runners. The IPA is the exact immutable successful build artifact, independently inspected and downloaded without authentication after publication.
 
-          Install over existing Madeira without uninstalling. Use normal foreground Steam/CS2 launch, Inferno where practical, responsive team selection and sustained play beyond the observed stall/timeout window, then Export Run. Evaluate memory headroom, logical view shares/suffix coverage, texture failures, frame/input response and process survival separately. This is a functional candidate, not verified playable CS2 or a confirmed cure for the phone's stalls.
+          Preserved installation, bundle identifier, entitlements, upgrade path, Steam/account/prefix/game/configuration, full graphics quality, controller/keyboard/mouse/touch input, JIT768+384 MiB and prepared executable backing, TSO/recovery and safety floors. No live migration/discard, timeout increases, fabricated resources or guest binary changes.
+
+          Install OVER existing Madeira without uninstalling/resetting. Use normal foreground Steam/CS2 launch and Mirage where practical; verify responsive team selection and rendered play beyond the prior stall/timeout and texture-failure windows, then Export Run. Assess frame/input response, texture correctness, memory/admission failures, process survival and menu stability separately. This is a functional candidate requiring physical-device validation.
           NOTES
           python3 - <<'PY_NOTES'
           import os
@@ -553,7 +756,7 @@ jobs:
           p.write_text(p.read_text().replace('__BUILT_IPA_SHA256__', os.environ['SOURCE_IPA_SHA256']).replace('__PUBLICATION_REVISION__', os.environ['GITHUB_SHA']))
           PY_NOTES
           if gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            gh release edit "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --title 'Madeira fa0e5181 - headroom-gated private backing candidate' --notes-file "$RUNNER_TEMP/ipa-release-notes.txt"
+            gh release edit "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --title 'Madeira 6e4144f8 - headroom-gated private backing candidate' --notes-file "$RUNNER_TEMP/ipa-release-notes.txt"
           else
             python3 - <<'PY_RELEASE_REF'
           import json,os,subprocess
@@ -567,9 +770,9 @@ jobs:
           else:tag=matches[0]
           assert tag['object']['type']=='commit' and tag['object']['sha']==publication
           PY_RELEASE_REF
-          gh release create "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --title 'Madeira fa0e5181 - headroom-gated private backing candidate' --notes-file "$RUNNER_TEMP/ipa-release-notes.txt" --draft --prerelease
+          gh release create "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --title 'Madeira 6e4144f8 - headroom-gated private backing candidate' --notes-file "$RUNNER_TEMP/ipa-release-notes.txt" --draft --prerelease
           fi
-          gh release upload "$RELEASE_TAG" release-output/Madeira.ipa release-output/SHA256SUMS release-output/recovery-package.json release-output/run-evidence-package.json release-output/native-symbols.json release-output/dxmt-cache-credit-package.json release-output/upload-batch-package.json release-output/retained-union-package.json release-output/reservation-distribution-package.json release-output/interior-backing-package.json release-output/adaptive-private-package.json release-output/private-pager-results.json release-output/fex-callret-package.json release-output/fex-lookup-package.json release-output/udp-destination-package.json release-output/small-buffer-package.json release-output/small-buffer-metal-results.json --repo "$GITHUB_REPOSITORY" --clobber
+          gh release upload "$RELEASE_TAG" release-output/Madeira.ipa release-output/SHA256SUMS release-output/recovery-package.json release-output/run-evidence-package.json release-output/native-symbols.json release-output/dxmt-cache-credit-package.json release-output/upload-batch-package.json release-output/retained-union-package.json release-output/reservation-distribution-package.json release-output/interior-backing-package.json release-output/adaptive-private-package.json release-output/private-commit-package.json release-output/private-pager-results.json release-output/fex-callret-package.json release-output/fex-lookup-package.json release-output/udp-destination-package.json release-output/small-buffer-package.json release-output/small-buffer-metal-results.json --repo "$GITHUB_REPOSITORY" --clobber
           gh release edit "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --draft=false --prerelease --latest=false
       - name: Verify the public download without authentication
         run: |
