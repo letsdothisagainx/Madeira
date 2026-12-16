@@ -1,0 +1,140 @@
+name: Transfer exact built IPA for package verification
+on:
+  push:
+    branches: [codex/private-artifact-inspect-f6d92fe5]
+    paths: [.github/workflows/transfer-private-ipa.yml]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  transfer:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Validate immutable diagnostic source
+        run: |
+          python3 - <<'PY'
+          import json,subprocess
+          base='repos/letsdothisagainx/Madeira'
+          def api(path):return json.loads(subprocess.check_output(['gh','api',base+path]))
+          r=api('/actions/runs/49793013064')
+          assert r['head_sha']=='309cb4257d0c12df46ba8ed752cc2489e18d8f8a'
+          assert r['path']=='.github/workflows/build.yml'
+          assert any(j['name']=='app' and j['conclusion']=='success' for j in api('/actions/runs/49793013064/jobs?per_page=100')['jobs'])
+          a=api('/actions/artifacts/17000199514')
+          assert not a['expired'] and a['name']=='Madeira-ipa'
+          assert a['workflow_run']['id']==49793013064 and a['workflow_run']['head_sha']==r['head_sha']
+          assert a['size_in_bytes']==186053146 and a['digest']=='sha256:2391239fb89ec248718782cb3adabffa7bb39aaaa4cdf5c32c781fd7b4ae6bbf'
+          PY
+      - uses: actions/download-artifact@v4
+        with:
+          name: Madeira-ipa
+          run-id: 49793013064
+          github-token: ${{ github.token }}
+          path: built
+      - name: Split owned immutable artifact without executing its contents
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import hashlib,json,plistlib,struct,uuid,zipfile
+          p=Path('built/Madeira.ipa');parts=Path('parts');parts.mkdir()
+          h=hashlib.sha256();chunks=[]
+          with p.open('rb') as f:
+              for i in range(32):
+                  data=f.read(20<<20)
+                  if not data:break
+                  name='part%02d'%i;(parts/name).write_bytes(data);h.update(data)
+                  chunks.append(dict(name=name,bytes=len(data),sha256=hashlib.sha256(data).hexdigest()))
+              assert not f.read(1),'bounded transport exceeded'
+          assert len(chunks)==9 and sum(c['bytes'] for c in chunks)==p.stat().st_size
+          with zipfile.ZipFile(p) as z:
+              assert z.testzip() is None
+              info=plistlib.loads(z.read('Payload/Madeira.app/Info.plist'))
+              assert info['MadeiraBuild'].endswith(' source=309cb4257d0c12df46ba8ed752cc2489e18d8f8a')
+              assert info['CFBundleIdentifier']=='com.willfaust.madeora'
+              native=z.read('Payload/Madeira.app/Madeira.debug.dylib')
+          assert struct.unpack_from('<II',native)==(0xfeedfacf,0x100000c)
+          at=32;ids=[]
+          for _ in range(struct.unpack_from('<I',native,16)[0]):
+              cmd,size=struct.unpack_from('<II',native,at)
+              if cmd==0x1b:ids.append(str(uuid.UUID(bytes=native[at+8:at+24])).upper())
+              at+=size
+          assert ids==['12B018B1-EB20-31E6-AAD1-143EEB8892C0']
+          meta=dict(source='309cb4257d0c12df46ba8ed752cc2489e18d8f8a',build=49793013064,artifact=17000199514,
+              artifactArchiveSHA256='2391239fb89ec248718782cb3adabffa7bb39aaaa4cdf5c32c781fd7b4ae6bbf',
+              ipaBytes=p.stat().st_size,ipaSHA256=h.hexdigest(),chunks=chunks,nativeUUID=ids[0],nativeBytes=len(native),nativeSHA256=hashlib.sha256(native).hexdigest(),
+              qualification='Byte transport only; original independent package gate failed. This is not a build, publication or gameplay qualification.')
+          Path('transport.json').write_text(json.dumps(meta,indent=2)+'\n')
+          print('PASS immutable built artifact source, UUID, CRC and bounded transport; no publication')
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: IPA-309-transport-metadata
+          path: transport.json
+          if-no-files-found: error
+          retention-days: 1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: IPA-309-chunk-00
+          path: parts/part00
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: IPA-309-chunk-01
+          path: parts/part01
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: IPA-309-chunk-02
+          path: parts/part02
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: IPA-309-chunk-03
+          path: parts/part03
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: IPA-309-chunk-04
+          path: parts/part04
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: IPA-309-chunk-05
+          path: parts/part05
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: IPA-309-chunk-06
+          path: parts/part06
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: IPA-309-chunk-07
+          path: parts/part07
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: IPA-309-chunk-08
+          path: parts/part08
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
