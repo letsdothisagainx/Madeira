@@ -13,7 +13,7 @@ permissions:
   contents: write
 
 concurrency:
-  group: publish-ipa-3c4c7aa0
+  group: publish-ipa-d6fc9d96
   cancel-in-progress: false
 
 jobs:
@@ -22,23 +22,24 @@ jobs:
     timeout-minutes: 10
     env:
       GH_TOKEN: ${{ github.token }}
-      SOURCE_REVISION: 3c4c7aa0c8b2eab3ed71cb418cf8b5e6d3999769
-      SOURCE_RUN: '49968716403'
-      CHECKS_RUN: '49968155306'
-      UDP_RUN: '49968205392'
-      UDP_REFERENCE_RUN: '49968235460'
-      SOURCE_UUID: 170344C5-AC1D-3B54-87D2-ABA89962CD7F
-      SOURCE_ARCHIVE_SHA256: 5b73d3f0b3eb2217bf3787e5ad770df9444ffaf85cc3bd45d5d6cb5011189dd1
-      SOURCE_ARTIFACT_ID: '17078763132'
-      SYMBOL_ARTIFACT_ID: '17078977547'
-      SYMBOL_ARCHIVE_SHA256: d1b522130b540802487fffa2a5a8a9c44d29acea8ef45abce97c0f7055b725c1
-      METAL_RUN: '49968192312'
-      METAL_ARTIFACT_ID: '17077271337'
-      METAL_ARCHIVE_SHA256: 1212c874ce1972aa253fc8f706137302e7a200f8860ce13ba5899110b579764d
-      PAGER_RUN: '49968169404'
-      PAGER_ARTIFACT_ID: '17077773986'
-      PAGER_ARCHIVE_SHA256: 3305b0cc50a7b6d91b1f2a5a09b3299dec5c551697081fe7d93ab1b37cdb4696
-      RELEASE_TAG: ipa-3c4c7aa0
+      SOURCE_REVISION: d6fc9d961d1793d64c925fd86a23bda5e8df7a33
+      BROWSER_RUN: '49978683693'
+      SOURCE_RUN: '49979256099'
+      CHECKS_RUN: '49979194433'
+      UDP_RUN: '49979233466'
+      UDP_REFERENCE_RUN: '49979245140'
+      SOURCE_UUID: DDC4B663-3F35-3EA6-8109-0BF195B1CCA2
+      SOURCE_ARCHIVE_SHA256: cd0a27c7c41a1d58e6b03c9c629bfab52e74156f1b0081c4df9d2ed260d2b8d5
+      SOURCE_ARTIFACT_ID: '17083920790'
+      SYMBOL_ARTIFACT_ID: '17083835928'
+      SYMBOL_ARCHIVE_SHA256: ad666c47d61cc9f4974cb181df8370a5e7811da21f4797c590b9e4d008afc0ca
+      METAL_RUN: '49979222411'
+      METAL_ARTIFACT_ID: '17082177715'
+      METAL_ARCHIVE_SHA256: 65d3b821cfca58ab69acf7444d67190623016a74e813c98d2aaa0f5a9841c491
+      PAGER_RUN: '49979211121'
+      PAGER_ARTIFACT_ID: '17083600300'
+      PAGER_ARCHIVE_SHA256: 4872ef7f885753793c77ab7540e7ead94ff14eba7908e41bab8c1de84eebf7b2
+      RELEASE_TAG: ipa-d6fc9d96
     steps:
       - name: Require the exact successful build and artifact
         run: |
@@ -52,6 +53,16 @@ jobs:
           assert run['head_sha'] == os.environ['SOURCE_REVISION']
           assert run['head_repository']['full_name'].lower() == repo.lower()
           assert run['path'] == '.github/workflows/build.yml'
+          browser=api('/actions/runs/'+os.environ['BROWSER_RUN'])
+          assert browser['status']=='completed' and browser['conclusion']=='success'
+          assert browser['path']=='.github/workflows/steam-browser-cache.yml'
+          assert browser['head_sha']==os.environ['SOURCE_REVISION']
+          assert browser['head_repository']['full_name'].lower()==repo.lower()
+          assert browser['head_branch']=='codex/cs2-live-memory-upload-reuse-20261116'
+          browser_jobs=api('/actions/runs/'+os.environ['BROWSER_RUN']+'/jobs?per_page=100')['jobs']
+          assert {'official-core-profiles','browser-cache','browser-bridge','controller-image','content-integrity / apple-content-integrity'} <= {j['name'] for j in browser_jobs}
+          assert all(j['conclusion']=='success' and set(j['labels'])<={'ubuntu-24.04','ubuntu-latest','xcode-27','windows-latest'} for j in browser_jobs)
+          print('PASS same-source official browser profiles, native installer, cache, upgrade and ownership tests')
           checks = api('/actions/runs/' + os.environ['CHECKS_RUN'])
           assert checks['status'] == 'completed' and checks['conclusion'] == 'success'
           assert checks['head_sha'] == os.environ['SOURCE_REVISION']
@@ -109,7 +120,7 @@ jobs:
           PY
       - uses: actions/checkout@v4
         with:
-          ref: 3c4c7aa0c8b2eab3ed71cb418cf8b5e6d3999769
+          ref: d6fc9d961d1793d64c925fd86a23bda5e8df7a33
           persist-credentials: false
       - uses: actions/checkout@v4
         with:
@@ -130,6 +141,186 @@ jobs:
           printf '::notice title=Built IPA SHA256::%s\n' "$SOURCE_IPA_SHA256"
           git submodule update --init --depth 1 wine
           python3 tools/build/native-provenance.py check --root "$GITHUB_WORKSPACE" --revision "$SOURCE_REVISION" --ipa release-output/Madeira.ipa
+          python3 - <<'PY_STEAM_BROWSER'
+          """Inspect the signed app's Swift constants and the source-built bridge's PE bytes without loading it."""
+          import hashlib,json,re,runpy,struct
+          from pathlib import Path
+
+          STEAM_PROFILES = (
+              '37f5ddbe874362d729b7cd33504943a9d649d845525afae4bcc2af36ab971f4b',
+              '7afabbd8fae70a1b9831546d4c126ebd74c18796457e3a12fa259f529f7f2266',
+              '872c1373defbe853260b5eed5e8b25ab85a680a05b1801cb12e01df7aabb1736',
+              '48e1c6a1e8e5384186a8c8e43e1b3149cb5a82995425e8caca20a2aff316fb4e',
+          )
+          BROWSER_CACHE = 'official-i386-fee14790d59463f3-1ab3b3834172a644-sdl-db01ec466db9c4e1-v2'
+          MARKER_SHA = 'fff4a23d727dd4f33ec070d29cb0012d7a22bf7f6f4e84e2cffc6709224e1781'
+          READINESS_SHA = '431e697a27ea58bd662359d3c8bc41a37b4afca2692d6a3b77862743b181fd76'
+          PREVIOUS_BRIDGE = '02171db4a59c7d7259e60d870d9957c70bd819ddbf62e32a8527810cf16f6e0f'
+          PREVIOUS_TEXT = 'c01d45ca8764349c24672a7f4640b26a7345f427c48e2c13340e07630c2cdbeb'
+          PREVIOUS_CLOSURE = '1d36bd3bdbaa66babc192ab93b047cb390e261fb1f7e32bb639d9d66af7f73df'
+
+          # Independently extracted Valve steam_client_win64 v1797451042 coordinates.
+          # The digest pointer is resolved from the particular linked bridge below.
+          CORE_LAYOUT = [1681560,0x1a0000,0x6b22bf07,6,0x180000000,0,
+              0x5a520,0x5aa30,0x5aa10,0x5ad20,0x5a8d0,0x5a790,0x5a6f0,
+              0x134960,0x134958,0x15eee0,0x1825d8,0x1825b0,
+              0x123d70,0x123d68,0x183840,0x125978,0xfb860,48]
+
+          def browser_hash(data):
+              return hashlib.sha256(data).hexdigest()
+
+          def browser_sources(root):
+              base=root/'build/htmlipc'
+              files=[base/x for x in ['runtime/runtime_provider.cpp','runtime/ready_state.cpp',
+                  'stream-install/installer.cpp','runtime/loader.cpp','stream-codec/stream_codec.cpp',
+                  'wire-codec/wire_codec.cpp','runtime/proven_map.cpp','domain-routing/domain_registry.cpp',
+                  'runtime/cache-contract.txt','runtime/proven-map-manifest.json','source-provenance.json']]
+              files.extend(base.rglob('*.h'))
+              files.append(root/'build/scm-rpc/htmlipc_ready_abi.h')
+              hashes={p.relative_to(root).as_posix():browser_hash(p.read_bytes()) for p in files}
+              assert hashes['build/htmlipc/runtime/cache-contract.txt']==MARKER_SHA
+              assert hashes['build/scm-rpc/htmlipc_ready_abi.h']==READINESS_SHA
+              return hashes,browser_hash(json.dumps(hashes,sort_keys=True,separators=(',',':')).encode())
+
+          def browser_coordinates(root):
+              # The image stores a pointer to each full digest in the immutable Profile.
+              # Bind the entire structure to the audited installer, including stream
+              # methods, controller, factory and the count of controller slots.
+              text=(root/'build/htmlipc/stream-install/installer.cpp').read_text()
+              digests={key:bytes(int(s.strip(),0) for s in values.split(',') if s.strip()).hex()
+                       for key,values in re.findall(r'static constexpr U8 (\w+)\[32\]\s*=\s*\{([^}]+)\}',text)}
+              rows={}
+              for name,init in re.findall(r'const Profile (\w+)\s*=\s*\{([^;]+?)\};',text):
+                  values=[v.strip() for v in init.replace('{','').replace('}','').split(',') if v.strip()]
+                  assert len(values)==24,(name,values)
+                  digest=digests[values[5]]
+                  values[5]='0'
+                  numbers=[int(v.rstrip('uUlL'),0) for v in values]
+                  assert digest not in rows
+                  rows[digest]=numbers
+              return rows
+
+          def browser_compiled_rows(dll,gate,coords):
+              pe=gate['PE'](dll)
+              base=pe.unpack('<Q',pe.optional+24)[0]
+              table=next(s for s in pe.sections if s['name']==b'.rdata')
+              assert table['flags']&0x40000000 and not table['flags']&0xa0000000
+              data=dll[table['raw']:table['raw']+table['raw_size']]
+              result=[]
+              for digest,nums in coords.items():
+                  raw=bytes.fromhex(digest)
+                  assert data.count(raw)==1,digest
+                  nums=list(nums)
+                  digest_rva=table['rva']+data.index(raw)
+                  nums[5]=base+digest_rva
+                  row=struct.pack('<QIII4xQQ18I',*nums)
+                  assert data.count(row)==1,('missing linked HTMLIPC profile',digest)
+                  result.append(dict(coreSHA256=digest,digestRVA=digest_rva,profileRVA=table['rva']+data.index(row),
+                      bytes=nums[0],imageSize=nums[1],timestamp=nums[2],sectionCount=nums[3],preferredBase=nums[4],
+                      streamRVA=nums[6:13],streamVTableRVA=nums[13],controllerRVA=nums[-4],
+                      controllerVTableRVA=nums[-3],factoryRVA=nums[-2],controllerSlots=nums[-1]))
+              text=next(s for s in pe.sections if s['name']==b'.text')
+              assert text['flags']&0x20000000 and not text['flags']&0x80000000
+              return result,browser_hash(dll[text['raw']:text['raw']+text['raw_size']])
+
+          def browser_tables(root):
+              # Read only the complete reviewed literal rows. Do not infer a new map
+              # by shifting old command numbers, filling gaps or parsing message names.
+              text=(root/'build/htmlipc/runtime/proven_map.cpp').read_text()
+              proof=json.loads((root/'build/htmlipc/runtime/proven-map-manifest.json').read_text())
+              assert proof['maintained_source_sha256']==browser_hash(text.encode())
+              assert proof['december']['core']==STEAM_PROFILES[-1] and proof['december']['entries']==152
+              result={}
+              kinds={'OpaqueCommon':0,'BrowserCreate':1}
+              for label in ('entries','december_entries'):
+                  block=re.findall(r'\bMapEntry\s+'+label+r'\s*\[\s*\]\s*=\s*\{(.*?)\};',text,re.S)
+                  assert len(block)==1, label
+                  rows=[]
+                  for line in block[0].splitlines():
+                      value=line.split('//',1)[0].strip()
+                      if not value:continue
+                      row=re.fullmatch(r'\{\s*(\d+)\s*,\s*(\d+)\s*,\s*MessageKind::(\w+)\s*\}\s*,?',value)
+                      assert row, (label,value)
+                      rows.append((int(row[1]),int(row[2]),kinds[row[3]]))
+                  assert len(rows)==152==len({cur for cur,_,_ in rows})==len({old for _,old,_ in rows})
+                  blob=b''.join(struct.pack('<III',*r) for r in rows)
+                  result[label]=blob
+              assert browser_hash(result['entries'])=='be99da6d2c6a7c6ce563829632aef84f1d161f6daca96ddf42b17062c9806327'
+              assert browser_hash(result['december_entries'])=='2ddfd93fbf8615586106bc25ee0882a7d1a2a2118cd3a78a97da04ade502daad'
+              assert result['entries']!=result['december_entries']
+              return result
+
+          def compiled_browser_tables(dll,gate,tables):
+              pe=gate['PE'](dll)
+              text=next(s for s in pe.sections if s['name']==b'.text')
+              code=dll[text['raw']:text['raw']+text['raw_size']]
+              data=next(s for s in pe.sections if s['name']==b'.rdata')
+              raw=dll[data['raw']:data['raw']+data['raw_size']]
+              base=pe.unpack('<Q',pe.optional+24)[0]
+              rows={}
+              for name,blob in tables.items():
+                  assert raw.count(blob)==1, ('missing compiled browser wire table',name)
+                  rva=data['rva']+raw.index(blob)
+                  # Each shipping map must be referenced by the bridge, not merely
+                  # listed in the generated manifest. Account for PE pointer tables
+                  # and the x86-64 compiler's RIP-relative address generation.
+                  refs=[i+text['rva'] for i in range(len(code)-6)
+                        if code[i] in (0x48,0x4c) and code[i+1]==0x8d and code[i+2]&0xc7==5 and
+                           i+text['rva']+7+struct.unpack_from('<i',code,i+3)[0]==rva]
+                  pointers=raw.count(struct.pack('<Q',base+rva))
+                  assert refs or pointers, ('missing bridge reference to wire table',name)
+                  rows[name]=dict(rva=rva,rows=len(blob)//12,sha256=browser_hash(blob),
+                      directAddressSites=refs,readOnlyPointers=pointers)
+              return rows
+
+          def steam_package(z,root,revision,uuid):
+              prefix='Payload/Madeira.app/'
+              gate=runpy.run_path(str(root/'tools/check-htmlipc-image.py'))
+              assert tuple(gate['COMPATIBLE_CORE_SHA256'])==STEAM_PROFILES
+              assert json.loads((root/'build/htmlipc/source-provenance.json').read_bytes())['compatibleCoreSHA256']==list(STEAM_PROFILES)
+              def one(path):
+                  name=prefix+path
+                  assert z.namelist().count(name)==1,name
+                  entry=z.getinfo(name)
+                  assert (entry.external_attr>>16)&0o170000 != 0o120000
+                  return z.read(entry)
+              native=one('Madeira.debug.dylib')
+              dll=one(gate['RESOURCE'])
+              manifest_bytes=one(gate['MANIFEST_RESOURCE'])
+              manifest=json.loads(manifest_bytes)
+              gate['validate_manifest'](dll,manifest,READINESS_SHA)
+              gate['validate_compiled_profiles'](dll)
+              image=gate['inspect_image'](dll)
+              assert image['sha256']!=PREVIOUS_BRIDGE
+              assert manifest['cacheMarkerSHA256']==MARKER_SHA
+              assert manifest['compatibleCoreSHA256']==list(STEAM_PROFILES)
+              assert (root/'build/htmlipc/runtime/cache-contract.txt').read_bytes() in dll
+              assert BROWSER_CACHE.encode() in native and b'unsupported-profile' in native
+              assert all(pin.encode() in native for pin in STEAM_PROFILES),'missing Swift core pin'
+              hashes,closure=browser_sources(root)
+              assert manifest['sourceSHA256']==closure!=PREVIOUS_CLOSURE
+              coords=browser_coordinates(root)
+              assert set(coords)==set(STEAM_PROFILES)
+              coords={pin:coords[pin] for pin in STEAM_PROFILES}
+              assert coords[STEAM_PROFILES[-1]]==CORE_LAYOUT
+              rows,code=browser_compiled_rows(dll,gate,coords)
+              assert code!=PREVIOUS_TEXT
+              maps=compiled_browser_tables(dll,gate,browser_tables(root))
+              return dict(schema='madeira-htmlipc-verified-core-v1',source=revision,nativeUUID=uuid,
+                  nativeSHA256=browser_hash(native),recipe=BROWSER_CACHE,manifest=manifest,
+                  valveManifestVersion='1797451042',valveManifestSHA256='07605fec0ed4b14e3403406270b94b006229c03a6c9b603b25fd588be0f38192',
+                  binsArchiveSHA256='3ccb9d8d40061193c1ea63506a30b1c1a60938d4ea7a4887f079771c0f51a934',
+                  manifestSHA256=browser_hash(manifest_bytes),bridge=image,bridgeTextSHA256=code,
+                  sourceInputs=hashes,previousBridgeSHA256=PREVIOUS_BRIDGE,previousTextSHA256=PREVIOUS_TEXT,
+                  swiftSourceSHA256=browser_hash((root/'app/Madeira/SteamBrowserRuntime.swift').read_bytes()),
+                  wireTables=maps,profileCount=len(rows),profiles=rows)
+
+          import os,zipfile
+          with zipfile.ZipFile('release-output/Madeira.ipa') as z:
+              record=steam_package(z,Path.cwd(),os.environ['SOURCE_REVISION'],os.environ['SOURCE_UUID'])
+          Path('release-output/steam-browser-package.json').write_text(json.dumps(record,sort_keys=True)+'\n')
+          print('PASS linked browser profiles in Swift and exact compiled bridge tables, source closure, readiness and cache identity',record['bridge']['sha256'])
+          PY_STEAM_BROWSER
           python3 - <<'PY_FEX_SCRATCH'
           import hashlib, json, os, runpy, zipfile
           from pathlib import Path
@@ -462,7 +653,7 @@ jobs:
           python3 - <<'PY_PRIVATE_COMMIT'
           import hashlib,json,os,plistlib,runpy,zipfile
           from pathlib import Path
-          expected_sources={'build/ntdll-unix/virtual_ios.c': '312810b5b9d5a197d617b7aceaca9c668c7d8579bae5fa1be3d7bb1c15e26648', 'build/ntdll-unix/cs2_churn_backing.h': '5b6060a309c6fd5c07a257bc2c9ae2ffcff2b52e5e80c5565f787e87afc884ad', 'build/ntdll-unix/private_commit_protocol.h': '4fc10a92ecbeda35a4993e28d1f4e1d556588aecf8160b6b03a43028fff2e987', 'build/dxmt-ios/private_commit_native.h': '157f5129b25ec3d400b27f267bfc264de1799f3b53f1ce9440906e5e88e5fbb3', 'build/dxmt-ios/memory_pressure_native.h': 'dde2001edaf2231e181c14cf7491b847ecd21e808650f1685976dcb64068e1a0', 'tools/check-private-commit-code.py': 'cb7f46a8f53699aad1bd694a8415bab89d51a093d479a8fe13cc46f9709083d9', 'tools/build/native-provenance.py': '139be6d3ab04a20af12200db1424070cb2af145dfc37345360e2b7680e96a90a', 'tools/build/stage-dxmt-memory-pressure.py': 'afb2d2d2c8f4848070715c5702733b379ffabcc9a89e5bc60bb0fedfb6ca48ae', 'tools/check-dxmt-memory-package.py': '9af0e8c7eb74b1ac5e2ff8f26e9cd931e330ed65a5be6acd573e20a77d5d1619', 'tests/host/check-private-commit-budget.py': '8362ea7c94999f25a5a7208f742daeaed0af3c87715eabf868e5a072703c6881', 'tests/host/check-cs2-private-receipts.py': '92fe0731b0c0143f6c0dbee9cf6ffc51bc580e41a9ef656a9f83d5e1dc89e4d7', 'tests/host/fixtures/private-budget-provider.cpp': '3cb8888e6a892b5d97a9d446f9dae84205a8c8dea72aaa729cac454242f493e2', '.github/workflows/cs2-loading-inspect.yml': '544a044b167c56e36a06a7d5bd1d6858eaf7f8a3d5d3cff4346bbc1d3c2f6f20', 'app/Madeira/RunEvidence.swift': 'ab2c5a105da145fc8a36ac097de15fa17060d67a9e1a2b4d26c22a503fb39ba4', 'build/dxmt-ios/memory_pressure.hpp': '43b7bde65c9725478409b98600d1443a2d697d3cea3eb32b252b2ac816e9e228', 'tests/host/check-cs2-churn-backing.py': '405377794bc642516aad14dd7a65652ef969f76b854775dfb9b795c685412782', 'tests/host/check-cs2-fresh-subcommit.py': 'c62e2fdde022915cd93318095ea38a899a98f0659c94099d3131dd2f06435c74', 'tests/host/check-cs2-retained-recommit.py': '79e6d964f9d1ee1b25d2036b237fcaf30f90ef37fd19c8af04a7507557c9e476', 'tests/host/check-place-proof.py': 'eab09b0279524c852760ac823ab20d7080c4c533df0e67fbc02e37b9c108234e', 'tests/host/check-private-commit-code.py': '52eb1623ef261512c6655b649655db6ddb9b72fe3f631988db0af1bc52a45b5f', 'tests/host/check-private-debt-replay.py': 'a4b05fd51f4990e8324fc293ac7165e0780109e5cd6aa31a6a2b528be15f1968', 'tests/host/check-private-decommit.py': '7faa797bfe682fa78bcf9b962726269f61adab62b1ad678b71ad18c3f7242dc4', 'tests/host/check-run-evidence.py': 'e1bd0be8d7ecbf171fec1fb0290af87be9bb41f7672e7ca78d95995f2148f207', 'tests/host/fixtures/lookup-demand-zero.cpp': '79cde63104025328c26a874f25b4743578925a9df76b721b782663dd332bdb02', 'tests/host/fixtures/private-debt-replay.cpp': '72da8286d57c6a1641f8342d770c597cafc6f953c38d6710f9c465ec9002bd76', 'tests/host/fixtures/private-decommit.c': '3c1ad3c144f2331f962bedb3698e757ea6f294ffe0df6b88cbc0ec8380e8574a', 'tests/host/private_debt_abi.py': '14c9bded535ca4283006d2812e237bd16995772eeba4737d6b9d3f18c1883793', 'tests/host/run_evidence_frame_test.c': 'ebe14796a70ebd24b289a100a48e7bf6a5297f7207128ca5f0057bb9bd231c35'}
+          expected_sources={'.github/workflows/cs2-loading-inspect.yml': '544a044b167c56e36a06a7d5bd1d6858eaf7f8a3d5d3cff4346bbc1d3c2f6f20', '.github/workflows/steam-browser-cache.yml': 'd543ef68bb33ac6d9f1fc1b2c49661782c75f04a7210696a226bb2bf1f0333b2', '.github/workflows/steam-browser-update-inspect.yml': '0ba9d658e211b6f1aae79afe1d7aa6ce4a6bdad8466791e22282d37a96d51d3b', '.github/workflows/steam-integrity-runtime.yml': '83124faa0acd08340c5164d6d0459d9e5521a93fef2869e0f13bf395f9a1da04', 'app/Madeira/RunEvidence.swift': 'ab2c5a105da145fc8a36ac097de15fa17060d67a9e1a2b4d26c22a503fb39ba4', 'app/Madeira/SteamBrowserRuntime.swift': 'd976f6064f09fe5830261b4cdd15578b19f6bab4ff2d4b37932dafa48dc56f78', 'app/Madeira/SteamClientUpdate.swift': '487ca02cddb4ac52620eba74d75c7c4ad3892de0bc1995fc5f02242a8451d26a', 'app/Madeira/SteamNativeBrowserLaunch.swift': '2ea6e9faebdb3dc19cbdf0eb3669904b2edce7a532ce4f0d78195176e18511dd', 'build/dxmt-ios/memory_pressure.hpp': '43b7bde65c9725478409b98600d1443a2d697d3cea3eb32b252b2ac816e9e228', 'build/dxmt-ios/memory_pressure_native.h': 'dde2001edaf2231e181c14cf7491b847ecd21e808650f1685976dcb64068e1a0', 'build/dxmt-ios/private_commit_native.h': '157f5129b25ec3d400b27f267bfc264de1799f3b53f1ce9440906e5e88e5fbb3', 'build/htmlipc/build.py': '9e0c5195002dd6e5056efcf67922e92d3f8b496cefd0ac4a70046f05431a432d', 'build/htmlipc/domain-routing/domain_registry.cpp': '9bc93496fed61eb936b8c1a40e870971e8b267a43099ee85a7ee05786b290d09', 'build/htmlipc/domain-routing/domain_registry.h': '840933e716ae8d9a6b0a879d38850b8da61c8b028863c50f3303d22c30a1ced5', 'build/htmlipc/runtime/proven-map-manifest.json': 'f2c3a6894ab94818931f427b6de587f59a4284633f0b25a5609708b265ea8864', 'build/htmlipc/runtime/proven_map.cpp': '948f53d68c7b55ebeef6c9db2d21e968ca97411c5b8aca12e0a4409f3fa69e37', 'build/htmlipc/runtime/runtime_provider.cpp': '4c972e72112e66f6473cefbe764459a5b0422cf2d6db17ded9753ac807d23f2d', 'build/htmlipc/runtime/runtime_provider.h': 'f9a56bdebe669c37bd3e65b472f49a38dbcceab54ad35918bf5703f089f2071f', 'build/htmlipc/source-provenance.json': '14909d85e65bedb57426789346ee15d3dcb041067cc790cb7998e24842357589', 'build/htmlipc/stream-install/installer.cpp': '8990318d49d0a8d3c481275ea5ea146415f3ad26e69aff53d94597d72cbcea88', 'build/htmlipc/stream-install/installer.h': '5355922853f4a960ffa6bcdc9d971e3b177803f38ecfcb84d7003a6f267d5438', 'build/htmlipc/wire-codec/wire_codec.h': '58a9945a55d9d8f6ee8b55dfb3f23e0df4a0798456840301865bce621114c8f7', 'build/ntdll-unix/cs2_churn_backing.h': '5b6060a309c6fd5c07a257bc2c9ae2ffcff2b52e5e80c5565f787e87afc884ad', 'build/ntdll-unix/private_commit_protocol.h': '4fc10a92ecbeda35a4993e28d1f4e1d556588aecf8160b6b03a43028fff2e987', 'build/ntdll-unix/virtual_ios.c': '312810b5b9d5a197d617b7aceaca9c668c7d8579bae5fa1be3d7bb1c15e26648', 'docs/forensics/STEAM_BROWSER_CORE_20261216_COMPAT.md': '60d6504aa836ea9a1f5517b26f2af119f9211cd58b91389a60393b1725c698d6', 'docs/forensics/STEAM_CORE_20261216_ABI.json': '7087145aa0288b682b4ba9bdbdbae604a33f85e37b85413eb22d0085cee3f913', 'docs/forensics/STEAM_CORE_20261216_AUTHENTICODE.json': 'c2a5b4b7118d796bf50b5c87348065ab2f87f16dba8d13ab3d0a3ddb4c6dd243', 'tests/host/check-ci-component-keys.py': 'd03eafbb2c83d9cb934b3eb6afcf200a7a5812d4b00bd877ee538e2b7142d03b', 'tests/host/check-cs2-churn-backing.py': '405377794bc642516aad14dd7a65652ef969f76b854775dfb9b795c685412782', 'tests/host/check-cs2-fresh-subcommit.py': 'c62e2fdde022915cd93318095ea38a899a98f0659c94099d3131dd2f06435c74', 'tests/host/check-cs2-private-receipts.py': '92fe0731b0c0143f6c0dbee9cf6ffc51bc580e41a9ef656a9f83d5e1dc89e4d7', 'tests/host/check-cs2-retained-recommit.py': '79e6d964f9d1ee1b25d2036b237fcaf30f90ef37fd19c8af04a7507557c9e476', 'tests/host/check-frontend.py': 'c426e323b8e5785bad91cc860412155966ecd9cec6246013047b986bac5cbab2', 'tests/host/check-htmlipc-codecs.py': '7f19f230d3ce858718a8ebb0edc0a6a7517e6694a3f03d5f48c680685798cec9', 'tests/host/check-onboarding.py': '9ec19109e53d619491b6261fea80fb9f4f98e6e4c7968218a95bc3d9ba23aa6f', 'tests/host/check-place-proof.py': 'eab09b0279524c852760ac823ab20d7080c4c533df0e67fbc02e37b9c108234e', 'tests/host/check-private-commit-budget.py': '8362ea7c94999f25a5a7208f742daeaed0af3c87715eabf868e5a072703c6881', 'tests/host/check-private-commit-code.py': '52eb1623ef261512c6655b649655db6ddb9b72fe3f631988db0af1bc52a45b5f', 'tests/host/check-private-debt-replay.py': 'a4b05fd51f4990e8324fc293ac7165e0780109e5cd6aa31a6a2b528be15f1968', 'tests/host/check-private-decommit.py': '7faa797bfe682fa78bcf9b962726269f61adab62b1ad678b71ad18c3f7242dc4', 'tests/host/check-run-evidence.py': 'e1bd0be8d7ecbf171fec1fb0290af87be9bb41f7672e7ca78d95995f2148f207', 'tests/host/check-steam-browser-bridge.py': '44692fbb8808b2f5cbc72c79e3e41b7463dcf446d7dc11b5ff57f833fb498d9f', 'tests/host/check-steam-browser-cache.py': '883837d28601de82ecff18c2b973f3d461dc6d2caa4d8aad3158ce335eb62c10', 'tests/host/fixtures/lookup-demand-zero.cpp': '79cde63104025328c26a874f25b4743578925a9df76b721b782663dd332bdb02', 'tests/host/fixtures/private-budget-provider.cpp': '3cb8888e6a892b5d97a9d446f9dae84205a8c8dea72aaa729cac454242f493e2', 'tests/host/fixtures/private-debt-replay.cpp': '72da8286d57c6a1641f8342d770c597cafc6f953c38d6710f9c465ec9002bd76', 'tests/host/fixtures/private-decommit.c': '3c1ad3c144f2331f962bedb3698e757ea6f294ffe0df6b88cbc0ec8380e8574a', 'tests/host/htmlipc/test_stream_codec.cpp': '2ec01e05b1a362a00fcce20b06e7b247e5e1cc82dfc7b1c5173f3d30ae910788', 'tests/host/private_debt_abi.py': '14c9bded535ca4283006d2812e237bd16995772eeba4737d6b9d3f18c1883793', 'tests/host/run_evidence_frame_test.c': 'ebe14796a70ebd24b289a100a48e7bf6a5297f7207128ca5f0057bb9bd231c35', 'tests/integration/check-official-steam-browser-upgrade.py': '281ebe2716d424928e28468d53b66696db95a6af5a2f7a1a0cf9d9582cf5a467', 'tests/integration/check-provided-steam-bridge-profile.py': 'dc96cbc8edffaf7c9c574b4e733f0b7a351cb93539a563f452045d4c289b47c5', 'tests/integration/check-steam-core-signature.py': '2d6faf94166244be3c919ea8dda627a87b84333f2e92c890212033c5adf862f9', 'tests/integration/check-steam-wire-evidence.py': 'e36db1ffe74975fdc00be16a5e37aa0378cfc59b13b5fa923cd4e1d6a95bb37c', 'tests/integration/htmlipc/bridge_profile_fixture.cpp': 'bcac53e306684f41ceeba0ce84823d96a51c11d55a631e10ee3ddda22b19a134', 'tools/build/native-provenance.py': '139be6d3ab04a20af12200db1424070cb2af145dfc37345360e2b7680e96a90a', 'tools/build/stage-dxmt-memory-pressure.py': 'afb2d2d2c8f4848070715c5702733b379ffabcc9a89e5bc60bb0fedfb6ca48ae', 'tools/check-dxmt-memory-package.py': '9af0e8c7eb74b1ac5e2ff8f26e9cd931e330ed65a5be6acd573e20a77d5d1619', 'tools/check-htmlipc-image.py': '844474d60c459f7d677cda94a9906029edd0c5b6f589c3e45d270497505d30c7', 'tools/check-private-commit-code.py': 'cb7f46a8f53699aad1bd694a8415bab89d51a093d479a8fe13cc46f9709083d9', 'tools/inspect-steam-browser-update.py': 'd83636277f07f11feb45c135c7babf3b8fa0c1103c626fec26473d1f3b6ea2aa', 'tools/steam-htmlipc-command-proof.py': '63550eb62520a2721ed6326ee0f9af4f05b5cf100d7c700973e3a4070cb9aa34', 'tools/steam-htmlipc-layout.py': '306959e3361cb9cefabd306d2120803ce57980bdcbf25316fc93ad7ebcccb0da', 'tools/verify-steam-core-signature.py': '511eebfbd9eb0f579f3596879c73c9916538475f6004d8a45aeb0cb5b055edfd'}
           for name,digest in expected_sources.items():
               assert hashlib.sha256(Path(name).read_bytes()).hexdigest()==digest,(name,'not exact built input')
           with zipfile.ZipFile('release-output/Madeira.ipa') as archive:
@@ -475,7 +666,7 @@ jobs:
               assert proof['policy']=='materialized-private-receipts-v1'
               assert proof['privateDecommit'] and b'sparse-decommit-v1' in native
               assert linked['virtualBuildRevision']==os.environ['SOURCE_REVISION']
-              assert proof['imageSHA256']==hashlib.sha256(native).hexdigest() and proof['imageSHA256']!='59c29f5052357dd711393faf50b7898b2c586656a2f5a2895171f3d04fce53f5'
+              assert proof['imageSHA256']==hashlib.sha256(native).hexdigest() and proof['imageSHA256']!='87ca6f5acca5f93e67262b3f88437a24d457b6a87e0f50eefaf3d359ae84bdac'
               assert proof['totalCapBytes']==301989888 and proof['adaptiveCapBytes']==268435456 and proof['legacyCapBytes']==33554432
               assert proof['materializeLoop'] and proof['materializeFenceOffsets'] and proof['settlementBeforeMeasurement']
               assert {'decommit','reset','protection','provider'}<=set(proof['rearmPaths'])
@@ -484,8 +675,8 @@ jobs:
               assert b'credit=constrained-fifo-v1' in native and b'feedback=post-release-batch-v1' in native
               assert b'cs2-reservation-fair-v1' in native and b'cs2-retained-zero-recommit-v1' in native
           receipt=dict(schema='madeira-materialized-private-receipts-v1',source=os.environ['SOURCE_REVISION'],build=os.environ['SOURCE_RUN'],
-              implementation='3c4c7aa0c8b2eab3ed71cb418cf8b5e6d3999769',decommitPolicy='sparse-decommit-v1',nativeUUID=os.environ['SOURCE_UUID'],policy=proof['policy'],nativeImageSHA256=proof['imageSHA256'],
-              sourceSHA256=expected_sources,compiled=proof,provenance=linked,oldNativeSHA256='59c29f5052357dd711393faf50b7898b2c586656a2f5a2895171f3d04fce53f5',
+              implementation='cb4c2a95f5f80801fb9cfe100b062fd92f007006',decommitPolicy='sparse-decommit-v1',nativeUUID=os.environ['SOURCE_UUID'],policy=proof['policy'],nativeImageSHA256=proof['imageSHA256'],
+              sourceSHA256=expected_sources,compiled=proof,provenance=linked,oldNativeSHA256='87ca6f5acca5f93e67262b3f88437a24d457b6a87e0f50eefaf3d359ae84bdac',
               accounting='logical lifetime caps separate from prospective charge; sparse writes only to freshly zero-mapped eligible private data; completed charge transfers before a new physical measurement; native charge-dropping operations rearm first; caller lifetime/lease/generation and real failure preserved')
           Path('release-output/private-commit-package.json').write_text(json.dumps(receipt,sort_keys=True)+'\n')
           print('PASS actual compiled sparse decommit and private budget acquire/materialize/settle/rearm/retire, GPU consumer, source and native UUID; preserved JIT768+384 and prior policies')
@@ -699,23 +890,23 @@ jobs:
       - name: Publish the same IPA as a stable prerelease asset
         run: |
           cat > "$RUNNER_TEMP/ipa-release-notes.txt" <<'NOTES'
-          Madeira 3c4c7aa0c8b2eab3ed71cb418cf8b5e6d3999769 · Private commitment retirement
+          Madeira d6fc9d96 · Steam browser compatibility
 
-          When CS2 decommits private memory, future anonymous allocations can still count against texture admission. This candidate uses sparse zero backing for eligible dead page interiors and retires the corresponding private commitments only after successful replacement. Live payloads and the 192 MiB graphics safety floor remain protected. The next export includes bounded admission and retirement evidence.
+          This build accepts Valve's verified AMD64 Steam browser core from manifest 1797451042 with SHA-256 `48e1c6a1e8e5384186a8c8e43e1b3149cb5a82995425e8caca20a2aff316fb4e` and size 1,681,560 bytes. The new core uses its own verified command map. The Swift admission check and packaged HTMLIPC bridge retain all three previous profiles and their original command map. A verified 80-record I386 browser cache remains reusable. Unknown files still fail verification.
 
-          Replaying the previous Dust II texture refusals uses modeled private debt. The capture did not record exact per-request debt. Neither the replay nor the Darwin pressure results establish how much debt an iPhone can retire, whether textures will load successfully, or whether the renderer crash and frame pauses are resolved.
+          The prior private-memory decommit and texture-admission changes are preserved. Device validation is still needed for Steam startup, launching CS2, sustained frame and input response, texture correctness and process survival.
 
-          Install over the existing Madeira app without uninstalling or resetting data. Launch Steam and CS2 normally, join remote Dust II and play through team selection and prediction if possible. Use Export Run afterward. Assess frame and input response, texture correctness, allocation failures and process survival separately.
+          Install over your existing Madeira app using the same signing identity. Do not uninstall or reset data. Use the normal Steam launch and CS2 join/play flow, then Export Run.
 
-          Implementation `3c4c7aa0c8b2eab3ed71cb418cf8b5e6d3999769`
-          Built source `3c4c7aa0c8b2eab3ed71cb418cf8b5e6d3999769`
+          Implementation `cb4c2a95f5f80801fb9cfe100b062fd92f007006`
+          Built source `d6fc9d961d1793d64c925fd86a23bda5e8df7a33`
           Publication revision `__PUBLICATION_REVISION__`
-          Native UUID `170344C5-AC1D-3B54-87D2-ABA89962CD7F`
+          Native UUID `DDC4B663-3F35-3EA6-8109-0BF195B1CCA2`
           IPA SHA-256 `__BUILT_IPA_SHA256__`
 
-          [Build and matching native symbols](https://github.com/letsdothisagainx/Madeira/actions/runs/49968716403) · [Independent package inspection](https://github.com/letsdothisagainx/Madeira/actions/runs/49968716403/job/154035562529) · [Regressions and iPhone SDK](https://github.com/letsdothisagainx/Madeira/actions/runs/49968155306) · [Darwin pressure](https://github.com/letsdothisagainx/Madeira/actions/runs/49968169404) · [Real Metal](https://github.com/letsdothisagainx/Madeira/actions/runs/49968192312) · [UDP](https://github.com/letsdothisagainx/Madeira/actions/runs/49968205392) · [Windows and Darwin references](https://github.com/letsdothisagainx/Madeira/actions/runs/49968235460)
+          [Official browser profiles and cache](https://github.com/letsdothisagainx/Madeira/actions/runs/49978683693) · [Build and matching native symbols](https://github.com/letsdothisagainx/Madeira/actions/runs/49979256099) · [Independent package inspection](https://github.com/letsdothisagainx/Madeira/actions/runs/49979256099/job/154068598867) · [Regressions and iPhone SDK](https://github.com/letsdothisagainx/Madeira/actions/runs/49979194433) · [Darwin pressure](https://github.com/letsdothisagainx/Madeira/actions/runs/49979211121) · [Real Metal](https://github.com/letsdothisagainx/Madeira/actions/runs/49979222411) · [UDP](https://github.com/letsdothisagainx/Madeira/actions/runs/49979233466) · [Windows and Darwin references](https://github.com/letsdothisagainx/Madeira/actions/runs/49979245140)
 
-          The private-commit-package.json attachment binds the compiled decommit path to source, image hash and native UUID. The private-pager-results.json attachment reports the established pressure controls, including the historical fa0e5181 comparison. Its model and host counters are separate from the current iPhone run.
+          The steam-browser-package.json receipt records the packaged Swift and native bridge profile checks, both compiled wire tables, DLL and code hashes, source inputs, readiness ABI, and cache identity. The private-commit-package.json receipt verifies the retained decommit path.
           NOTES
           python3 - <<'PY_NOTES'
           import os
@@ -724,7 +915,7 @@ jobs:
           p.write_text(p.read_text().replace('__BUILT_IPA_SHA256__', os.environ['SOURCE_IPA_SHA256']).replace('__PUBLICATION_REVISION__', os.environ['GITHUB_SHA']))
           PY_NOTES
           if gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            gh release edit "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --title 'Madeira 3c4c7aa0 - private commitment retirement' --notes-file "$RUNNER_TEMP/ipa-release-notes.txt"
+            gh release edit "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --title 'Madeira d6fc9d96 - Steam browser compatibility' --notes-file "$RUNNER_TEMP/ipa-release-notes.txt"
           else
             python3 - <<'PY_RELEASE_REF'
           import json,os,subprocess
@@ -738,9 +929,9 @@ jobs:
           else:tag=matches[0]
           assert tag['object']['type']=='commit' and tag['object']['sha']==publication
           PY_RELEASE_REF
-          gh release create "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --title 'Madeira 3c4c7aa0 - private commitment retirement' --notes-file "$RUNNER_TEMP/ipa-release-notes.txt" --draft --prerelease
+          gh release create "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --title 'Madeira d6fc9d96 - Steam browser compatibility' --notes-file "$RUNNER_TEMP/ipa-release-notes.txt" --draft --prerelease
           fi
-          gh release upload "$RELEASE_TAG" release-output/Madeira.ipa release-output/SHA256SUMS release-output/recovery-package.json release-output/run-evidence-package.json release-output/native-symbols.json release-output/dxmt-cache-credit-package.json release-output/upload-batch-package.json release-output/retained-union-package.json release-output/reservation-distribution-package.json release-output/interior-backing-package.json release-output/adaptive-private-package.json release-output/private-commit-package.json release-output/private-pager-results.json release-output/fex-callret-package.json release-output/fex-lookup-package.json release-output/udp-destination-package.json release-output/small-buffer-package.json release-output/small-buffer-metal-results.json --repo "$GITHUB_REPOSITORY" --clobber
+          gh release upload "$RELEASE_TAG" release-output/Madeira.ipa release-output/SHA256SUMS release-output/steam-browser-package.json release-output/recovery-package.json release-output/run-evidence-package.json release-output/native-symbols.json release-output/dxmt-cache-credit-package.json release-output/upload-batch-package.json release-output/retained-union-package.json release-output/reservation-distribution-package.json release-output/interior-backing-package.json release-output/adaptive-private-package.json release-output/private-commit-package.json release-output/private-pager-results.json release-output/fex-callret-package.json release-output/fex-lookup-package.json release-output/udp-destination-package.json release-output/small-buffer-package.json release-output/small-buffer-metal-results.json --repo "$GITHUB_REPOSITORY" --clobber
           gh release edit "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --draft=false --prerelease --latest=false
       - name: Verify the public download without authentication
         run: |
