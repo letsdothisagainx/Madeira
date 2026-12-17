@@ -120,7 +120,9 @@ static size_t unmap_area_above_user_limit(void*b,size_t n){(void)b;return n;}
 static void ios_pool_va_warn(const char*s,void*b,size_t n){(void)s;(void)b;(void)n;}
 static int fixture_munmap(void*b,size_t n){(void)b;(void)n;return release_ok?0:-1;}
 static void *anon_mmap_fixed(void*b,size_t n,int p,int f){(void)n;(void)p;(void)f;return release_ok?b:MAP_FAILED;}
-'''+function('static void ios_churn_unmap_note(')+function('static void unmap_area(').replace('munmap(', 'fixture_munmap(')
+static unsigned detached;
+static void ios_swap_release_range(void*b,size_t n,int copy){(void)b;(void)n;(void)copy;detached++;}
+'''+function('static void ios_churn_unmap_note(')+function('static void unmap_area_impl(').replace('munmap(', 'fixture_munmap(')+function('static void unmap_area(')
 setup=r'''
 static uint64_t generation=1;
 static struct file_view view;
@@ -208,6 +210,8 @@ int main(void){
  reset();CHECK(!commit(0,2u<<20));struct reserved_area area={(void*)reservation,view.size,NULL};reserved_areas=&area;
  release_ok=0;unmap_area((void*)reservation,2u<<20);CHECK(MD_CHURN_GET(held)==(2u<<20));
  release_ok=1;unmap_area((void*)reservation,2u<<20);CHECK(!MD_CHURN_GET(held));
+ CHECK(!detached);release_ok=0;unmap_area_impl((void*)reservation,2u<<20,1);CHECK(!detached);
+ release_ok=1;unmap_area_impl((void*)reservation,2u<<20,1);CHECK(detached==1);
  puts("PASS actual unmap_area receipt path: modeled failed munmap/PROT_NONE replacement retain charge, modeled success returns it");
  /* More than 64 distinct subcommit sizes do not need or exhaust learning classes. */
  reset();for(unsigned i=0;i<80;i++){

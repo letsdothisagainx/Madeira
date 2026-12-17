@@ -32,6 +32,12 @@ int main(void) {
         CHECK(last.w[8]==id && last.w[5]==2 && last.w[6]==20 && last.w[25]==0x8007000e && !last.w[7]);
     }
     CHECK(errno==EDOM && ios_ev_resource_stats[0]==1000 && ios_ev_resource_stats[2]==1000 && ios_ev_resource_stats[5]==1000 && ios_ev_resource_stats[10]==1000);
+    /* An encoded private commitment must survive the native copy without
+       changing HRESULT classification or adding a separate event. */
+    words[16]|=UINT64_C(43991041)<<32;
+    prior=madeira_evidence_resource(44,0,0,words,&stamp);
+    madeira_evidence_resource(45,prior,stamp,words,&stamp);
+    CHECK(last.w[25]==words[16] && ios_ev_resource_stats[2]==1001 && ios_ev_resource_stats[5]==1001 && ios_ev_resource_stats[10]==1001);
     busy=1;madeira_evidence_resource(45,prior,stamp,words,&stamp);CHECK(!last.w[5] && !last.w[6]);
     puts("actual frame observer: recycled owner, distinct PID/lease, busy/inactive identity and unchanged present count PASS");return 0;
 }

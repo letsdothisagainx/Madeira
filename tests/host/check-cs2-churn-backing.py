@@ -60,6 +60,7 @@ static int ios_jit_anon_alias_overlaps(const void*a,size_t n,uintptr_t*b,uintptr
 static int is_view_valloc(const struct file_view*v){return !(v->protect&(SEC_FILE|SEC_RESERVE|SEC_COMMIT));}
 static int get_unix_prot(unsigned p){return p;}
 static int ios_swap_map(void*a,size_t n,int p){(void)p;md_churn_replaced((uintptr_t)a,n,now);++map_calls;return IOS_SW_BACKED;}
+static void ios_swap_release_range(void*a,size_t n,int copy){(void)a;(void)n;(void)copy;assert(0);}
 static void ios_swap_note(int why,size_t n){(void)n;last_reason=why;}
 static uint64_t ios_swap_now_ns(void){return now;}
 int ios_cs2_current_private_owner(uintptr_t p){return fixture_is_cs2 && p==current_owner;}
@@ -89,7 +90,7 @@ static void *worker(void *arg){
  uintptr_t base=0x10000000+(uintptr_t)arg*(1u<<20);
  for(unsigned i=0;i<1000;++i){
   pthread_mutex_lock(&vm);++now;commit(base,512u<<10);pthread_mutex_unlock(&vm);
-  pthread_mutex_lock(&vm);++now;ios_churn_unmap_note((void*)base,512u<<10);pthread_mutex_unlock(&vm);
+  pthread_mutex_lock(&vm);++now;ios_churn_unmap_note((void*)base,512u<<10,0);pthread_mutex_unlock(&vm);
  }
  return NULL;
 }

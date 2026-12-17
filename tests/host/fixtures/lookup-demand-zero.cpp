@@ -87,6 +87,7 @@ struct TEB{struct{void* UniqueThread;}ClientId;};static TEB* NtCurrentTeb(){retu
 static uintptr_t ios_jit_anon_alias_lookup(uintptr_t){return 0;}
 static unsigned get_page_vprot(const void*){return VPROT_COMMITTED|VPROT_WRITE;}
 static file_view* find_view(void*,size_t){return nullptr;}
+static int ios_private_recommit(file_view*,void*,size_t,unsigned){assert(false);return -1;}
 static int ios_commit_existing_view(file_view*,void*,size_t,unsigned){assert(false);return -1;}
 // This fixture exercises combined fresh FEX reserve/commit only. The complete
 // production allocator also contains an unrelated CS2 MEM_RESET callback.

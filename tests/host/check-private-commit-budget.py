@@ -18,6 +18,10 @@ n['code']=n['code'].replace('static std::atomic<bool> fail_query{false};',
  'static std::atomic<bool> fail_query{false};static void (*query_completed_hook)()=nullptr;')
 n['code']=n['code'].replace('errno=42;return available.load();',
  'errno=42;auto snapshot=available.load();if(query_completed_hook){auto h=query_completed_hook;query_completed_hook=nullptr;h();}return snapshot;')
+# Exercise the same op41 -> PE permit -> op45 -> native evidence route as
+# the texture producer. Only the final metadata collector is a fixture.
+n['code']=n['code'].replace('if(args->op==40) md_memory_pressure_query(args);',
+ 'if(args->op==44 || args->op==45) md_resource_evidence(args); else if(args->op==40) md_memory_pressure_query(args);')
 # Freeze the prior native implementation by removing only the new bounded
 # verified-ready resample. All admission math, locking, identity and failure
 # behavior are the actual production function, not a parallel budget model.
@@ -29,6 +33,21 @@ frozen=frozen[:begin]+frozen[end:]
 frozen=frozen.replace(', private_resample=0','').replace('md_resource_growth_acquire(','frozen_resource_growth_acquire(',1)
 n['code']+=frozen
 n['code']+=r'''
+static uint64_t metadata[20];
+extern "C" uint64_t madeira_evidence_resource(unsigned op,uint64_t id,uint64_t start,const uint64_t *words,uint64_t *stamp){
+ if(op==44){*stamp=42;return 7;}
+ assert(op==45&&id==7&&start==42);memcpy(metadata,words,sizeof(metadata));return id;
+}
+static void record_refusal(const dxmt::ResourceGrowthPermit &p,uint64_t debt,uint64_t raw,uint64_t held,uint64_t reason) {
+ assert(p.denied()&&p.nativeStatus()==3);
+ dxmt::ResourceRequestEvidence record;
+ record.stage(2);record.budget(p,0);
+ const int32_t oom=int32_t(0x8007000eu);
+ assert(record.result(oom)==oom);
+ assert(metadata[0]==2&&metadata[9]==p.requestedBytes()&&metadata[11]==raw&&metadata[13]==held);
+ assert(metadata[14]==192*MiB&&metadata[15]==((UINT64_C(3)<<32)|reason));
+ assert(uint32_t(metadata[16])==uint32_t(oom)&&(metadata[16]>>32)==debt+1);
+}
 static md_private_commit_range cpu(uintptr_t base,uint64_t bytes,uint64_t gen=1){return {(uintptr_t)caller,base,1,gen,bytes,0};}
 static void drop(md_private_commit_range r){madeira_private_commit_retire(r.token,r.owner,r.lease,r.generation,r.base,r.bytes);}
 static bool reserve(md_private_commit_range *r,unsigned n){errno=EDOM;int ok=madeira_private_commit_acquire(r,n,madeira_private_commit_reserved());assert(errno==EDOM);return ok;}
@@ -86,7 +105,12 @@ int main(){
  assert(available-md_private_commit_debt()-md_resource_growth_held>=192*MiB);
  sample(443*MiB);assert(available-md_resource_growth_held>=192*MiB);
  auto denied=acquire(16*MiB,1);assert(denied.ret==3&&detail(denied,3)==5&&!denied.ptr);
+ dxmt::ResourceGrowthPermit refusal(0);
+ refusal=dxmt::ResourceGrowthPermit(16*MiB,true);
  assert(release(g.ptr));sample(683*MiB);
+ // Emitting after availability and graphics credits change must preserve the
+ // actual refusal's input values, even after a move into the final permit.
+ record_refusal(refusal,240*MiB,443*MiB,64*MiB,5);
  auto huge=acquire(252*MiB);assert(huge.ret==3&&detail(huge,3)==5&&!md_resource_growth_held);
  g=acquire(100*MiB);assert(g.ptr);
  auto r=cpu(0x300000000ull,4*MiB);assert(!reserve(&r,1)&&!r.token);assert(release(g.ptr));
@@ -102,6 +126,15 @@ int main(){
  drop(r);assert(md_private_commit_debt()==244*MiB);drop(successor);
  for(auto old:retained){drop(old);}
  assert(!md_private_commit_debt());retained.clear();
+ auto short_lived=cpu(0x500000000ull,4*MiB);
+ assert(reserve(&short_lived,1));madeira_private_commit_finish(&short_lived,1,1);
+ sample(193*MiB);refusal=dxmt::ResourceGrowthPermit(1,true);
+ drop(short_lived);assert(!md_private_commit_debt());
+ record_refusal(refusal,4*MiB,193*MiB,0,5);
+ sample(192*MiB);refusal=dxmt::ResourceGrowthPermit(1,true);
+ record_refusal(refusal,0,192*MiB,0,1);
+ sample(683*MiB);
+ puts("PASS final op41 refusal through PE permit and op45, exact debt, measured zero, held credits and HRESULT preserved");
  r=cpu(0x300000000ull,4*MiB);assert(reserve(&r,1));
  madeira_private_commit_native_removed(r.base,r.bytes);assert(!md_private_commit_debt());
  madeira_private_commit_finish(&r,1,1);assert(!md_private_commit_debt());

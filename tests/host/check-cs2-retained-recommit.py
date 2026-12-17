@@ -245,7 +245,7 @@ with tempfile.TemporaryDirectory(prefix='madeira-retained-zero-') as tmp:
             print('PASS',label,'ASan/UBSan' if sanitized else 'normal','owned writable mmap fixture',flush=True)
 # Integration checks supplement real executed producer/caller tests above.
 decommit=function('static NTSTATUS decommit_pages_evidence_impl(')
-assert decommit.index('md_churn_zero_begin(')<decommit.index('ios_churn_decommit_zero(')<decommit.index('set_page_vprot_bits( base, size, 0, VPROT_COMMITTED )')
+assert decommit.index('md_churn_zero_invalidate(')<decommit.index('md_churn_private_rearm_range(')<decommit.index('ios_churn_decommit_zero(')<decommit.index('set_page_vprot_bits( base, size, 0, VPROT_COMMITTED )')
 helper=function('static void *__attribute__((noinline)) ios_churn_decommit_zero(')
 recommit=function('static int __attribute__((noinline)) ios_churn_recommit_zero(')
 assert recommit.index('md_churn_reuse_zero(')<recommit.index('anon_mmap_fixed(')<recommit.index('md_churn_zero_reused(')

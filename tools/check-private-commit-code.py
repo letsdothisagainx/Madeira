@@ -178,7 +178,21 @@ def inspect(data):
     assert '_madeira_private_commit_retire' in providers['_madeira_private_commit_finish']['branches']
     assert '_pthread_mutex_trylock' in providers['_madeira_private_commit_acquire']['branches']
     assert not any('pthread_mutex_lock' in target or 'pthread_cond_' in target for target in providers['_madeira_private_commit_acquire']['branches'])
-    return dict(policy='materialized-private-receipts-v1',imageSHA256=hashlib.sha256(data).hexdigest(),providers=providers,
+    # Verify both callers in actual Native code. New strings alone cannot
+    # establish success-only retirement, so follow the production file-map
+    # path through to the existing native receipt consumer as well.
+    assert b'sparse-decommit-v1' in data
+    park,restore='_ios_private_decommit_park','_ios_private_recommit'
+    decommit=rearmed['decommit'][0]
+    sparse=dict(park=body(park)[0],recommit=body(restore)[0],
+        producer=path(decommit,park),zero=path(decommit,'_ios_churn_decommit_zero'),
+        map=path(park,'_ios_swap_map'),retire=path('_ios_swap_map','_madeira_private_commit_native_removed'),
+        recommitCaller=path('_allocate_virtual_memory',restore),
+        refresh=path(restore,'_anon_mmap_fixed'),offsetRelease=path(restore,'_ios_swap_release_range'))
+    assert any('mmap' in t or t=='_ios_ev_swap_map' for t in body('_ios_swap_map')[0]['branches'])
+    assert not any('pthread_cond_' in t or 'md_resource_growth_acquire' in t
+                   for f in (park,restore) for t in body(f)[0]['branches'])
+    return dict(policy='materialized-private-receipts-v1',privateDecommit=sparse,imageSHA256=hashlib.sha256(data).hexdigest(),providers=providers,
         acquirePaths=acquired,finishPaths=finished,graphicsConsumer=gpu,graphicsDebt=protection,nativeRetirement=retirement,
         materializePaths=materialized,materializeTransfer=transfer,materializeLoop=proved,
         materializeFenceOffsets=fences,settlementBeforeMeasurement=settled,rearmPaths=rearmed,

@@ -324,7 +324,7 @@ static void __attribute__((noinline,unused)) md_resource_growth_acquire(struct m
   const int saved_errno = errno;
   const uint64_t bytes = args->ptr, completion_retry = args->len;
   struct madeira_ctl_args measurement = {0, 0, 0, 0, {0}};
-  uint64_t available, reserve, floor, effective, recovery, now, private_debt, private_available, deadline = 0;
+  uint64_t available, reserve, floor, effective, recovery, now, private_debt = 0, private_available, deadline = 0;
   uint64_t lease = 0, current_lease = 0;
   uint64_t observe_footprint = 0, observe_available = 0, observe_floor = 0;
   void *owner = NULL, *current_owner = NULL;
@@ -471,6 +471,14 @@ static void __attribute__((noinline,unused)) md_resource_growth_acquire(struct m
   args->ret = (md_resource_growth_pressure ||
                occupied + 1 >= MD_RESOURCE_GROWTH_RECEIPTS / 2) ? 2 : 1;
 unlock:
+  /* Only a measured refusal carries this optional fifth op41 word. Snapshot
+   * the exact debt used above, including on a post-completion retry. A new
+   * atomic load here could describe a different VM decision. Zero means
+   * unavailable (old producer or unrepresentable debt), one means zero debt. */
+  if (args->ret == 3) {
+    const uint64_t encoded = private_debt < UINT32_MAX ? private_debt + 1 : 0;
+    memcpy(args->name + 4 * sizeof(uint64_t), &encoded, sizeof(encoded));
+  }
   pthread_mutex_unlock(&md_resource_growth_mutex);
   if (observe_footprint && madeira_pressure_boundary_request)
     madeira_pressure_boundary_request(owner, lease, observe_footprint, observe_available, bytes, observe_floor);

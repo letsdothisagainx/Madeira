@@ -222,7 +222,7 @@ def body(name):
     b = src[definition_index(src, name):]
     return b[:b.index('\n}\n')]
 
-unmap = body('static void unmap_area( void *start, size_t size )')
+unmap = body('static void unmap_area_impl( void *start, size_t size, int release_extents )')
 assert unmap.index('if (!ios_place_release_is_fresh( start, size )) ios_va_release_note();') < unmap.index('munmap(')
 alloc = body('static NTSTATUS allocate_virtual_memory(')
 assert alloc.index('base = view->base;') < alloc.index('ios_place_note_new( base, ROUND_SIZE( 0, view->size, host_page_mask ) );') \

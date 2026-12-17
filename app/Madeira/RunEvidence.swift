@@ -279,6 +279,22 @@ enum RunEvidenceSchema {
                 for (index,key) in [(17,"temporaryGrowthBytes"),(18,"chargedBytes"),(19,"uploadWindowBytes"),(20,"availableBytes"),(21,"footprintBytes"),(22,"pendingCreditsBytes"),(23,"safetyFloorBytes")] {r[key]=w[24]>>32>0 ? w[index] : NSNull()}
                 r["budgetReason"]=w[24]>>32>0 ? w[24]&0xffffffff : NSNull();r["nativePermitStatus"]=w[24]>>32>0 ? w[24]>>32 : NSNull()
                 r["HRESULT"]=w[9]==9 ? NSNull() : hex(w[25]&0xffffffff)
+                if w[9] == 2 {
+                    // Reconstruct the pre-request balance from this op41
+                    // decision only. Neither the periodic census nor the
+                    // export-time footprint is atomic with this request.
+                    let encoded = w[25] >> 32
+                    if w[24] >> 32 == 3 && encoded != 0 {
+                        let debt = encoded - 1
+                        let available = w[20] > debt ? w[20] - debt : 0
+                        let effective = available > w[22] ? available - w[22] : 0
+                        r["privateDebtBytes"] = debt
+                        r["effectiveAvailableBytes"] = effective
+                    } else {
+                        r["privateDebtBytes"] = NSNull()
+                        r["effectiveAvailableBytes"] = NSNull()
+                    }
+                }
                 r["resourceIdentity"]=w[26]>0 ? hex(w[26]) : NSNull();r["resourceIdentityScope"]="local-COM-pointer-value; join-with-request-lifetime; no-payload-read"
                 r["uploadEventIdentity"]=w[27]>0 ? hex(w[27]) : NSNull();r["uploadCompletionTarget"]=w[28]>0 ? String(w[28]) : NSNull()
                 r["uploadPolicy"]=w[19]>0 ? "bounded-format-block-window-v1" : "ordinary-allocator"

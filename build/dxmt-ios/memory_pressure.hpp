@@ -168,6 +168,7 @@ class ResourceGrowthPermit {
   bool denied_ = false;
   bool reclaim_ = false;
   bool gpu_initialization_ = false;
+  uint32_t encoded_debt_ = 0;
   uint64_t gpu_event_ = 0;
   uint64_t footprint_ = 0, pending_ = 0, floor_ = 0, reason_ = 0;
   uint64_t requested_bytes_ = 0;
@@ -197,6 +198,11 @@ public:
     uint64_t details[4] = {};
     std::memcpy(details, args.name, sizeof(details));
     footprint_ = details[0]; pending_ = details[1]; floor_ = details[2]; reason_ = details[3];
+    if (args.ret == 3) {
+      uint64_t encoded = 0;
+      std::memcpy(&encoded, args.name + sizeof(details), sizeof(encoded));
+      if (encoded <= UINT32_MAX) encoded_debt_ = uint32_t(encoded);
+    }
     known_ = args.ret <= 4;
     reclaim_ = args.ret >= 2;
     if ((args.ret == 1 || args.ret == 2) && args.ptr &&
@@ -220,6 +226,7 @@ public:
       known_ = other.known_; denied_ = other.denied_; reclaim_ = other.reclaim_;
       gpu_initialization_ = other.gpu_initialization_; other.gpu_initialization_ = false;
       gpu_event_ = other.gpu_event_; other.gpu_event_ = 0;
+      encoded_debt_ = other.encoded_debt_;
       footprint_ = other.footprint_; pending_ = other.pending_; floor_ = other.floor_; reason_ = other.reason_;
       requested_bytes_ = other.requested_bytes_;
       other.requested_bytes_ = 0;
@@ -237,6 +244,7 @@ public:
   uint64_t pending() const { return pending_; }
   uint64_t floor() const { return floor_; }
   uint64_t reason() const { return reason_; }
+  uint32_t encodedPrivateDebt() const { return encoded_debt_; }
   uint64_t requestedBytes() const { return requested_bytes_; }
   uint64_t receiptToken() const { return token_; }
 
@@ -299,6 +307,9 @@ public:
     words_[8]=p.requestedBytes()>=words_[7] ? p.requestedBytes()-words_[7] : 0;
     words_[9]=p.requestedBytes();words_[10]=window;words_[11]=p.available();words_[12]=p.footprint();
     words_[13]=p.pending();words_[14]=p.floor();words_[15]=p.reason()|(p.nativeStatus()<<32);
+    // Keep all 20 words and the original low 32-bit HRESULT. The unused
+    // upper half carries the final refusal's optional private debt + 1.
+    words_[16]=uint64_t(p.encodedPrivateDebt())<<32;
   }
   void reclaim(uint64_t before,uint64_t released,uint64_t after,uint64_t before_ns,uint64_t after_ns) {
     uint64_t saved[20];std::memcpy(saved,words_,sizeof(saved));
@@ -307,7 +318,7 @@ public:
   }
   int32_t result(int32_t hr) noexcept {
     if(hr>=0 && words_[6]>>32==1) words_[0]=5;
-    words_[16]=uint32_t(hr);reported_=true;emit();return hr;
+    words_[16]=(words_[16]&~uint64_t(UINT32_MAX))|uint32_t(hr);reported_=true;emit();return hr;
   }
   ~ResourceRequestEvidence(){if(!reported_){words_[0]=9;words_[16]=UINT32_MAX;emit();}}
 };

@@ -79,7 +79,9 @@ struct md_churn_counters {
              ordinary_held, reservation_held, reservation_plans, reservation_selected,
              reservation_maps, reservation_bytes, reservation_full, reservation_partial,
              reservation_reuses, reservation_reuse_bytes, reservation_view_denied,
-             reservation_lane_denied, reservation_physical_denied, private_attempts, private_denied, private_grants, private_map_failures;
+             reservation_lane_denied, reservation_physical_denied,
+             sparse_maps, sparse_retired_bytes, sparse_failures, sparse_restores, sparse_restored_bytes,
+             private_attempts, private_denied, private_grants, private_map_failures;
 };
 static struct md_churn_counters md_churn_stats;
 #define MD_CHURN_ADD(field,n) __atomic_add_fetch(&md_churn_stats.field,(uint64_t)(n),__ATOMIC_RELAXED)
@@ -571,11 +573,10 @@ static void md_churn_replaced(uintptr_t base, uint64_t bytes, uint64_t now)
  * attempting its native operation; failed/partial/alias paths cannot inherit it.
  * Only complete host pages from a successful fresh anonymous replacement may
  * subsequently become ready. All callers hold virtual_mutex. */
-static inline void md_churn_zero_begin(uintptr_t base, uint64_t bytes, uint64_t generation)
+static inline void md_churn_zero_invalidate(uintptr_t base, uint64_t bytes, uint64_t generation)
 {
     unsigned i, p;
     if (!bytes || base > UINTPTR_MAX - bytes) return;
-    md_churn_private_rearm_range(base,bytes,generation);
     for (i = 0; i < MD_CHURN_VIEWS; ++i) {
         struct md_churn_view *v = &md_churn_views[i];
         if (!v->bytes || !v->charged || v->generation != generation ||
@@ -588,6 +589,13 @@ static inline void md_churn_zero_begin(uintptr_t base, uint64_t bytes, uint64_t 
     }
 }
 
+/* MEM_RESET may drop the charge on either edge. A guest MEM_DECOMMIT
+ * instead clears its partial pages in place and rearms the interior only. */
+static inline void md_churn_zero_begin(uintptr_t base, uint64_t bytes, uint64_t generation)
+{
+    md_churn_zero_invalidate(base,bytes,generation);
+    md_churn_private_rearm_range(base,bytes,generation);
+}
 static inline void md_churn_zero_replaced(uintptr_t owner, uint64_t lease, uint64_t generation,
                                     uintptr_t base, uint64_t bytes)
 {

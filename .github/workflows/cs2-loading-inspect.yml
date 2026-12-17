@@ -56,6 +56,8 @@ jobs:
           python3 tests/host/check-cs2-adaptive-backing.py
           python3 tests/host/check-private-commit-code.py
           python3 tests/host/check-private-commit-budget.py
+          python3 tests/host/check-private-debt-replay.py
+          python3 tests/host/check-private-decommit.py
           python3 tests/host/check-cs2-private-receipts.py --sanitizers
           python3 tests/host/check-cs2-large-coverage.py --sanitizers
           python3 tests/host/check-cs2-large-coverage.py --successive --sanitizers --variants installed,candidate

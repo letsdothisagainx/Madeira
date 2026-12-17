@@ -48,6 +48,17 @@ func verify(_ ok:@autoclosure ()->Bool,_ file:StaticString=#file,_ line:Int=#lin
   let finalRows=try tail.split(separator:10).map{try JSONSerialization.jsonObject(with:Data($0)) as! [String:Any]}
   try verify(finalRows.count==3 && (finalRows[0]["duplicatesSuppressed"] as? Int)==1 && finalRows[1]["event"] as? String=="resource-request-counters")
   try verify(finalRows[2]["owner"] as? String=="0x1" && finalRows[2]["lease"] as? String=="2" && tail.count<=256<<10)
+  try verify(finalRows[2]["privateDebtBytes"] is NSNull && finalRows[2]["effectiveAvailableBytes"] is NSNull)
+  failed[20]=253806704;failed[22]=65536;failed[24]=(3<<32)|5;failed[25]=(43991041<<32)|0x8007000e
+  let debtTail=RunEvidenceSchema.graphicsExport(failed,count:1,stats:finalStats,runID:"test",begin:10,end:20)
+  let debtRow=try JSONSerialization.jsonObject(with:Data(debtTail.split(separator:10)[1])) as! [String:Any]
+  try verify(debtRow["privateDebtBytes"] as? UInt64 == 43991040 && debtRow["effectiveAvailableBytes"] as? UInt64 == 209750128)
+  try verify(debtRow["budgetReason"] as? UInt64 == 5 && debtRow["HRESULT"] as? String=="0x8007000e")
+  failed[20]=1
+  try verify(RunEvidenceSchema.native(failed)!.1["effectiveAvailableBytes"] as? UInt64 == 0)
+  failed[25]=(1<<32)|0x8007000e;failed[24]=(3<<32)|1
+  try verify(RunEvidenceSchema.native(failed)!.1["privateDebtBytes"] as? UInt64 == 0)
+  try verify(RunEvidenceSchema.native(failed)!.1["effectiveAvailableBytes"] as? UInt64 == 0)
   let exportBusyTail=RunEvidenceSchema.graphicsExport([],count:0,stats:[UInt64](repeating:0,count:9),runID:"test",begin:10,end:20)
   let busyRow=try JSONSerialization.jsonObject(with:Data(exportBusyTail.dropLast())) as! [String:Any]
   try verify(busyRow["status"] as? String=="try-lock-busy" && busyRow["nativeRequestsObserved"] is NSNull)

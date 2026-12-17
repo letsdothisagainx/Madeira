@@ -9460,8 +9460,10 @@ static struct list builtin_modules = LIST_INIT( builtin_modules );
 static uint64_t ios_ev_vm_generation, ios_ev_allocation_id, ios_ev_extent_id;
 #include "cs2_churn_backing.h"
 static uint64_t ios_swap_now_ns(void);
-static void ios_churn_unmap_note(void *base, size_t size)
+static void ios_swap_release_range( void *base, size_t size, int copy_back );   /* ml1077 fwd-decls */
+static void ios_churn_unmap_note(void *base, size_t size, int release_extents)
 {
+    if (release_extents) ios_swap_release_range(base,size,0);
     if (MD_CHURN_GET(active))
         md_churn_unmapped((uintptr_t)base,size,ios_swap_now_ns());
 }
@@ -9473,6 +9475,7 @@ struct file_view
     size_t        size;          /* size in bytes */
     unsigned int  protect;       /* protection for all pages at allocation time and SEC_* flags */
     uint64_t ios_evidence_id, ios_evidence_owner;
+    uint64_t ios_private_generation, ios_private_lease;
     unsigned int  ios_flags;     /* IOS_VIEW_* */
     void         *ios_fex_owner; /* native FEX data only; never guest/image/JIT aliases */
     unsigned long long ios_fex_lease;
@@ -9489,6 +9492,7 @@ struct file_view
 #define VPROT_GUARD      0x10
 #define VPROT_COMMITTED  0x20
 #define VPROT_WRITEWATCH 0x40
+#define VPROT_PRIVATE_ZERO 0x80 /* internal only, not a Windows access right */
 /* per-mapping protection flags */
 #define VPROT_ARM64EC          0x0100  /* view may contain ARM64EC code */
 #define VPROT_SYSTEM           0x0200  /* system view (underlying mmap not under our control) */
@@ -14927,7 +14931,6 @@ static inline UINT64 maskbits( size_t idx )
  *           set_arm64ec_range
  */
 static BOOL set_vprot( struct file_view *view, void *base, size_t size, BYTE vprot );  /* fwd-decl */
-static void ios_swap_release_range( void *base, size_t size, int copy_back );   /* ml1077 fwd-decls */
 static int ios_swap_overlaps( const void *base, size_t size );
 static void ios_swap_init( void );
 static int ios_swap_eligible( const void *base, size_t size, unsigned int vprot, struct file_view *view );
@@ -16384,7 +16387,7 @@ static void remove_reserved_area( void *addr, size_t size )
  * Unmap an area, or simply replace it by an empty mapping if it is
  * in a reserved area. virtual_mutex must be held by caller.
  */
-static void unmap_area( void *start, size_t size )
+static void unmap_area_impl( void *start, size_t size, int release_extents )
 {
     struct reserved_area *area;
     void *end;
@@ -16410,22 +16413,27 @@ static void unmap_area( void *start, size_t size )
         {
             ios_pool_va_warn( "munmap", start, (char *)area_start - (char *)start );
             if (!munmap( start, (char *)area_start - (char *)start ))
-                ios_churn_unmap_note(start,(char *)area_start - (char *)start);
+                ios_churn_unmap_note(start,(char *)area_start - (char *)start,release_extents);
             start = area_start;
         }
         if (area_end >= end)
         {
             if (anon_mmap_fixed( start, (char *)end - (char *)start, PROT_NONE, MAP_NORESERVE ) != MAP_FAILED)
-                ios_churn_unmap_note(start,(char *)end - (char *)start);
+                ios_churn_unmap_note(start,(char *)end - (char *)start,release_extents);
             return;
         }
         if (anon_mmap_fixed( start, (char *)area_end - (char *)start, PROT_NONE, MAP_NORESERVE ) != MAP_FAILED)
-            ios_churn_unmap_note(start,(char *)area_end - (char *)start);
+            ios_churn_unmap_note(start,(char *)area_end - (char *)start,release_extents);
         start = area_end;
     }
     ios_pool_va_warn( "munmap", start, (char *)end - (char *)start );
     if (!munmap( start, (char *)end - (char *)start ))
-        ios_churn_unmap_note(start,(char *)end - (char *)start);
+        ios_churn_unmap_note(start,(char *)end - (char *)start,release_extents);
+}
+
+static void unmap_area( void *start, size_t size )
+{
+    unmap_area_impl(start,size,0);
 }
 
 
@@ -16919,6 +16927,7 @@ static NTSTATUS create_view( struct file_view **view_ret, void *base, size_t siz
     view->ios_evidence_owner = (uintptr_t)ios_jit_current_peb();
     __atomic_add_fetch(&ios_ev_vm_generation,1,__ATOMIC_RELEASE);
     view->ios_flags = 0;
+    view->ios_private_generation = view->ios_private_lease = 0;
     view->ios_fex_owner = NULL;
     view->ios_fex_lease = 0;
     view->ios_cef_owner = NULL;
@@ -23638,7 +23647,9 @@ static SIZE_T get_committed_size( struct file_view *view, void *base, size_t max
     }
     else size = min( view->size - offset, max_size );
 
-    return get_vprot_range_size( base, size, vprot_mask, vprot );
+    size = get_vprot_range_size( base, size, vprot_mask & ~VPROT_PRIVATE_ZERO, vprot );
+    *vprot &= ~VPROT_PRIVATE_ZERO;
+    return size;
 }
 
 
@@ -24317,7 +24328,9 @@ static int ios_swap_map( void *base, size_t size, int unix_prot )
         static int said;
         ++ios_swap_map_failures;
         if (said++ < 8) dprintf( 2, "[swap] ml1077 mmap MAP_SHARED %p+0x%zx failed errno=%d (range stays anonymous)\n", hs, len, errno );
-        ios_swap_give( off, len );
+        /* A failed mmap never exposed this fresh offset. Like the failed
+         * reservation replacement, it needs no punch or queue entry. */
+        ios_swap_free_add( off, len );
         return IOS_SW_MAPFAIL;
     }
     md_churn_replaced((uintptr_t)hs,len,ios_swap_now_ns());
@@ -24709,6 +24722,10 @@ void ios_swap_stats_line( void )
         (unsigned long long)(madeira_private_commit_unmaterialized?madeira_private_commit_unmaterialized():0),
         (unsigned long long)MD_CHURN_GET(private_attempts),(unsigned long long)MD_CHURN_GET(private_grants),
         (unsigned long long)MD_CHURN_GET(private_denied),(unsigned long long)MD_CHURN_GET(private_map_failures));
+    dprintf(2,"[private-zero-v1] policy=sparse-decommit-v1 maps=%llu retired-bytes=%llu fallback=%llu recommits=%llu refreshed-bytes=%llu scope=logical-receipts\n",
+        (unsigned long long)MD_CHURN_GET(sparse_maps),(unsigned long long)MD_CHURN_GET(sparse_retired_bytes),
+        (unsigned long long)MD_CHURN_GET(sparse_failures),(unsigned long long)MD_CHURN_GET(sparse_restores),
+        (unsigned long long)MD_CHURN_GET(sparse_restored_bytes));
     dprintf(2,"[swap-large-v1] policy=reservation-fair-suffix-v1 ordinary-cap=%llu view-cap=%llu large-cap=%llu request-cap=%llu ordinary-held=%llu reservation-held=%llu plans=%llu selected=%llu maps=%llu bytes=%llu full=%llu partial=%llu reuses=%llu reuse-bytes=%llu view-denied=%llu lane-denied=%llu physical-denied=%llu denials-scope=decision-probes scope=logical-commitments physical-freed=unmeasured\n",
         (unsigned long long)MD_CHURN_ORDINARY_CAP,(unsigned long long)MD_CHURN_RESERVATION_CAP,
         (unsigned long long)MD_CHURN_LARGE_CAP,(unsigned long long)MD_CHURN_REQUEST_CAP,
@@ -25609,6 +25626,207 @@ static int ios_swap_image_map( char *va, size_t len, uint64_t off )
     return 1;
 }
 /* swap-tier core end */
+
+/* private decommit begin */
+/* virtual_mutex covers all mappings and both ledgers. Never visit some
+ * previously decommitted VA because a later texture needs space. */
+#define IOS_PRIVATE_PARK_RUNS 32
+static int ios_private_split_room(char *base, size_t size)
+{
+    /* Removing a contiguous interval can split at most one disjoint extent. */
+    if (ios_swap_n < ARRAY_SIZE(ios_swap_ext)) return 1;
+    for (unsigned i=0;i<ios_swap_n;i++)
+        if (ios_swap_ext[i].va < base && base+size < ios_swap_ext[i].va+ios_swap_ext[i].len) return 0;
+    return 1;
+}
+
+/* Only called after successful anonymous replacement of THIS decommit's
+ * full host interior and detachment of any old mixed file extents. The guest
+ * protection bits still describe the pre-decommit state. Retain a small
+ * immediate-reuse window when the *whole* prospective debt fits one ordinary
+ * prefix. Beyond that, replace eligible runs with cheap RW sparse zeros.
+ * No graphics callback, payload inspection, copy or synchronous hole punch. */
+static size_t __attribute__((noinline)) ios_private_decommit_park(struct file_view *view, void *base, size_t size)
+{
+    extern int ios_native_current_process_identity(uintptr_t *,uint64_t *,unsigned *);
+    uintptr_t b=(uintptr_t)base, owner;
+    uint64_t lease;
+    unsigned pid, count=0;
+    size_t retired=0;
+    int saved=errno;
+    struct { uintptr_t base; size_t size; } runs[IOS_PRIVATE_PARK_RUNS];
+
+    if (!view || !size || b>UINTPTR_MAX-size || ((b|size)&host_page_mask) ||
+        (!view->ios_private_generation && !(MD_CHURN_GET(held) || MD_CHURN_GET(adaptive_held))) ||
+        !md_churn_private_receipts() ||
+        ios_swap_fd<0 || !ios_swap_v2 || !ios_swap_wide || ios_swap_broad ||
+        host_page_size!=MD_CHURN_PAGE || page_size!=4096 || !view->ios_evidence_id ||
+        (view->ios_flags&IOS_VIEW_QUARANTINED) || view->ios_fex_owner || view->ios_cef_owner ||
+        b<(uintptr_t)view->base || size>view->size || b-(uintptr_t)view->base>view->size-size ||
+        !is_view_valloc(view) || (view->protect & (SEC_FILE|SEC_IMAGE|SEC_RESERVE|VPROT_SYSTEM|VPROT_ARM64EC|
+            VPROT_WRITEWATCH|VPROT_EXEC|VPROT_GUARD|VPROT_WRITECOPY|VPROT_PLACEHOLDER|VPROT_FREE_PLACEHOLDER)) ||
+        madeira_private_commit_reserved()!=MD_CHURN_GET(held)+MD_CHURN_GET(adaptive_held) ||
+        ios_alloc_ec_code || FORCE_EXEC_AT(base) || ios_swap_is_fexjit(b,size) ||
+        ios_jit_anon_alias_overlaps(base,size,NULL,NULL) ||
+        !ios_cs2_current_private_owner(view->ios_evidence_owner) ||
+        !ios_native_current_process_identity(&owner,&lease,&pid) || !owner || !lease || owner!=view->ios_evidence_owner)
+        return 0;
+
+    /* A partial recommit consumed the marker for some guest siblings.
+     * A subsequent full decommit replaced all four with writable zero
+     * pages again. Restore that obligation only within this new operation,
+     * including when no private receipts remain. No old VA is revisited. */
+    if (view->ios_private_generation)
+    {
+        if (view->ios_private_generation!=view->ios_evidence_id || view->ios_private_lease!=lease) return 0;
+        for (uintptr_t at=b;at<b+size;at+=host_page_size)
+        {
+            unsigned marks=0,flags=0;
+            for (size_t off=0;off<host_page_size;off+=page_size)
+            {
+                unsigned prot=get_page_vprot((void *)(at+off));
+                marks+=!!(prot&VPROT_PRIVATE_ZERO);
+                flags|=prot;
+            }
+            if (marks && marks<host_page_size/page_size &&
+                !(flags&(VPROT_EXEC|VPROT_GUARD|VPROT_WRITEWATCH|VPROT_WRITECOPY)))
+                set_page_vprot_bits((void *)at,host_page_size,VPROT_PRIVATE_ZERO,VPROT_COMMITTED);
+        }
+    }
+    if (madeira_private_commit_unmaterialized()<=MD_CHURN_ADAPTIVE_PREFIX) return 0;
+    /* The native ledger admits disjoint pages. Check every overlapping
+     * active bit before mutating rows. Do not infer ownership from VA, a
+     * historical zero receipt, or the enclosing range of a split row. */
+    for (unsigned i=0;i<MD_CHURN_VIEWS;i++)
+    {
+        const struct md_churn_view *v=&md_churn_views[i];
+        if (!v->charged || v->base>=b+size || v->base+v->bytes<=b) continue;
+        uintptr_t start=v->base>b?v->base:b, end=v->base+v->bytes<b+size?v->base+v->bytes:b+size;
+        for (uintptr_t at=start;at<end;at+=MD_CHURN_PAGE)
+        {
+            unsigned page=(at-v->base)/MD_CHURN_PAGE;
+            uint64_t bit=UINT64_C(1)<<(page%64);
+            if (!(v->pages[page/64]&bit)) continue;
+            if (!v->private_token || v->owner!=owner || v->lease!=lease || v->generation!=view->ios_evidence_id)
+                return 0;
+            if (!(v->zero_ready[page/64]&bit)) continue;
+            unsigned off;
+            for (off=0;off<MD_CHURN_PAGE;off+=page_size)
+            {
+                unsigned prot=get_page_vprot((void *)(at+off));
+                if ((prot & (VPROT_COMMITTED|VPROT_WRITE|VPROT_EXEC|VPROT_GUARD|VPROT_WRITEWATCH|VPROT_WRITECOPY))
+                    != (VPROT_COMMITTED|VPROT_WRITE)) break;
+            }
+            if (off!=MD_CHURN_PAGE) continue;
+            if (count && runs[count-1].base+runs[count-1].size==at) runs[count-1].size+=MD_CHURN_PAGE;
+            else if (count<IOS_PRIVATE_PARK_RUNS)
+            {
+                runs[count].base=at; runs[count++].size=MD_CHURN_PAGE;
+            }
+        }
+    }
+    if (!count || !ios_swap_punch_room(count)) { errno=saved; return 0; }
+    for (unsigned i=0;i<count;i++)
+    {
+        size_t len=runs[i].size;
+        uint64_t before=madeira_private_commit_reserved();
+        /* This is a zero replacement, not a new allocation. Fragments
+         * below the ordinary fresh backing minimum still have receipts. */
+        if (ios_swap_map((void *)runs[i].base,len,PROT_READ|PROT_WRITE)!=IOS_SW_BACKED)
+        {
+            MD_CHURN_ADD(sparse_failures,1);
+            continue;  /* existing anonymous zero + full debt remain valid */
+        }
+        view->ios_private_generation=view->ios_evidence_id;
+        view->ios_private_lease=lease;
+        set_page_vprot_bits((void *)runs[i].base,len,VPROT_PRIVATE_ZERO,VPROT_COMMITTED);
+        MD_CHURN_ADD(sparse_maps,1);
+        /* Only a confirmed native retirement counts. This is logical
+         * receipt capacity, not an estimate of physical savings. */
+        if (before>=len && madeira_private_commit_reserved()==before-len)
+            MD_CHURN_ADD(sparse_retired_bytes,len);
+        retired+=len;
+    }
+    errno=saved;
+    return retired;
+}
+
+/* A parked page is writable for compatibility. Its zero obligation follows
+ * the guest metadata until a real commit replaces the protection byte, even
+ * across a second decommit, a split, or an unsuccessful refresh. Never use
+ * the bit as permission to touch anything outside THIS commit request. */
+static NTSTATUS __attribute__((noinline)) ios_private_recommit(struct file_view *view, void *base, size_t size, ULONG protect)
+{
+    extern int ios_native_current_process_identity(uintptr_t *,uint64_t *,unsigned *);
+    uintptr_t b=(uintptr_t)base, owner=0;
+    uint64_t lease=0;
+    unsigned pid;
+    int saved=errno;
+    if (!view->ios_private_generation || !size) return STATUS_SUCCESS;
+    unsigned requested;
+    NTSTATUS status=get_vprot_flags(protect,&requested,0);
+    if (status) return status;
+    if (requested & VPROT_WRITECOPY) return STATUS_INVALID_PAGE_PROTECTION;
+    if (b>UINTPTR_MAX-size || b+size>UINTPTR_MAX-host_page_mask || b<(uintptr_t)view->base ||
+        size>view->size || b-(uintptr_t)view->base>view->size-size) return STATUS_NO_MEMORY;
+    for (uintptr_t p=b;p<b+size;)
+    {
+        if (!(get_page_vprot((void *)p)&VPROT_PRIVATE_ZERO)) { p+=page_size; continue; }
+        if (!owner && (!ios_native_current_process_identity(&owner,&lease,&pid) ||
+            !owner || owner!=view->ios_evidence_owner || lease!=view->ios_private_lease ||
+            view->ios_evidence_id!=view->ios_private_generation || (view->ios_flags&IOS_VIEW_QUARANTINED) ||
+            ios_swap_is_fexjit(b,size) || ios_jit_anon_alias_overlaps(base,size,NULL,NULL)))
+            return STATUS_NO_MEMORY;
+        uintptr_t start=p&~(uintptr_t)host_page_mask, end=start+host_page_size;
+        unsigned flags=0, marked=0;
+        for (uintptr_t at=start;at<end;at+=page_size)
+        {
+            unsigned prot=get_page_vprot((void *)at);
+            flags|=prot;
+            marked+=!!(prot&VPROT_PRIVATE_ZERO);
+        }
+        if (flags&(VPROT_EXEC|VPROT_WRITECOPY|VPROT_GUARD|VPROT_WRITEWATCH)) return STATUS_NO_MEMORY;
+        if (marked!=host_page_size/page_size)
+        {
+            /* A previous subpage commit already detached this host page.
+             * Preserve its live siblings. Only zero the requested, still
+             * decommitted anonymous guest page, never touch the file pager. */
+            if ((get_page_vprot((void *)p)&VPROT_COMMITTED) ||
+                ios_swap_overlaps((void *)start,host_page_size) ||
+                ((flags&VPROT_COMMITTED) && !(get_unix_prot(flags)&PROT_WRITE))) return STATUS_NO_MEMORY;
+            memset((void *)p,0,page_size);
+            p+=page_size;
+            continue;
+        }
+        if (flags&VPROT_COMMITTED) return STATUS_NO_MEMORY;
+        /* At most the first and last hosts can straddle this commit. A
+         * whole host replacement requires all four guest pages dead. */
+        while (end<b+size)
+        {
+            size_t i;
+            for (i=0;i<host_page_size;i+=page_size)
+                if ((get_page_vprot((void *)(end+i))&(VPROT_PRIVATE_ZERO|VPROT_COMMITTED|
+                    VPROT_EXEC|VPROT_GUARD|VPROT_WRITECOPY|VPROT_WRITEWATCH))!=VPROT_PRIVATE_ZERO) break;
+            if (i<host_page_size) break;
+            end+=host_page_size;
+        }
+        size_t len=end-start;
+        if (start<(uintptr_t)view->base || len>view->size || start-(uintptr_t)view->base>view->size-len ||
+            !ios_private_split_room((char *)start,len)) return STATUS_NO_MEMORY;
+        /* Remove the temporary extent before the fresh commit planner
+         * excludes it as already present. The ordinary admission, physical
+         * snapshot and backing decisions run again on the requested range. */
+        if (anon_mmap_fixed((void *)start,len,PROT_READ|PROT_WRITE,0)!=(void *)start) return STATUS_NO_MEMORY;
+        ios_swap_release_range((void *)start,len,0);
+        MD_CHURN_ADD(sparse_restores,1);
+        MD_CHURN_ADD(sparse_restored_bytes,len);
+        p=end;
+    }
+    errno=saved;
+    return STATUS_SUCCESS;
+}
+/* private decommit end */
+
 static unsigned long long ios_swap_footprint_mb( void )
 {
     task_vm_info_data_t vmi;
@@ -25750,16 +25968,13 @@ static NTSTATUS decommit_pages_evidence_impl( struct file_view *view, char *base
     struct timeval dc_t0, dc_t1, dc_t2, dc_t3;
     int dc_sampled = 0;
 
-    if (!size)
-    {
-        size = view->size;
-        host_end = host_start + view->size;
-    }
-    else host_end = ROUND_ADDR( base + size, host_page_mask );
+    if (!size) size = view->size;
+    host_end = ROUND_ADDR( base + size, host_page_mask );
 
     /* Invalidate before every decommit attempt, including non-remap branches.
      * A failed replacement must never reuse an earlier successful receipt. */
-    if (MD_CHURN_GET(held) || MD_CHURN_GET(adaptive_held)) md_churn_zero_begin((uintptr_t)base,size,view->ios_evidence_id);
+    if (MD_CHURN_GET(held) || MD_CHURN_GET(adaptive_held))
+        md_churn_zero_invalidate((uintptr_t)base,size,view->ios_evidence_id);
 
     /* ml610 [dc-census] BEFORE sample. Large ranges only (the 16MB callret
      * stacks and the LookupCache clears — the small-decommit flood would drown
@@ -25839,11 +26054,23 @@ static NTSTATUS decommit_pages_evidence_impl( struct file_view *view, char *base
                 dc_branch = "swap-hole";   /* no read-back: no file-page touches under the lock (ml1081) */
             else
             {
-                ios_swap_release_range( host_start, host_end - host_start, 0 );   /* ml1077 */
-                ios_churn_decommit_zero( view, host_start, host_end - host_start );
-                dc_branch = "mmap-over";
-                dc_verify = host_start;
-                dc_vsize  = host_end - host_start;
+                size_t interior = host_end - host_start;
+                /* Only this branch can remove an anonymous page's physical
+                 * charge. Sub-page memset and alias handling never do so.
+                 * Do not recycle old file offsets until native success. */
+                if (!ios_private_split_room(host_start,interior)) return STATUS_NO_MEMORY;
+                if (MD_CHURN_GET(held) || MD_CHURN_GET(adaptive_held))
+                    md_churn_private_rearm_range((uintptr_t)host_start,interior,view->ios_evidence_id);
+                if (ios_churn_decommit_zero(view,host_start,interior) != host_start) return STATUS_NO_MEMORY;
+                ios_swap_release_range( host_start, interior, 0 );
+                if (ios_private_decommit_park(view,host_start,interior))
+                    dc_branch = "sparse-private-zero";  /* no file-page probes */
+                else
+                {
+                    dc_branch = "mmap-over";
+                    dc_verify = host_start;
+                    dc_vsize  = interior;
+                }
             }
             /* Zero the guest sub-ranges on partial host pages the mmap-over
              * couldn't cover — FEX relies on decommit-as-bzero, and stale
@@ -25930,7 +26157,8 @@ static NTSTATUS decommit_pages_evidence_impl( struct file_view *view, char *base
                                  b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7] );
                     }
                 }
-                else if (!strcmp( dc_branch, "swap-hole" ) || !strcmp(dc_branch,"churn-anonymous-zero"))
+                else if (!strcmp( dc_branch, "swap-hole" ) || !strcmp(dc_branch,"churn-anonymous-zero") ||
+                         !strcmp(dc_branch,"sparse-private-zero"))
                 {
                     /* ml1258: a punched hole reads as zero; it is not read back only
                      * because that would fault file pages in under the lock. Rate-
@@ -26021,6 +26249,13 @@ static NTSTATUS remove_pages_from_view( struct file_view *view, char *base, size
         new_view->base    = base + size;
         new_view->size    = (char *)view->base + view->size - (char *)new_view->base;
         new_view->protect = view->protect;
+        /* A split keeps the original allocation and receipt identity. */
+        new_view->ios_evidence_id = view->ios_evidence_id;
+        new_view->ios_evidence_owner = view->ios_evidence_owner;
+        new_view->ios_private_generation = view->ios_private_generation;
+        new_view->ios_private_lease = view->ios_private_lease;
+        new_view->ios_cef_owner = view->ios_cef_owner;
+        new_view->ios_cef_lease = view->ios_cef_lease;
         new_view->ios_flags = view->ios_flags;
         new_view->ios_fex_owner = view->ios_fex_owner;
         new_view->ios_fex_lease = view->ios_fex_lease;
@@ -26125,12 +26360,17 @@ static NTSTATUS free_pages( struct file_view *view, char *base, size_t size )
         }
     }
 
+    if (view->ios_private_generation && host_base<host_end &&
+        !ios_private_split_room(host_base,ROUND_SIZE(0,host_end-host_base,host_page_mask))) return STATUS_NO_MEMORY;
     status = remove_pages_from_view( view, base, size );
     if (!status)
     {
         set_page_vprot( base, size, 0 );
         if (view->protect & VPROT_ARM64EC) clear_arm64ec_range( base, size );
-        if (host_base < host_end) unmap_area( host_base, host_end - host_base );
+        /* Unlike delete_view there was no prior file release. In a view
+         * with sparse decommits, retire the exact native segments only on
+         * successful removal. Both surviving views keep their identity. */
+        if (host_base < host_end) unmap_area_impl( host_base, host_end - host_base, !!view->ios_private_generation );
     }
     return status;
 }
@@ -32274,6 +32514,7 @@ static NTSTATUS allocate_virtual_memory( void **ret, SIZE_T *size_ptr, ULONG typ
         if (!(view = find_view( base, size ))) status = STATUS_NOT_MAPPED_VIEW;
         else if (view->protect & SEC_FILE) status = STATUS_ALREADY_COMMITTED;
         else if (view->protect & VPROT_FREE_PLACEHOLDER) status = STATUS_CONFLICTING_ADDRESSES;
+        else if ((status = ios_private_recommit( view, base, size, protect ))) { /* do not publish stale bytes */ }
         else status = ios_commit_existing_view( view, base, size, protect );
         if (!status && view && (view->protect & SEC_RESERVE))
         {
