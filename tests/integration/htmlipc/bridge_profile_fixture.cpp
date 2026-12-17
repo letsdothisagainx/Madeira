@@ -146,7 +146,11 @@ static void check_original(const si::Profile &p,const Image &image){
     for(unsigned i=0;i<7;i++)CHECK(r64(image.base+p.stream_vtable_rva+i*8)==reinterpret_cast<U64>(image.base)+p.original_rvas[i]);
 }
 static void exercise(std::vector<U8> bytes,const char *label){
-    auto selected=si::profile_for_file(bytes.data(),bytes.size());CHECK(selected);Context c;Image image(bytes,selected);c.image=&image;
+    auto selected=si::profile_for_file(bytes.data(),bytes.size());CHECK(selected);
+#ifdef MADEIRA_EXPECTED_CONTROLLER_SLOTS
+    CHECK(selected->controller_slots==MADEIRA_EXPECTED_CONTROLLER_SLOTS);
+#endif
+    Context c;Image image(bytes,selected);c.image=&image;
     si::Installer s{};CHECK(si::arm(&s,config(bytes,c),api(c)).error==si::Error::None&&s.profile==selected);
     auto installed=install(s,image);
     if(installed.error!=si::Error::None)std::fprintf(stderr,
@@ -162,6 +166,12 @@ static void exercise(std::vector<U8> bytes,const char *label){
     U8 *controller=image.base+selected->controller_object_rva;U64 vptr=r64(controller);
     w64(controller,vptr+8);CHECK(!si::validate_live_controller(&s,controller));
     w64(controller,vptr);CHECK(si::validate_live_controller(&s,controller));
+    // Validate every slot, including entries beyond the previous 42-slot ABI.
+    for(U32 i=0;i<selected->controller_slots;i++){
+        U32 slot=selected->controller_vtable_rva+i*8;
+        image.flip(slot);CHECK(!si::validate_live_controller(&s,controller));
+        image.flip(slot);CHECK(si::validate_live_controller(&s,controller));
+    }
     image.unchanged_text(bytes);
     CHECK(install(s,image).error==si::Error::AlreadyInstalled);
     si::note_unloaded(&s,image.base);image.alive=false;
@@ -202,10 +212,11 @@ int main(int argc,char **argv){
     CHECK(sysconf(_SC_PAGESIZE)==4096);
 #ifdef MADEIRA_REJECT_PROVIDED_PROFILE
     CHECK(argc==2);auto provided=read_file(argv[1]);Context c;si::Installer attempt{};
-    CHECK(si::profile_for_size(provided.size()));
+    CHECK((si::profile_for_size(provided.size())!=nullptr)==bool(MADEIRA_EXPECT_BASELINE_SIZE));
+    CHECK(!si::profile_for_file(provided.data(),provided.size()));
     CHECK(si::arm(&attempt,config(provided,c),api(c)).error==si::Error::PinMismatch);
     CHECK(!c.protects);
-    std::puts("PASS baseline production installer: supplied same-size core reproduces PinMismatch before mapped-image protection changes");
+    std::puts("PASS baseline production installer: supplied core reproduces PinMismatch before mapped-image protection changes");
 #elif defined(MADEIRA_BASELINE_PROFILE)
     CHECK(argc==3);auto old=read_file(argv[1]),updated=read_file(argv[2]);
     Context c;si::Installer old_s{},updated_s{};

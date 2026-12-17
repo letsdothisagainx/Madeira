@@ -1,0 +1,326 @@
+{
+  "format": 1,
+  "scope": "Static review of untouched AMD64 components. No Steam code executed. Runtime readiness and phone launch remain separate gates.",
+  "review_run": "https://github.com/letsdothisagainx/Madeira/actions/runs/49977260097/job/154049608125",
+  "manifest": {
+    "bytes": 7379,
+    "file": "steam_client_win64",
+    "packages": {
+      "bins_cef_win64": [
+        "bins_cef_win64.zip.67ef44d7e1117f473ea0eaf2c57c60d6007653ca",
+        148409163,
+        "465204bf5423d29446f27970de5b52588662e781a6c8581c3fd3b5a684695ae6"
+      ],
+      "bins_webhelpers_win64": [
+        "bins_webhelpers_win64.zip.e18b7fed582825338c32e2190c0475a720da394a",
+        4383696,
+        "2fd9e7dba2b163af69da00078db7f6adc7428341d226fa76744b3f627b14fca6"
+      ],
+      "bins_win64": [
+        "bins_win64.zip.009b118bc8feb16182146cd57a9e9cc442e9a98d",
+        72768052,
+        "3ccb9d8d40061193c1ea63506a30b1c1a60938d4ea7a4887f079771c0f51a934"
+      ]
+    },
+    "sha256": "07605fec0ed4b14e3403406270b94b006229c03a6c9b603b25fd588be0f38192",
+    "source": "https://client-update.akamai.steamstatic.com/",
+    "version": "1797451042"
+  },
+  "components": {
+    "bin/chromehtml.dll": {
+      "bytes": 1681560,
+      "machine": "8664",
+      "pointer_bits": 64,
+      "sha256": "48e1c6a1e8e5384186a8c8e43e1b3149cb5a82995425e8caca20a2aff316fb4e",
+      "timestamp": "0x6b22bf07",
+      "preferred_base": "0x180000000",
+      "size_of_image": "0x1a0000"
+    },
+    "bin/cef/cef.win64/steamwebhelper.exe": {
+      "bytes": 10010264,
+      "machine": "8664",
+      "pointer_bits": 64,
+      "sha256": "2167f2657820c9984fdeb9009ffa9573aed6ad6c5f718c45019623bb34e3ba08",
+      "timestamp": "0x6b22bf1d",
+      "preferred_base": "0x140000000",
+      "size_of_image": "0x9af000"
+    }
+  },
+  "authenticode": {
+    "signer": "Valve Corp.",
+    "digest_sha256": "f9551e01d639bf156c1d29a5f82cc8c306bd3fd389e8acb27a5bcce8b0a3f548",
+    "timestamp": "2026-12-16T16:40:41Z",
+    "verification": "Independent osslsigncode check of the extracted core. Revalidate the original PE using system trust roots."
+  },
+  "profiles": {
+    "old": {
+      "file_sha256": "37f5ddbe874362d729b7cd33504943a9d649d845525afae4bcc2af36ab971f4b",
+      "controller_slots": 42,
+      "controller_table": "0x123688",
+      "controller_object": "0x1806b0",
+      "stream_table": "0x132340",
+      "stream_entries": [
+        "0x58bf0",
+        "0x59100",
+        "0x590e0",
+        "0x593f0",
+        "0x58fa0",
+        "0x58e60",
+        "0x58dc0"
+      ],
+      "factory": "0xf9660",
+      "init": "0xe3f0",
+      "handshake": "0x7420",
+      "publish": "0x8a90",
+      "publish_shape_sha256": "b317eccfb7974c9eaa971249a064b70e2541b60c05bb53de80db6f921c3a89d2",
+      "layout_sha256": "f75f54c462817c78b6714a1f11834cdd39db422e0e184a3e00366f203c523870",
+      "native_profile_sha256": "0479dc8f381e4e4032a1f5eb317f96cf7488b6a476e252ccc72158e9e1a5dfe3"
+    },
+    "current": {
+      "file_sha256": "48e1c6a1e8e5384186a8c8e43e1b3149cb5a82995425e8caca20a2aff316fb4e",
+      "controller_slots": 48,
+      "controller_table": "0x125978",
+      "controller_object": "0x183840",
+      "stream_table": "0x134960",
+      "stream_entries": [
+        "0x5a520",
+        "0x5aa30",
+        "0x5aa10",
+        "0x5ad20",
+        "0x5a8d0",
+        "0x5a790",
+        "0x5a6f0"
+      ],
+      "factory": "0xfb860",
+      "init": "0xe8c0",
+      "handshake": "0x74c0",
+      "publish": "0x8bf0",
+      "publish_shape_sha256": "b317eccfb7974c9eaa971249a064b70e2541b60c05bb53de80db6f921c3a89d2",
+      "layout_sha256": "edbd4ebd7b71b9dbc2bc458d081e3212a283ff1bdd9ff386d4020c382edb1418",
+      "native_profile_sha256": "0a9599d4b18cf6aa87f5db44ca465afee540f5520411b802afc435c6274e1041"
+    }
+  },
+  "wire": {
+    "old": {
+      "core": {
+        "receiver_first": 10,
+        "receiver_last": 159,
+        "receiver_count": 56,
+        "receiver_sha256": "5ba0c1fdee2388314764df43c5e90dd0cca2a4c8aa252f187d7589944e00f5ef",
+        "switch_table_sha256": "38e82569d2dad7e2cf197100b768602510ffa351803f86536259769eca837c73",
+        "untyped_cases_sha256": "961c559c9ac6e980ce32975ed21ea419405f6a7749c98e2cb62f68b2cd422e15",
+        "sender_count": 0,
+        "sender_sha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a"
+      },
+      "helper": {
+        "receiver_first": 1,
+        "receiver_last": 158,
+        "receiver_count": 85,
+        "receiver_sha256": "ec84b3560be7c0d42ea0c3558e07867fc900eca421eff500eab628b2eb2efaea",
+        "switch_table_sha256": "4af9920e2bc81deb610858400d1084b6623f2a24c63f5731c1b5e4cc21e728ca",
+        "untyped_cases_sha256": "8dd3f328bb45d39c9ca09768f5a6f75c7cc202332bb6b0771c77e0e995fa1d15",
+        "sender_count": 63,
+        "sender_sha256": "802b0de04d3d48ee8de478efc11de78e4aba7eabc310cdfea139e3b88f6bec29"
+      },
+      "typed_count": 148,
+      "typed_sha256": "68fe5c4e986fe08c31cba0d08a92f1ca2daffc2f0c407eb327b357c6cc112157",
+      "dedicated": {
+        "CMsgJSExecuteCallback": [
+          [
+            "0x15bdc0",
+            "0x15bddb"
+          ]
+        ],
+        "CMsgJSRaiseException": [
+          [
+            "0x15c060",
+            "0x15c07b"
+          ]
+        ],
+        "CMsgJSRegisterMethod": [
+          [
+            "0x145530",
+            "0x145553"
+          ],
+          [
+            "0x145530",
+            "0x145710"
+          ]
+        ],
+        "CMsgNeedsPaint": [
+          [
+            "0x119800",
+            "0x11984b",
+            "0x119907"
+          ],
+          [
+            "0x11a640",
+            "0x11b49b",
+            "0x11b572"
+          ]
+        ],
+        "CMsgSetSharedPaintBuffers": [
+          [
+            "0x11ba00",
+            "0x11ba36",
+            "0x11bbad"
+          ]
+        ],
+        "CMsgStartRequestResponse": [
+          [
+            "0x132a00",
+            "0x133d27",
+            "0x133d0e"
+          ]
+        ],
+        "CMsgSteamAuthNeeded": [
+          [
+            "0x1741c0",
+            "0x1741cd",
+            "0x17422a"
+          ]
+        ]
+      }
+    },
+    "current": {
+      "core": {
+        "receiver_first": 10,
+        "receiver_last": 161,
+        "receiver_count": 56,
+        "receiver_sha256": "f48dd4ec56778a5b5390a10eed7ee55ddd266f781a821920ca743c1c1e72d20a",
+        "switch_table_sha256": "7962a4da7eec18c1c074e7e5a2aecfc999da09e49aa7b2a5e5757cedf3c1a9af",
+        "untyped_cases_sha256": "147c7d9e74b26807157e141d95adf0ce542acef9929f1d4916fb8c33edd3b7e8",
+        "sender_count": 0,
+        "sender_sha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a"
+      },
+      "helper": {
+        "receiver_first": 1,
+        "receiver_last": 160,
+        "receiver_count": 88,
+        "receiver_sha256": "8e0d752034d2710da4d193652495dbeff532382e16815d8039494535e6eb8346",
+        "switch_table_sha256": "3e8d84ba936f5e8659535e85d1fb72d2d7217de2f9bdab196145c389789ac2ef",
+        "untyped_cases_sha256": "43a4b7735ad7280f297aa5fb3efadfed472f2c50db1c79a4189cb3c22ca3cd87",
+        "sender_count": 63,
+        "sender_sha256": "85e24331e58b3b613f8caa9b74e5d9a2904408a869d0feeab8a0c5d11fe23212"
+      },
+      "typed_count": 151,
+      "typed_sha256": "7b0ccca405290c6ec2482898bc7faef9efabfdad181af1ac4bd432669e02967d",
+      "dedicated": {
+        "CMsgJSExecuteCallback": [
+          [
+            "0x1ff1a0",
+            "0x1ff1bb"
+          ]
+        ],
+        "CMsgJSRaiseException": [
+          [
+            "0x1ff440",
+            "0x1ff45b"
+          ]
+        ],
+        "CMsgJSRegisterMethod": [
+          [
+            "0x1e8b00",
+            "0x1e8b23"
+          ],
+          [
+            "0x1e8b00",
+            "0x1e8ce0"
+          ]
+        ],
+        "CMsgNeedsPaint": [
+          [
+            "0x1b4d50",
+            "0x1b4d9b",
+            "0x1b4e57"
+          ],
+          [
+            "0x1b8240",
+            "0x1b8447",
+            "0x1b8531"
+          ]
+        ],
+        "CMsgSetSharedPaintBuffers": [
+          [
+            "0x1b85d0",
+            "0x1b860d",
+            "0x1b88d6"
+          ],
+          [
+            "0x1b85d0",
+            "0x1b876a",
+            "0x1b88d6"
+          ]
+        ],
+        "CMsgStartRequestResponse": [
+          [
+            "0x1d5e40",
+            "0x1d73b8",
+            "0x1d739f"
+          ]
+        ],
+        "CMsgSteamAuthNeeded": [
+          [
+            "0x21a590",
+            "0x21a59d",
+            "0x21a5fa"
+          ]
+        ]
+      }
+    },
+    "legacy_map_sha256": "d4fa35dda0a43ba1272798f0b91f39b9c6a67bbe2a224e29487c0c255c8cce2a",
+    "reviewed_untyped": {
+      "CMsgJSExecuteCallback": [
+        33,
+        33
+      ],
+      "CMsgJSRaiseException": [
+        35,
+        35
+      ],
+      "CMsgJSRegisterMethod": [
+        36,
+        36
+      ],
+      "CMsgNeedsPaint": [
+        117,
+        120
+      ],
+      "CMsgSetSharedPaintBuffers": [
+        132,
+        134
+      ],
+      "CMsgStartRequestResponse": [
+        139,
+        141
+      ],
+      "CMsgSteamAuthNeeded": [
+        141,
+        143
+      ]
+    }
+  },
+  "schema": {
+    "old": "bb01b68b484d7965f73a65f69c28db832ca5a9fdd49de07c8c55a988ad70b910",
+    "current": "13d347a77b1d36c5a13ce161d62c595c57e0cd2b7eebfa1baecfa7adaec81fcb",
+    "changed_fields_sha256": "9b385008fc149c565d89baa1050c79d5f881a994cf54106d5644aa5c6935df11"
+  },
+  "review": {
+    "baseline": "Original pinned core and companion helper. This is the static comparison pair, independent of the two later November pins.",
+    "entry": "Sole export CreateInterface and ChromeHTML_Controller_003 registration. Slot 4 remains Init. The contiguous executable pointer run increases from 42 to 48. Prior profiles must keep their own table sizes.",
+    "initialization": "Controller thread shifts from +0xa0 to +0xa8. Init conditionally calls the new simulated latency producer before the thread check. A new internal event at pair +0x160 follows pair publication.",
+    "bootstrap": "The +0x170 argument leads to the 8192-byte bootstrap with a 76-byte request and 72-byte reply. The pair constructor writes distinct pointers to controller +0x170 and +0x178. Neither observation establishes live readiness.",
+    "stream": "All seven stream methods retain normalized instruction shapes, local branch destinations and named targets. Callee and table addresses move. Full reviewed profiles pin their exact resolved references separately.",
+    "messages": "Core and helper agree on both descriptors. Removed CMsgNeedsSharedTexturePaint was unrouted. New standalone commands 66, 67 and 79 have no legacy destination. AdditionalRoute gains optional client_asset field 5 with a nested ClientAssetRoute. Shared paint buffers gain repeated texture_handles field 7 and optional adapter_luid field 9. Existing wire fields retain their numbers and types.",
+    "routing": "152 preserved legacy IDs and codec kinds. 145 routed commands have typed instruction witnesses. BrowserReady moves 90 to 93. SetSteamID moves 67 to 69. The seven [old, current] pairs in reviewed_untyped are not assigned by the typed extractor.",
+    "untyped": "Helper JS cases 33, 35 and 36 call methods referencing the expected wrappers. Core cases 117/118 share a paint path before removal of the shared-texture message. The new case is 120. Buffer queue handling shifts from 132 to 134 and the callback case from 141 to 143. The response wrapper follows the EDX constant by 25 bytes after the proven StartRequest send in both helpers.",
+    "hashes": "Canonical JSON uses UTF-8, sorted keys, compact separators and ASCII escapes. Recompute from unchanged PE inputs with tools/inspect-steam-browser-update.py --pinned-december and the CI dependency pins.",
+    "dedicated": "JS rows pin [direct case call target, wrapper RVA]. Other rows pin [function entry, wrapper RVA, EDX constant RVA]. These are corroboration for manually reviewed commands, weaker than typed encoder dataflow. No IDs are derived from descriptor order."
+  },
+  "splash": {
+    "core": "bcf042ee5df92b25766a15659b74f7054d5afea3df0ce589a3ab379d14b0c1f6",
+    "helper": "a7406049687ffbbd2b4009476e4082286fbdfdff4dd2ac7d529d692447306131",
+    "review_run": "https://github.com/letsdothisagainx/Madeira/actions/runs/49977685047",
+    "scope": "Core 0x171c0 emits 67 for global browser 0xffffffff, with one uint64 field. Helper 0x215b8c stores it at singleton +0x58 without a reply. Handle is opaque, scoped to the stream generation."
+  }
+}

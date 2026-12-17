@@ -5,6 +5,7 @@ namespace madeira_stream_install {
 static constexpr U8 digest[32]={0x37,0xf5,0xdd,0xbe,0x87,0x43,0x62,0xd7,0x29,0xb7,0xcd,0x33,0x50,0x49,0x43,0xa9,0xd6,0x49,0xd8,0x45,0x52,0x5a,0xfa,0xe4,0xbc,0xc2,0xaf,0x36,0xab,0x97,0x1f,0x4b};
 static constexpr U8 updated_digest[32]={0x7a,0xfa,0xbb,0xd8,0xfa,0xe7,0x0a,0x1b,0x98,0x31,0x54,0x6d,0x4c,0x12,0x6e,0xbd,0x74,0xc1,0x87,0x96,0x45,0x7e,0x3a,0x12,0xfa,0x25,0x9f,0x52,0x9f,0x7f,0x22,0x66};
 static constexpr U8 reviewed_digest[32]={0x87,0x2c,0x13,0x73,0xde,0xfb,0xe8,0x53,0x26,0x0b,0x5e,0xed,0x5e,0x8b,0x25,0xab,0x85,0xa6,0x80,0xa0,0x5b,0x18,0x01,0xcb,0x12,0xe0,0x1d,0xf7,0xaa,0xbb,0x17,0x36};
+static constexpr U8 december_digest[32]={0x48,0xe1,0xc6,0xa1,0xe8,0xe5,0x38,0x41,0x86,0xa8,0xc8,0xe4,0x3e,0x1b,0x31,0x49,0xcb,0x5a,0x82,0x99,0x54,0x25,0xe8,0xca,0xca,0x20,0xa2,0xaf,0xf3,0x16,0xfb,0x4e};
 const Profile legacy_profile={
     1668248,0x19c000,0x6ad92a63,6,0x180000000ULL,digest,
     {0x58bf0,0x59100,0x590e0,0x593f0,0x58fa0,0x58e60,0x58dc0},
@@ -29,7 +30,15 @@ const Profile reviewed_profile={
     0x1323a0,0x132398,0x15c550,0x17f428,0x17f400,
     0x121d50,0x121d48,0x1806c0,0x123710,0xf9420,42
 };
-static const Profile *const profiles[]={&legacy_profile,&updated_profile,&reviewed_profile};
+/* Valve 1797451042. The seven stream slots retain their original semantics.
+ * The controller table grew to 48 slots and command meanings changed. */
+const Profile december_profile={
+    1681560,0x1a0000,0x6b22bf07,6,0x180000000ULL,december_digest,
+    {0x5a520,0x5aa30,0x5aa10,0x5ad20,0x5a8d0,0x5a790,0x5a6f0},
+    0x134960,0x134958,0x15eee0,0x1825d8,0x1825b0,
+    0x123d70,0x123d68,0x183840,0x125978,0xfb860,48
+};
+static const Profile *const profiles[]={&legacy_profile,&updated_profile,&reviewed_profile,&december_profile};
 const Profile *profile_for_size(Size size){
     for(const Profile *profile:profiles)if(size==profile->file_size)return profile;
     return nullptr;
@@ -93,7 +102,8 @@ static bool query_span(Installer *s,const void *address,Size bytes,U32 expected,
             diagnose(s,stage,rva,0,0,0,expected,0,1);return false;}
         U64 b=reinterpret_cast<U64>(r.base),z=b+r.size;
         U32 flags=0;if(b>cursor||z<=cursor||z<b)flags|=2;if(r.state!=0x1000)flags|=4;
-        if(r.type!=0x1000000)flags|=8;if(r.allocation!=allocation)flags|=16;
+        if(r.type!=0x1000000)flags|=8;
+        if(r.allocation!=allocation)flags|=16;
         if(r.protect!=expected&&!(writable_image_cow&&expected==4&&r.protect==8))flags|=32;
         if(flags){diagnose(s,stage,rva,0,0,0,expected,r.protect,flags);return false;}
         cursor=z<end?z:end;
@@ -106,7 +116,9 @@ static bool next_reloc(Relocations &r,U32 &target){
             r.page=u32(b);r.block_size=u32(b+4);r.entry=8;
             if(r.block_size<8||r.block_size%2||r.block_size>r.p->reloc_size-r.block)return false;}
         while(r.entry<r.block_size){const U8 *e=at(*r.p,r.p->reloc+r.block+r.entry,2);if(!e)return false;r.entry+=2;U16 item=u16(e);
-            if(item>>12==0)continue;if(item>>12!=10)return false;target=r.page+(item&0xfff);return true;}
+            if(item>>12==0)continue;
+            if(item>>12!=10)return false;
+            target=r.page+(item&0xfff);return true;}
         r.block+=r.block_size;r.block_size=0;
     }target=0xffffffff;return true;
 }
@@ -171,9 +183,11 @@ Result arm(Installer *s,const Config &c,const Api &a){
 }
 static bool restore_pages(Installer *s,void *const pages[2],U32 count,const U32 old[2],U32 *first_error=nullptr){
     bool ok=true;for(U32 i=count;i>0;--i){U32 ignored;if(!s->api.protect(s->api.context,pages[i-1],4096,old[i-1],&ignored)){
-            if(first_error&&!*first_error)*first_error=s->api.last_error(s->api.context);ok=false;}
+            if(first_error&&!*first_error)*first_error=s->api.last_error(s->api.context);
+            ok=false;}
         Region r{};if(!s->api.query(s->api.context,pages[i-1],&r)||r.protect!=old[i-1]){
-            if(first_error&&!*first_error)*first_error=s->api.last_error(s->api.context);ok=false;}}return ok;
+            if(first_error&&!*first_error)*first_error=s->api.last_error(s->api.context);
+            ok=false;}}return ok;
 }
 Result install_loaded(Installer *s,void *module,Size image_size,const U16 *name,Size units){
     if(!s||s->phase!=Phase::Armed)return s?fail(s,s->phase==Phase::Installed?Error::AlreadyInstalled:Error::NotArmed):Result{Error::NotArmed,0,true};

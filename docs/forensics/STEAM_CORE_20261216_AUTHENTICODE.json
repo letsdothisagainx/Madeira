@@ -1,0 +1,59 @@
+{
+  "authenticodeFileBinding": {
+    "algorithm": "SHA-256",
+    "computed": "f9551e01d639bf156c1d29a5f82cc8c306bd3fd389e8acb27a5bcce8b0a3f548",
+    "hashRanges": [
+      [
+        0,
+        368
+      ],
+      [
+        372,
+        448
+      ],
+      [
+        456,
+        1670144
+      ]
+    ],
+    "signedSpcIndirectDataDigest": "f9551e01d639bf156c1d29a5f82cc8c306bd3fd389e8acb27a5bcce8b0a3f548"
+  },
+  "certificateTable": {
+    "bytes": 11416,
+    "derSHA256": "36405d298377b5c6571643088dffdd81153cc08e495db77230f72a1ce1da077b",
+    "fileOffset": 1670144
+  },
+  "counterSignature": {
+    "authenticatedAttributeSignature": "valid",
+    "independentSystemTrustAtSignedTime": "pass",
+    "parentSignatureImprint": "8e02320b189d102929066a9861b251f552a77dd4fb9065a890c9eca928904621",
+    "signedTimeUTC": "2026-12-16T16:40:41+00:00",
+    "signer": {
+      "issuer": "CN=DigiCert Trusted G4 TimeStamping RSA4096 SHA256 2025 CA1,O=DigiCert\\, Inc.,C=US",
+      "serial": "84fdc334f7e454edbc30f8ff9921835",
+      "sha256": "2da09da7f4131f9fe72db6c5e6e9c9656755af043f1ea742cc0d2120e141ebfc",
+      "subject": "CN=DigiCert SHA256 RSA4096 Timestamp Responder 2026 1,O=DigiCert\\, Inc.,C=US"
+    }
+  },
+  "input": {
+    "bytes": 1681560,
+    "imageSize": "0x1a0000",
+    "machine": "8664",
+    "peTimestamp": "0x6b22bf07",
+    "sha256": "48e1c6a1e8e5384186a8c8e43e1b3149cb5a82995425e8caca20a2aff316fb4e"
+  },
+  "offlineLimits": "No revocation, Windows trust policy, depot authentication, ABI or VAC verdict.",
+  "publisherSignature": {
+    "codeSigning": true,
+    "independentSystemRootSHA256": "552f7bdcf1a7af9e6ce672017f4f12abf77240c78e761ac203d1d9d20ac89988",
+    "result": "valid",
+    "signer": {
+      "issuer": "CN=DigiCert Trusted G4 Code Signing RSA4096 SHA384 2021 CA1,O=DigiCert\\, Inc.,C=US",
+      "serial": "6fb83d0ba7c64b957849b76a8c1de72",
+      "sha256": "5deda6f94aca5d9c8222251451631d54fb5f4892f6850e750b427f3aad0bbef8",
+      "subject": "CN=Valve Corp.,O=Valve Corp.,L=Bellevue,ST=Washington,C=US"
+    },
+    "verificationAtCurrentClock": "pass",
+    "verificationAtSignedTimestamp": "pass"
+  }
+}

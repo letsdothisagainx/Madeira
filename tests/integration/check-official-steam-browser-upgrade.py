@@ -4,16 +4,27 @@
 Only the download transport is injected, returning fresh owned copies of actual
 pinned archives. Core, sizes, hashes, ZIP parsing, architectures, ownership,
 commit, retained-tree validation and subsequent reuse are production code.
+With --core-file the installed path is atomically replaced in an owned fixture.
+Production CryptoKit, launch preparation and environment export run again. The
+optional --bridge-dir supplies the actual compiled bridge and manifest. Otherwise
+a non-executable metadata fixture exercises the Swift installer.
 No Steam account, installed games or Wine/iOS process is used by this harness.
 The logging probe executes the staged native NtCreateFile body with real POSIX
 file operations; it is a source-handler control, not an on-device claim.
 """
 from pathlib import Path
-import argparse,hashlib,importlib.util,os,re,shutil,struct,subprocess,tempfile,urllib.request,zipfile
+import argparse,hashlib,importlib.util,json,os,re,shutil,struct,subprocess,tempfile,urllib.request,zipfile
 ROOT=Path(__file__).resolve().parents[2]
 parser=argparse.ArgumentParser(description=__doc__)
 parser.add_argument('--download-official',action='store_true')
+parser.add_argument('--core-file',type=Path,help='Verified December Valve core from the official package')
+parser.add_argument('--bridge-dir',type=Path,help='Directory with the compiled bridge DLL and its build manifest')
 args=parser.parse_args()
+if args.bridge_dir and not args.core_file:parser.error('--bridge-dir requires --core-file')
+december_hash='48e1c6a1e8e5384186a8c8e43e1b3149cb5a82995425e8caca20a2aff316fb4e'
+if args.core_file:
+ assert args.core_file.stat().st_size==1_681_560
+ assert hashlib.sha256(args.core_file.read_bytes()).hexdigest()==december_hash
 if not args.download_official:parser.error('--download-official required; no implicit network')
 assert os.uname().sysname=='Darwin' and shutil.which('swiftc'),'macOS Swift/CryptoKit required'
 source=(ROOT/'app/Madeira/SteamBrowserRuntime.swift').read_text()
@@ -84,6 +95,48 @@ import CryptoKit
   let manifestBytes=try Data(contentsOf:final.appendingPathComponent(B.completion))
   let manifest=try JSONDecoder().decode(B.Manifest.self,from:manifestBytes)
   assert(manifest.files.count==80)
+  // Compare a real Steam replacement at the same pathname against the
+  // already committed cache. The original package pin owns the manifest
+  // even when a different compatible core owns the calling process.
+  let update=base.appendingPathComponent("current.dll")
+  if fm.fileExists(atPath:update.path) {
+   let updatedBytes=try Data(contentsOf:update)
+   let expected="DECEMBER_HASH"
+   assert(B.machine(updatedBytes)==0x8664)
+   let metadata=final.appendingPathComponent(B.completion)
+   let inode=try fm.attributesOfItem(atPath:metadata.path)[.systemFileNumber] as! NSNumber
+   _=try core.resourceValues(forKeys:[.fileSizeKey])
+   try updatedBytes.write(to:core,options:.atomic)
+   assert(try B.compatibleCoreSHA256(core,steamRoot:steam,recipe:B.official,digest:SteamBrowserRuntime.hash)==expected)
+   calls.removeAll();reports.removeAll()
+   let accepted=try await prepare({_ in fatalError("updating ChromeHTML must not download an unchanged cache")})
+   assert(accepted.helper.standardizedFileURL.path==first.helper.standardizedFileURL.path)
+   assert(accepted.coreSHA256==B.official.coreSHA256)
+   assert(reports.contains{$0.contains("phase=reuse") && $0.contains("action=verified records=80")})
+   assert(try Data(contentsOf:metadata)==manifestBytes)
+   // Reject a same-size, same-architecture, different-content test copy.
+   // The downloaded source is always read-only and no PE is ever executed.
+   var different=updatedBytes
+   different[different.count-1]^=1
+   try different.write(to:core,options:.atomic)
+   reports.removeAll()
+   do {
+    _=try await prepare({_ in fatalError("unrecognized core reached transport")})
+    fatalError("different core was admitted")
+   } catch let issue as B.CoreIssue {
+    assert(issue.reason == .unsupportedProfile && issue.bytes==updatedBytes.count)
+    assert(issue.machine==0x8664 && issue.sha256 != expected)
+    assert(try SteamBrowserRuntime.hash(core)==issue.sha256)
+   }
+   assert(reports.contains{$0.contains("cache-enumeration=not-started")})
+   assert(!reports.contains{$0.contains("phase=reuse") || $0.contains("phase=download")})
+   assert(try Data(contentsOf:metadata)==manifestBytes)
+   assert(!SteamBrowserRuntime.busy)
+   try updatedBytes.write(to:core,options:.atomic)
+   let after=try fm.attributesOfItem(atPath:metadata.path)[.systemFileNumber] as! NSNumber
+   assert(after==inode && calls.isEmpty)
+   print("PASS official core replacement with CryptoKit, immutable 80-record reuse, zero downloads and rejection before enumeration on a single-byte difference")
+  }
   let legacyLog=first.browserRoot.appendingPathComponent("debug.log"),legacyBytes=Data("legacy helper log fixture\n".utf8)
   try legacyBytes.write(to:legacyLog)
   func retained() throws -> Set<String> {Set(try fm.contentsOfDirectory(atPath:owner.path).filter{$0.hasPrefix(".retained-")})}
@@ -144,6 +197,37 @@ import CryptoKit
   assert(reports.contains{$0.contains("phase=reuse") && $0.contains("action=verified records=80")})
   assert(!fm.fileExists(atPath:reused.browserRoot.appendingPathComponent("debug.log").path))
   _=try B.validate(final,recipe:B.official,digest:SteamBrowserRuntime.hash)
+  if fm.fileExists(atPath:update.path) {
+   // Drive the app's pre-Wine coordinator, including a second launch.
+   // The launcher need only exist for location resolution. No executable
+   // is loaded and the export is directed to an owned environment.
+   try Data("owned launcher pathname fixture".utf8).write(to:steam.appendingPathComponent("steam.exe"))
+   let resources=base.appendingPathComponent("Resources",isDirectory:true)
+   let (_,expected)=try F.bundle(resources,digest:SteamBrowserRuntime.hash)
+   let installed=drive.appendingPathComponent("windows/system32/"+F.bridgeName)
+   for attempt in 0..<2 {
+    reports.removeAll()
+    let task=try SteamNativeBrowserLaunch.shared.begin(drive:drive,resourceRoot:resources,idle:{true},progress:{reports.append($0)})
+    let launch=try await task.value
+    assert(!SteamNativeBrowserLaunch.shared.busy && !SteamBrowserRuntime.busy)
+    assert(reports.contains{$0.contains("phase=reuse") && $0.contains("action=verified records=80")})
+    assert(!reports.contains{$0.contains("phase=download")})
+    assert(reports.contains{$0.contains("phase=bridge-paths result=verified")})
+    assert(reports.contains{$0.contains("phase=bridge-copy result=written")} == (attempt==0))
+    try F.verify(installed,fingerprint:expected.fingerprint,digest:SteamBrowserRuntime.hash)
+    let stampURL=drive.appendingPathComponent("windows/system32/"+F.stampName)
+    let stamp=try JSONDecoder().decode(F.Stamp.self,from:Data(contentsOf:stampURL))
+    assert(stamp.owner=="org.madeira.NativeSteamBrowserBridge/v1")
+    assert(stamp.installed==launch.bridge && stamp.pending==nil)
+    var environment=["MADEIRA_ENV_LOCKED":"existing"]
+    try F.export(native:true,prepared:launch,get:{environment[$0]},set:{environment[$0]=$1;return true},unset:{environment[$0]=nil})
+    assert(environment["MADEIRA_NATIVE_STEAM_LAUNCH"]=="1")
+    assert(environment["MADEIRA_HTMLIPC_HELPER"]==F.nativeCache+"\\steamwebhelper.exe")
+    assert(environment["MADEIRA_HTMLIPC_CACHE_DIR"]==F.nativeCache)
+    assert(try SteamBrowserRuntime.hash(core)=="DECEMBER_HASH")
+   }
+   print("PASS production pre-Wine begin, launch-path resolution, owned bridge install and reuse, fingerprint readback and native Steam environment export")
+  }
   for name in protected {assert(try Data(contentsOf:steam.appendingPathComponent(name))==Data(("keep fixture:"+name).utf8))}
   assert(try stages()==beforeStages)
   assert(try Data(contentsOf:interrupted.appendingPathComponent("partial"))==Data("retain interrupted owner fixture".utf8))
@@ -151,11 +235,33 @@ import CryptoKit
  }
 }
 '''
-main=main.replace('assert(try ','assert(try! ')
+main=main.replace('assert(try ','assert(try! ').replace('DECEMBER_HASH',december_hash)
 with tempfile.TemporaryDirectory(prefix='madeira-official-upgrade-') as folder:
  p=Path(folder)
  for name,_,_ in packages:os.link(cache/name,p/name)
  (p/'core.dll').write_bytes(core_bytes)
+ if args.core_file:
+  shutil.copyfile(args.core_file,p/'current.dll')
+  bridge=p/'Resources/arm64ec-windows'
+  bridge.mkdir(parents=True)
+  dll='madeira-htmlipc-bridge.dll'
+  manifest='madeira-htmlipc-bridge.manifest.json'
+  if args.bridge_dir:
+   for name in (dll,manifest):shutil.copyfile(args.bridge_dir/name,bridge/name)
+   print('Using compiled bridge and build manifest for pre-Wine checks')
+  else:
+   image=bytearray(512)
+   image[:2]=b'MZ'
+   struct.pack_into('<I',image,0x3c,0x80)
+   image[0x80:0x84]=b'PE\0\0'
+   struct.pack_into('<H',image,0x84,0x8664)
+   struct.pack_into('<H',image,0x94,240)
+   struct.pack_into('<H',image,0x98,0x20b)
+   (bridge/dll).write_bytes(image)
+   (bridge/manifest).write_text(json.dumps(dict(format=1,mode='native-owner',filename=dll,bytes=len(image),
+      sha256=hashlib.sha256(image).hexdigest(),coreSHA256=core_image_sha,
+      readinessABI=dict(version=1,size=80,sha256='431e697a27ea58bd662359d3c8bc41a37b4afca2692d6a3b77862743b181fd76'))))
+   print('Using owned AMD64 PE metadata fixture for the Swift bridge installer')
  fixture_spec=importlib.util.spec_from_file_location('native_log_open',ROOT/'tests/host/build-native-log-file-fixture.py')
  fixture=importlib.util.module_from_spec(fixture_spec);fixture_spec.loader.exec_module(fixture)
  fixture.build(p/'native-log-open')

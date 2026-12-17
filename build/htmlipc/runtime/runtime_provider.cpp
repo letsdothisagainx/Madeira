@@ -71,6 +71,7 @@ struct Entry {
     WaitThread wait_threads[wait_thread_limit];
     domain::Registry domains;
     U32 domain_reports;
+    bool december;
 };
 using Destroy=void *(*)(void *,U32);
 struct Originals {Destroy destroy;codec::Original methods;};
@@ -252,10 +253,15 @@ static void release_owned(Entry *e){
 }
 static void *domain_allocate(void *heap,Size n){return HeapAlloc(heap,0,n);}
 static void domain_release(void *heap,void *p){HeapFree(heap,0,p);}
-static bool domain_control(void *,U32 command){return command==54;}
+static bool domain_control(void *context,U32 command){
+    return domain::local_control(static_cast<Entry *>(context)->december,command);
+}
 static bool domain_register(void *context,const codec::Scope &scope,U32 command,U32 browser,const Byte *bytes,Size size){
     auto *e=static_cast<Entry *>(context);
-    if(command!=54||browser!=0xffffffffu||scope.generation!=e->scope.generation||scope.controller!=e->scope.controller)return false;
+    if(browser!=0xffffffffu||scope.generation!=e->scope.generation||scope.controller!=e->scope.controller)return false;
+    if(command==67)
+        return domain::set_splash(&e->domains,{pid,scope.generation},e->december,browser,{bytes,size})==domain::Error::Ok;
+    if(command!=54)return false;
     domain::Registration registration{};
     auto result=domain::parse_registration({bytes,size},&registration);
     if(result==domain::Error::Ok)result=domain::update(&e->domains,{pid,scope.generation},registration);
@@ -286,11 +292,12 @@ static Entry *make_entry_locked(install::Installer *i,void *controller,void *to,
     e->input=static_cast<Byte *>(HeapAlloc(heap,0,codec::max_frame));
     e->output=static_cast<Byte *>(HeapAlloc(heap,0,codec::max_frame));
     if(!e->state||!e->input||!e->output){*failure=Error::Allocation;return e;}
+    e->december=i->profile==&install::december_profile;
     codec::Settings settings{e->scope,original.methods,wire_map,
         {e->input,codec::max_frame,e->output,codec::max_frame},
         {e,codec_enter,codec_leave},64,{e,domain_control,domain_register}};
     if(!codec::configure(e->state,settings)){*failure=Error::CodecConfiguration;return e;}
-    (void)i;e->life=Life::Live;return e;
+    e->life=Life::Live;return e;
 }
 static Lease acquire(void *stream,Operation op,const Originals &original){
     __atomic_fetch_add(&calls,U64(1),__ATOMIC_RELAXED);
@@ -602,10 +609,15 @@ static bool prepare_pin(){
         total+=got;
     }
     CloseHandle(file);
-    if(!install::profile_for_file(file_pin,file_pin_size)){
-        HeapFree(GetProcessHeap(),0,file_pin);file_pin=nullptr;file_pin_size=0;report(Error::SourcePinFailed);return false;
-    }
-    return true;
+    // Use this exact owned snapshot for both the wire dialect and image pin.
+    // An update racing the later DLL load still has to pass mapped comparison.
+    const auto *profile=install::profile_for_file(file_pin,file_pin_size);
+#if defined(MADEIRA_RUNTIME_HAS_PROVEN_MAP)
+    if(profile && MadeiraRuntimeGetWireMap(profile,&wire_map) && wire_map.entries && wire_map.count)
+        return true;
+#endif
+    HeapFree(GetProcessHeap(),0,file_pin);file_pin=nullptr;file_pin_size=0;
+    report(profile?Error::MissingProvenMap:Error::SourcePinFailed);return false;
 }
 }
 
@@ -615,11 +627,6 @@ extern "C" bool MadeiraRuntimePrepareConfig(void *module,install::Config *out){
     __atomic_store_n(&current_generation,(U64(pid)<<32)|1,__ATOMIC_RELEASE);
     if(!identify_process())return false;
     if(!capture_owner(module))return false;
-#if defined(MADEIRA_RUNTIME_HAS_PROVEN_MAP)
-    if(!MadeiraRuntimeGetWireMap(&wire_map)||!wire_map.entries||!wire_map.count){report(Error::MissingProvenMap);return false;}
-#else
-    (void)module;report(Error::MissingProvenMap);return false;
-#endif
     Size image_size=0;if(!own_image_size(module,&image_size)){report(Error::ModuleMetadata);return false;}
     if(!choose_cache())return false;
     if(!prepare_cache_gate())return false;

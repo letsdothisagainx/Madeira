@@ -66,10 +66,10 @@ struct Harness {
     std::mutex codec_mutex;
     std::vector<Byte> input,output;
     Scope scope;
-    explicit Harness(Size workspace=4096,Control control={},U32 budget=64):input(workspace),output(workspace),scope{this,7,&tx,&rx}{
+    explicit Harness(Size workspace=4096,Control control={},U32 budget=64,madeira_wire::MapView map={entries,3}):input(workspace),output(workspace),scope{this,7,&tx,&rx}{
         tx.owner=rx.owner=this;
         Settings p{scope,{original_available,original_writable,original_put,original_get,original_clear,original_wait},
-            {entries,3},{input.data(),input.size(),output.data(),output.size()},{&codec_mutex,enter,leave},budget,control};
+            map,{input.data(),input.size(),output.data(),output.size()},{&codec_mutex,enter,leave},budget,control};
         CHECK(configure(&state,p));
     }
 };
@@ -169,15 +169,19 @@ static void failures(){
 }
 
 struct DomainControl {
-    madeira_domain::Registry registry{};U32 calls=0;bool fail=false;
+    madeira_domain::Registry registry{};U32 calls=0;bool fail=false,december=false;
     static void *alloc(void *,Size n){return std::malloc(n);}
     static void free(void *,void *p){std::free(p);}
     DomainControl(){CHECK(madeira_domain::open(&registry,{1,7},{nullptr,alloc,free})==madeira_domain::Error::Ok);}
     ~DomainControl(){CHECK(madeira_domain::close(&registry,{1,7})==madeira_domain::Error::Ok);}
-    static bool handles(void *,U32 command){return command==54;}
+    static bool handles(void *p,U32 command){
+        return madeira_domain::local_control(static_cast<DomainControl *>(p)->december,command);
+    }
     static bool consume(void *p,const Scope &scope,U32 command,U32 browser,const Byte *body,Size n){
         auto &d=*static_cast<DomainControl *>(p);++d.calls;
-        if(d.fail||scope.generation!=7||command!=54||browser!=0xffffffffu)return false;
+        if(d.fail||scope.generation!=7||browser!=0xffffffffu)return false;
+        if(command==67)return madeira_domain::set_splash(&d.registry,{1,scope.generation},d.december,browser,{body,n})==madeira_domain::Error::Ok;
+        if(command!=54)return false;
         madeira_domain::Registration r{};
         return madeira_domain::parse_registration({body,n},&r)==madeira_domain::Error::Ok&&
             madeira_domain::update(&d.registry,{1,scope.generation},r)==madeira_domain::Error::Ok;
@@ -219,4 +223,82 @@ static void local_controls(){
         CHECK(d.calls==0);CHECK(clear(&h.state,h.scope,&h.tx,0));CHECK(d.registry.records==0);assert_ok(h);}
 }
 
-int main(){local_controls();tx_final_ack();retry_mismatch();read_ahead_and_clear();incoming_chunks();outgoing_chunks();large_ring();failures();std::printf("stream codec: %llu checks passed\n",checks.load());}
+#if defined(MADEIRA_TEST_PROFILE_MAPS)
+#include "../../../build/htmlipc/stream-install/installer.h"
+namespace si = madeira_stream_install;
+extern "C" bool MadeiraRuntimeGetWireMap(const si::Profile *, madeira_wire::MapView *);
+
+static void pinned_profiles(){
+    madeira_wire::MapView table{};
+    si::Profile copy=si::december_profile;
+    for(const auto *profile:{&si::legacy_profile,&si::updated_profile,&si::reviewed_profile,
+                             &si::december_profile,&si::legacy_profile}){
+        const bool december=profile==&si::december_profile;
+        CHECK(MadeiraRuntimeGetWireMap(profile,&table)&&table.count==152);
+        DomainControl domain;domain.december=december;
+        Harness h(4096,domain.api(),64,table);
+        // Real production stream parser, original stream callbacks supplied by
+        // the in-memory ring. Keep command, browser and payload independent.
+        auto send=[&](U32 cmd,U32 i386,const std::vector<Byte>&body){
+            auto in=frame(cmd,body,27);
+            CHECK(put(&h.state,h.scope,&h.tx,in.data(),7)==7);
+            CHECK(put(&h.state,h.scope,&h.tx,in.data()+7,U32(in.size()-7))==in.size()-7);
+            CHECK(h.tx.drain(256)==frame(i386,body,27));assert_ok(h);
+        };
+        auto receive=[&](U32 i386,U32 cmd){
+            auto in=frame(i386,{8,27},27);
+            h.rx.feed(in.data(),in.size());
+            std::vector<Byte> out(in.size());
+            CHECK(get(&h.state,h.scope,&h.rx,out.data(),12)==12);
+            CHECK(get(&h.state,h.scope,&h.rx,out.data()+12,2)==2);
+            CHECK(out==frame(cmd,{8,27},27));assert_ok(h);
+        };
+        if(december){
+            auto splash=frame(67,{8,0x81,0x80,0x80,0x80,0x10},0xffffffffu);
+            for(const auto &byte:splash)CHECK(put(&h.state,h.scope,&h.tx,&byte,1)==1);
+            CHECK(!h.tx.put_calls&&domain.registry.splash_window==0x100000001ULL);
+            using E=madeira_domain::Error;
+            for(auto bad:std::vector<std::vector<Byte>>{{},{8,128},{9,1},{8,0,8,1},{8,255,255,255,255,255,255,255,255,255,2}}){
+                CHECK(madeira_domain::set_splash(&domain.registry,{1,7},true,0xffffffffu,{bad.data(),bad.size()})==E::Malformed);
+            }
+            madeira_domain::Bytes body{splash.data()+12,splash.size()-12};
+            CHECK(madeira_domain::set_splash(&domain.registry,{1,8},true,0xffffffffu,body)==E::WrongOwner);
+            CHECK(madeira_domain::set_splash(&domain.registry,{1,7},false,0xffffffffu,body)==E::InvalidArgument);
+            CHECK(madeira_domain::set_splash(&domain.registry,{1,7},true,27,body)==E::InvalidArgument);
+            CHECK(domain.registry.splash_window==0x100000001ULL);
+        }
+        send(december?69:67,134,{8,1}); // SteamID
+        auto create=frame(3,{0x50,4});
+        CHECK(put(&h.state,h.scope,&h.tx,create.data(),U32(create.size()))==create.size());
+        auto expected=converted(frame(12,{0x50,4}));
+        set32(expected,4,10);
+        CHECK(h.tx.drain(256)==expected);
+        receive(68,december?91:88); // BrowserCreateResponse
+        receive(69,december?93:90); // BrowserReady
+        receive(92,december?134:132); // shared paint buffers
+        receive(93,december?120:117); // NeedsPaint
+        receive(70,december?146:144); // URLChanged
+        send(december?149:147,1,{8,27});
+        send(60,65,{34,4,42,2,8,1}); // optional nested route fields stay byte-identical
+        if(december){
+            for(U32 id:{24u,53u,54u,66u,67u,79u,104u,111u,129u,162u}){
+                auto unknown=frame(id);
+                Byte out[64]{0xee};
+                auto result=madeira_wire::convert_frame(madeira_wire::Direction::CurrentToLegacy,table,
+                    unknown.data(),unknown.size(),out,sizeof(out));
+                CHECK(result.error==madeira_wire::Error::UnsupportedCommand&&out[0]==0xee);
+            }
+        }
+    }
+    CHECK(!MadeiraRuntimeGetWireMap(&copy,&table)&&!table.entries&&!table.count);
+    CHECK(!MadeiraRuntimeGetWireMap(nullptr,&table)&&!table.entries&&!table.count);
+    CHECK(!MadeiraRuntimeGetWireMap(&si::december_profile,nullptr));
+    std::puts("Verified all four profiles and bidirectional production browser streams");
+}
+#endif
+
+int main(){
+#if defined(MADEIRA_TEST_PROFILE_MAPS)
+    pinned_profiles();
+#endif
+    local_controls();tx_final_ack();retry_mismatch();read_ahead_and_clear();incoming_chunks();outgoing_chunks();large_ring();failures();std::printf("stream codec: %llu checks passed\n",checks.load());}

@@ -15,12 +15,16 @@ constexpr Size max_registration_bytes=32u*1024u*1024u;
  * normalization is invented here. Unknown fields fail explicitly. */
 Error parse_registration(Bytes,Registration *);
 struct Node;
-struct Registry {Owner owner{};Memory memory{};Node *head=nullptr;Size records=0,reserved=0;bool live=false;};
+struct Registry {Owner owner{};Memory memory{};Node *head=nullptr;Size records=0,reserved=0;bool live=false;U64 splash_window=0;};
 /* Caller serializes access and waits for all callbacks before close/reset.
  * No borrowed node or path pointer escapes. Owner generation must match even
  * when the same process address is recycled. */
 Error open(Registry *,Owner,Memory);
 Error update(Registry *,Owner,Registration);
+/* Controller-global, one-way CMsgSplashWindow in the December dialect.
+ * Only store the opaque value, never dereference, signal or close it. */
+bool local_control(bool december,U32 command);
+Error set_splash(Registry *,Owner,bool december,U32 browser,Bytes);
 /* host must already be parsed by the genuine CEF URL parser. Exact bytewise
  * matching reproduces the helper's strcmp map key. Caller retains browser-type,
  * explicit BrowserView opt-in, empty-existing-map and pre-navigation checks.

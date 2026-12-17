@@ -37,10 +37,9 @@ void MadeiraRuntimeDetach();
 __declspec(dllexport) bool MadeiraRuntimeGetStatus(madeira_runtime::Status *,
     madeira_runtime::U32 bytes);
 
-/* Required ONLY when MADEIRA_RUNTIME_HAS_PROVEN_MAP is defined. The separately
- * compiled implementation owns hash/provenance checks and provides actual
- * current/actual-I386 command pairs. There is no fixture/default identity map.
+/* Required ONLY when MADEIRA_RUNTIME_HAS_PROVEN_MAP is defined. The profile must come from
+ * profile_for_file on the same pinned bytes passed to the installer. There is no fixture/default identity map.
  * Its returned storage must remain immutable through every generation. */
-bool MadeiraRuntimeGetWireMap(madeira_wire::MapView *out);
+bool MadeiraRuntimeGetWireMap(const madeira_stream_install::Profile *, madeira_wire::MapView *out);
 }
 #endif

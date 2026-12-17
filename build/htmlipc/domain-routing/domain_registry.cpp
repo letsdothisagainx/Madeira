@@ -14,6 +14,20 @@ static bool equal(const Node *n,Bytes b){if(n->domain!=b.size)return false;for(S
 static void copy(Byte *to,Bytes b){for(Size i=0;i<b.size;++i)to[i]=b.data[i];}
 static bool current(const Registry *r,Owner o){return r&&r->live&&owner_valid(o)&&same(r->owner,o);}
 }
+bool local_control(bool december,U32 command){
+    return command==54 || (december && command==67);
+}
+Error set_splash(Registry *r,Owner o,bool december,U32 browser,Bytes b){
+    if(!current(r,o))return Error::WrongOwner;
+    if(!december || browser!=0xffffffffu || !valid(b))return Error::InvalidArgument;
+    // The verified producer explicitly sets field 1 (uint64), even for zero.
+    // Reject truncated, overflowing and extended forms without mutating state.
+    Size at=1;U64 window=0;
+    if(!b.size || b.size>11 || b.data[0]!=8 || !varint(b,&at,&window) || at!=b.size)
+        return Error::Malformed;
+    r->splash_window=window;
+    return Error::Ok;
+}
 Error parse_registration(Bytes b,Registration *out){
     if(!out||!valid(b))return Error::InvalidArgument;
     if(b.size>max_registration_bytes)return Error::TooLarge;
@@ -28,7 +42,7 @@ Error parse_registration(Bytes b,Registration *out){
 }
 Error open(Registry *r,Owner o,Memory memory){
     if(!r||r->live||r->head||!owner_valid(o)||!memory.allocate||!memory.release)return Error::InvalidArgument;
-    r->owner=o;r->memory=memory;r->records=r->reserved=0;r->live=true;return Error::Ok;
+    r->owner=o;r->memory=memory;r->records=r->reserved=0;r->splash_window=0;r->live=true;return Error::Ok;
 }
 Error update(Registry *r,Owner o,Registration message){
     if(!current(r,o))return Error::WrongOwner;
@@ -62,6 +76,6 @@ Result lookup(const Registry *r,Owner o,Bytes host,Byte *output,Size capacity){
 Error close(Registry *r,Owner o){
     if(!current(r,o))return Error::WrongOwner;
     while(r->head){Node *n=r->head;r->head=n->next;r->memory.release(r->memory.context,n);}
-    r->records=r->reserved=0;r->live=false;r->owner={};return Error::Ok;
+    r->records=r->reserved=0;r->splash_window=0;r->live=false;r->owner={};return Error::Ok;
 }
 }

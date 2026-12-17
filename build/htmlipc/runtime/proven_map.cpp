@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: MIT. Generated from actual pinned helper dispatch
  * and producer evidence; unsupported/unknown IDs have no fallback. */
 #include "../wire-codec/wire_codec.h"
+#include "../stream-install/installer.h"
 namespace {
 using namespace madeira_wire;
 static constexpr MapEntry entries[] = {
@@ -158,9 +159,174 @@ static constexpr MapEntry entries[] = {
     {159,169,MessageKind::OpaqueCommon}, // CMsgImeCompositionRangeChanged
 };
 static_assert(sizeof(entries)/sizeof(entries[0])==152);
+// The December core changed command numbers in both directions. Explicit
+// pairs only, including the separate JS and paint queues. Do not translate
+// by numeric ranges. Domain control remains outside both ordinary maps.
+static constexpr MapEntry december_entries[] = {
+    {1,113,MessageKind::OpaqueCommon}, // CMsgAckSharedPaintBuffers
+    {2,31,MessageKind::OpaqueCommon}, // CMsgAddHeader
+    {3,10,MessageKind::BrowserCreate}, // CMsgBrowserCreate
+    {4,12,MessageKind::OpaqueCommon}, // CMsgBrowserErrorStrings
+    {5,114,MessageKind::OpaqueCommon}, // CMsgBrowserPosition
+    {6,11,MessageKind::OpaqueCommon}, // CMsgBrowserRemove
+    {7,112,MessageKind::OpaqueCommon}, // CMsgBrowserSetMinSize
+    {8,129,MessageKind::OpaqueCommon}, // CMsgBrowserSetName
+    {9,13,MessageKind::OpaqueCommon}, // CMsgBrowserSize
+    {10,39,MessageKind::OpaqueCommon}, // CMsgCanGoBackAndForward
+    {11,118,MessageKind::OpaqueCommon}, // CMsgClearAllBrowsingData
+    {12,60,MessageKind::OpaqueCommon}, // CMsgClearAllCookies
+    {13,54,MessageKind::OpaqueCommon}, // CMsgClearHistory
+    {14,57,MessageKind::OpaqueCommon}, // CMsgCloseDevTools
+    {15,19,MessageKind::OpaqueCommon}, // CMsgCopy
+    {16,117,MessageKind::OpaqueCommon}, // CMsgDisableBackgroundThrottling
+    {17,121,MessageKind::OpaqueCommon}, // CMsgDisableF5
+    {18,21,MessageKind::OpaqueCommon}, // CMsgExecuteJavaScript
+    {19,48,MessageKind::OpaqueCommon}, // CMsgExitFullScreen
+    {20,33,MessageKind::OpaqueCommon}, // CMsgFileLoadDialogResponse
+    {21,25,MessageKind::OpaqueCommon}, // CMsgFind
+    {22,45,MessageKind::OpaqueCommon}, // CMsgFullRepaint
+    {23,49,MessageKind::OpaqueCommon}, // CMsgGetCookiesForURL
+    {25,32,MessageKind::OpaqueCommon}, // CMsgGetZoom
+    {26,18,MessageKind::OpaqueCommon}, // CMsgGoBack
+    {27,17,MessageKind::OpaqueCommon}, // CMsgGoForward
+    {28,123,MessageKind::OpaqueCommon}, // CMsgHandleContextMenuCommand
+    {29,23,MessageKind::OpaqueCommon}, // CMsgHorizontalScrollBarSize
+    {30,119,MessageKind::OpaqueCommon}, // CMsgInspectElement
+    {31,37,MessageKind::OpaqueCommon}, // CMsgJSAlert
+    {32,38,MessageKind::OpaqueCommon}, // CMsgJSConfirm
+    {33,63,MessageKind::OpaqueCommon}, // CMsgJSExecuteCallback
+    {34,138,MessageKind::OpaqueCommon}, // CMsgJSExecutePromise
+    {35,66,MessageKind::OpaqueCommon}, // CMsgJSRaiseException
+    {36,62,MessageKind::OpaqueCommon}, // CMsgJSRegisterMethod
+    {37,64,MessageKind::OpaqueCommon}, // CMsgJSReleaseCallback
+    {38,34,MessageKind::OpaqueCommon}, // CMsgLinkAtPosition
+    {39,127,MessageKind::OpaqueCommon}, // CMsgNotifyUserActivation
+    {40,56,MessageKind::OpaqueCommon}, // CMsgOpenDevTools
+    {41,40,MessageKind::OpaqueCommon}, // CMsgOpenSteamURL
+    {42,20,MessageKind::OpaqueCommon}, // CMsgPaste
+    {43,44,MessageKind::OpaqueCommon}, // CMsgPauseRepaint
+    {44,135,MessageKind::OpaqueCommon}, // CMsgPopupCreated
+    {45,14,MessageKind::OpaqueCommon}, // CMsgPostURL
+    {46,16,MessageKind::OpaqueCommon}, // CMsgReload
+    {47,47,MessageKind::OpaqueCommon}, // CMsgRequestFullScreen
+    {48,139,MessageKind::OpaqueCommon}, // CMsgRequestProcessInfo
+    {49,36,MessageKind::OpaqueCommon}, // CMsgSavePageToJPEG
+    {50,59,MessageKind::OpaqueCommon}, // CMsgScreenInformationChanged
+    {51,140,MessageKind::OpaqueCommon}, // CMsgSetAccessibilitySettings
+    {52,110,MessageKind::OpaqueCommon}, // CMsgAuthedSteamDomains
+    {55,55,MessageKind::OpaqueCommon}, // CMsgBuildID
+    {56,42,MessageKind::OpaqueCommon}, // CMsgSetCookie
+    {57,22,MessageKind::OpaqueCommon}, // CMsgSetFocus
+    {58,131,MessageKind::OpaqueCommon}, // CMsgSetForceDeviceScaleFactors
+    {59,27,MessageKind::OpaqueCommon}, // CMsgSetHorizontalScroll
+    {60,65,MessageKind::OpaqueCommon}, // CMsgSetLocalFileRequestMapping
+    {61,128,MessageKind::OpaqueCommon}, // CMsgSetNetFakeLocalSystemState
+    {62,116,MessageKind::OpaqueCommon}, // CMsgSetPIDShuttingDown
+    {63,46,MessageKind::OpaqueCommon}, // CMsgScalePageToValue
+    {64,130,MessageKind::OpaqueCommon}, // CMsgSetProtocolBlockList
+    {65,61,MessageKind::OpaqueCommon}, // CMsgScreenDPI
+    {68,133,MessageKind::OpaqueCommon}, // CMsgSetSteamBetaName
+    {69,134,MessageKind::OpaqueCommon}, // CMsgSetSteamID
+    {70,125,MessageKind::OpaqueCommon}, // CMsgSetTouchGesturesToCancel
+    {71,132,MessageKind::OpaqueCommon}, // CMsgSetUIMode
+    {72,136,MessageKind::OpaqueCommon}, // CMsgSetVRKeyboardVisibility
+    {73,28,MessageKind::OpaqueCommon}, // CMsgSetVerticalScroll
+    {74,126,MessageKind::OpaqueCommon}, // CMsgSetWindowStackingOrder
+    {75,124,MessageKind::OpaqueCommon}, // CMsgSetWindowVisibility
+    {76,29,MessageKind::OpaqueCommon}, // CMsgSetZoomLevel
+    {77,41,MessageKind::OpaqueCommon}, // CMsgSizePopup
+    {78,122,MessageKind::OpaqueCommon}, // CMsgStartDownload
+    {80,111,MessageKind::OpaqueCommon}, // CMsgSteamAuthCookiesSet
+    {81,26,MessageKind::OpaqueCommon}, // CMsgStopFind
+    {82,15,MessageKind::OpaqueCommon}, // CMsgStopLoad
+    {83,58,MessageKind::OpaqueCommon}, // CMsgUnlockH264
+    {84,24,MessageKind::OpaqueCommon}, // CMsgVerticalScrollBarSize
+    {85,30,MessageKind::OpaqueCommon}, // CMsgViewSource
+    {86,115,MessageKind::OpaqueCommon}, // CMsgWasHidden
+    {87,158,MessageKind::OpaqueCommon}, // CMsgAckPIDShuttingDown
+    {88,171,MessageKind::OpaqueCommon}, // CMsgAckScreenDPI
+    {89,163,MessageKind::OpaqueCommon}, // CMsgBlockedRequest
+    {90,151,MessageKind::OpaqueCommon}, // CMsgBringWindowToFront
+    {91,68,MessageKind::OpaqueCommon}, // CMsgBrowserCreateResponse
+    {92,164,MessageKind::OpaqueCommon}, // CMsgBrowserFocusChanged
+    {93,69,MessageKind::OpaqueCommon}, // CMsgBrowserReady
+    {94,141,MessageKind::OpaqueCommon}, // CMsgBrowserResized
+    {95,160,MessageKind::OpaqueCommon}, // CMsgBrowserViewPostMessageToParentRequest
+    {96,87,MessageKind::OpaqueCommon}, // CMsgClose
+    {97,103,MessageKind::OpaqueCommon}, // CMsgComboNeedsPaint
+    {98,107,MessageKind::OpaqueCommon}, // CMsgCtrlTabPressed
+    {99,148,MessageKind::OpaqueCommon}, // CMsgDraggableRegionsChanged
+    {100,106,MessageKind::OpaqueCommon}, // CMsgFavIconURLChanged
+    {101,82,MessageKind::OpaqueCommon}, // CMsgFileLoadDialog
+    {102,71,MessageKind::OpaqueCommon}, // CMsgFinishedRequest
+    {103,99,MessageKind::OpaqueCommon}, // CMsgGetCookiesForURLResponse
+    {105,90,MessageKind::OpaqueCommon}, // CMsgGetZoomResponse
+    {106,74,MessageKind::OpaqueCommon}, // CMsgHidePopup
+    {107,85,MessageKind::OpaqueCommon}, // CMsgHideToolTip
+    {108,154,MessageKind::OpaqueCommon}, // CMsgHideWindow
+    {109,161,MessageKind::OpaqueCommon}, // CMsgHistoryChanged
+    {110,89,MessageKind::OpaqueCommon}, // CMsgHorizontalScrollBarSizeResponse
+    {112,96,MessageKind::OpaqueCommon}, // CMsgJSDialogResponse
+    {113,142,MessageKind::OpaqueCommon}, // CMsgJSMethodCall
+    {114,94,MessageKind::OpaqueCommon}, // CMsgLinkAtPositionResponse
+    {115,162,MessageKind::OpaqueCommon}, // CMsgLoadError
+    {116,105,MessageKind::OpaqueCommon}, // CMsgLoadedRequest
+    {117,79,MessageKind::OpaqueCommon}, // CMsgLoadingResource
+    {118,156,MessageKind::OpaqueCommon}, // CMsgMaximizeRestoreWindow
+    {119,157,MessageKind::OpaqueCommon}, // CMsgMinimizeWindow
+    {120,93,MessageKind::OpaqueCommon}, // CMsgNeedsPaint
+    {121,100,MessageKind::OpaqueCommon}, // CMsgNodeHasFocus
+    {122,75,MessageKind::OpaqueCommon}, // CMsgOpenNewTab
+    {123,104,MessageKind::OpaqueCommon}, // CMsgPageSecurity
+    {124,76,MessageKind::OpaqueCommon}, // CMsgPopupHTMLWindow
+    {125,172,MessageKind::OpaqueCommon}, // CMsgProcessInfoNotification
+    {126,165,MessageKind::OpaqueCommon}, // CMsgRenderProcessTerminated
+    {127,149,MessageKind::OpaqueCommon}, // CMsgResizeGripChanged
+    {128,101,MessageKind::OpaqueCommon}, // CMsgSavePageToJPEGResponse
+    {130,86,MessageKind::OpaqueCommon}, // CMsgSearchResults
+    {131,81,MessageKind::OpaqueCommon}, // CMsgSetCursor
+    {132,152,MessageKind::OpaqueCommon}, // CMsgSetForegroundWindow
+    {133,78,MessageKind::OpaqueCommon}, // CMsgSetHTMLTitle
+    {134,92,MessageKind::OpaqueCommon}, // CMsgSetSharedPaintBuffers
+    {135,150,MessageKind::OpaqueCommon}, // CMsgSetWindowPosition
+    {136,155,MessageKind::OpaqueCommon}, // CMsgShowBrowserContextMenu
+    {137,73,MessageKind::OpaqueCommon}, // CMsgShowPopup
+    {138,83,MessageKind::OpaqueCommon}, // CMsgShowToolTip
+    {139,153,MessageKind::OpaqueCommon}, // CMsgShowWindow
+    {140,72,MessageKind::OpaqueCommon}, // CMsgStartRequest
+    {141,91,MessageKind::OpaqueCommon}, // CMsgStartRequestResponse
+    {142,80,MessageKind::OpaqueCommon}, // CMsgStatusText
+    {143,143,MessageKind::OpaqueCommon}, // CMsgSteamAuthNeeded
+    {144,170,MessageKind::OpaqueCommon}, // CMsgToggleFindInPageDialog
+    {145,159,MessageKind::OpaqueCommon}, // CMsgTouchGesture
+    {146,70,MessageKind::OpaqueCommon}, // CMsgURLChanged
+    {147,84,MessageKind::OpaqueCommon}, // CMsgUpdateToolTip
+    {148,88,MessageKind::OpaqueCommon}, // CMsgVerticalScrollBarSizeResponse
+    {149,1,MessageKind::OpaqueCommon}, // CMsgKeyUp
+    {150,2,MessageKind::OpaqueCommon}, // CMsgKeyDown
+    {151,3,MessageKind::OpaqueCommon}, // CMsgKeyChar
+    {152,4,MessageKind::OpaqueCommon}, // CMsgMouseDown
+    {153,5,MessageKind::OpaqueCommon}, // CMsgMouseUp
+    {154,6,MessageKind::OpaqueCommon}, // CMsgMouseDblClick
+    {155,7,MessageKind::OpaqueCommon}, // CMsgMouseWheel
+    {156,8,MessageKind::OpaqueCommon}, // CMsgMouseMove
+    {157,9,MessageKind::OpaqueCommon}, // CMsgMouseLeave
+    {158,166,MessageKind::OpaqueCommon}, // CMsgImeSetComposition
+    {159,167,MessageKind::OpaqueCommon}, // CMsgImeCommitText
+    {160,168,MessageKind::OpaqueCommon}, // CMsgImeCancelComposition
+    {161,169,MessageKind::OpaqueCommon}, // CMsgImeCompositionRangeChanged
+};
+static_assert(sizeof(december_entries)/sizeof(december_entries[0])==152);
 }
-extern "C" bool MadeiraRuntimeGetWireMap(madeira_wire::MapView *out) {
+extern "C" bool MadeiraRuntimeGetWireMap(const madeira_stream_install::Profile *profile,
+                                         madeira_wire::MapView *out) {
+    using namespace madeira_stream_install;
     if (!out) return false;
-    *out={entries,sizeof(entries)/sizeof(entries[0])};
+    *out={};
+    if (profile==&december_profile)
+        *out={december_entries,sizeof(december_entries)/sizeof(december_entries[0])};
+    else if (profile==&legacy_profile || profile==&updated_profile || profile==&reviewed_profile)
+        *out={entries,sizeof(entries)/sizeof(entries[0])};
+    else return false;
     return true;
 }

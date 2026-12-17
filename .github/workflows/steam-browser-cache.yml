@@ -7,6 +7,16 @@ on:
     paths:
       - tests/host/check-steam-browser-transfer.py
       - tests/integration/check-official-steam-browser-upgrade.py
+      - tests/integration/check-provided-steam-bridge-profile.py
+      - tests/integration/htmlipc/bridge_profile_fixture.cpp
+      - tools/inspect-steam-browser-update.py
+      - tools/steam-htmlipc-*.py
+      - build/htmlipc/runtime/proven*
+      - tests/host/htmlipc/test_stream_codec.cpp
+      - tests/integration/check-steam-wire-evidence.py
+      - tools/verify-steam-core-signature.py
+      - tests/integration/check-steam-core-signature.py
+      - docs/forensics/STEAM_CORE_20261216_ABI.json
       - tests/host/build-native-log-file-fixture.py
       - tests/host/htmlipc/test_native_log_file.c
       - app/Madeira/SteamBrowserRuntime.swift
@@ -34,6 +44,16 @@ on:
     paths:
       - tests/host/check-steam-browser-transfer.py
       - tests/integration/check-official-steam-browser-upgrade.py
+      - tests/integration/check-provided-steam-bridge-profile.py
+      - tests/integration/htmlipc/bridge_profile_fixture.cpp
+      - tools/inspect-steam-browser-update.py
+      - tools/steam-htmlipc-*.py
+      - build/htmlipc/runtime/proven*
+      - tests/host/htmlipc/test_stream_codec.cpp
+      - tests/integration/check-steam-wire-evidence.py
+      - tools/verify-steam-core-signature.py
+      - tests/integration/check-steam-core-signature.py
+      - docs/forensics/STEAM_CORE_20261216_ABI.json
       - tests/host/build-native-log-file-fixture.py
       - tests/host/htmlipc/test_native_log_file.c
       - app/Madeira/SteamBrowserRuntime.swift
@@ -107,9 +127,25 @@ jobs:
           persist-credentials: false
           fetch-depth: 0
       - name: Install static PE reader dependencies
-        run: python3 -m pip install --disable-pip-version-check capstone==5.0.3 protobuf==5.29.5 pefile==2024.8.26
+        run: python3 -m pip install --disable-pip-version-check capstone==5.0.3 protobuf==5.29.5 pefile==2024.8.26 asn1crypto==1.5.1 cryptography==46.0.3
       - name: Exercise production installer against old and updated official core files
         run: python3 tests/integration/check-official-steam-bridge-profiles.py --download-official
+      - name: Retrieve pinned December core and compare the HTMLIPC contract
+        run: |
+          mkdir -p inspection
+          python3 tools/inspect-steam-browser-update.py --pinned-december --core-file "$RUNNER_TEMP/chromehtml.dll" --output inspection/steam-browser-update.json
+          python3 tests/integration/check-steam-wire-evidence.py inspection/steam-browser-update.json
+      - name: Verify signed Valve image and timestamp against independent trust roots
+        run: |
+          python3 tools/verify-steam-core-signature.py --core-file "$RUNNER_TEMP/chromehtml.dll" --output inspection/signature.json
+          cmp inspection/signature.json docs/forensics/STEAM_CORE_20261216_AUTHENTICODE.json
+          python3 tests/integration/check-steam-core-signature.py --core-file "$RUNNER_TEMP/chromehtml.dll"
+          set -eo pipefail
+          sudo apt-get -qq update
+          sudo apt-get install -y osslsigncode
+          osslsigncode verify -CAfile /etc/ssl/certs/ca-certificates.crt -TSA-CAfile /etc/ssl/certs/ca-certificates.crt -in "$RUNNER_TEMP/chromehtml.dll" | tee inspection/Authenticode.txt
+      - name: Compare installed and new bridge installers on the December core
+        run: python3 tests/integration/check-provided-steam-bridge-profile.py --core-file "$RUNNER_TEMP/chromehtml.dll"
   browser-cache:
     runs-on: xcode-27
     timeout-minutes: 15
@@ -132,4 +168,6 @@ jobs:
       - name: Load pinned Wine file syscalls for upgrade routing control
         run: git submodule update --init --depth 1 wine
       - name: Verify upgrade recovery, routed logging and zero-download subsequent reuse
-        run: python3 tests/integration/check-official-steam-browser-upgrade.py --download-official
+        run: |
+          python3 tools/inspect-steam-browser-update.py --core-only --pinned-december --core-file "$RUNNER_TEMP/chromehtml.dll"
+          python3 tests/integration/check-official-steam-browser-upgrade.py --download-official --core-file "$RUNNER_TEMP/chromehtml.dll"

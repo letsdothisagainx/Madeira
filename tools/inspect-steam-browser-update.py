@@ -1,14 +1,11 @@
 #!/usr/bin/env python3
 """Read public Valve packages; never install, load, execute or alter their PEs.
 
-This disposable CI inspection deliberately makes no HTMLIPC ABI or runtime
-readiness claim. In particular an iOS mapped-image size may include Madeira's
-alignment padding: compare actual PE headers, not only a runtime log extent.
+Recheck the December manifest pins or inspect a future rolling update for
+manual review. Runtime browser readiness requires a live launch.
 """
 import argparse
 import bisect
-import capstone as cs
-import pefile
 import hashlib
 import importlib.util
 import json
@@ -612,6 +609,11 @@ class WireInspector:
     MAX_CASE_BYTES = 192
 
     def __init__(self, raw):
+        # Only the ABI pass needs a disassembler. The Swift integration test
+        # extracts the pinned package with the Python standard library.
+        global pefile, cs
+        import capstone as cs
+        import pefile
         wire_require(64 <= len(raw) <= self.MAX_FILE, 'input size exceeds bound')
         self.raw = raw
         self.pe = pefile.PE(data=raw, fast_load=True)
@@ -974,53 +976,283 @@ def checkpoint(path, report):
     path.write_text(text)
 
 
+# Pinned checks use the package references recorded during direct Valve
+# manifest inspection. Never ask today's rolling manifest to supply a past DLL.
+ROOT = Path(__file__).resolve().parents[1]
+DECEMBER_REVIEW = ROOT / 'docs/forensics/STEAM_CORE_20261216_ABI.json'
+CORE = 'bin/chromehtml.dll'
+HELPER = 'bin/cef/cef.win64/steamwebhelper.exe'
+
+
+def digest(value):
+    """Canonical JSON digest of a reviewed, deterministic evidence set."""
+    return hashlib.sha256(json.dumps(value, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
+
+
+def check_component(desc, expected):
+    require({k: desc[k] for k in expected} == expected and desc['machine'] == '8664' and
+            desc['pointer_bits'] == 64, 'component differs from reviewed AMD64 file')
+
+
+def checked_pins():
+    review = json.loads(DECEMBER_REVIEW.read_text())
+    manifest = review['manifest']
+    require(manifest['source'] == ORIGIN and manifest['file'] == 'steam_client_win64' and
+            manifest['version'] == '1797451042', 'unexpected recorded manifest')
+    for key in ('bins_win64', 'bins_webhelpers_win64'):
+        name, size, sha = manifest['packages'][key]
+        require(re.fullmatch(key + r'\.zip\.[0-9a-f]{40}', name) and 0 < size <= 128 << 20 and
+                re.fullmatch('[0-9a-f]{64}', sha), 'invalid recorded package')
+    return review
+
+
+def read_command_table(source, table):
+    blocks = re.findall(r'static constexpr MapEntry\s+' + table + r'\[\]\s*=\s*\{(.*?)\};', source, re.S)
+    require(len(blocks) == 1, 'missing or duplicate production command table ' + table)
+    entries = {}
+    pattern = r'\{(\d+),\s*(\d+),\s*MessageKind::(\w+)\},\s*//\s*(CMsg\w+)'
+    for line in blocks[0].splitlines():
+        line = line.strip()
+        if not line or line.startswith('//'):
+            continue
+        match = re.fullmatch(pattern, line)
+        require(match, 'unreviewed command table syntax in ' + table)
+        number, legacy, kind, name = match.groups()
+        require(name not in entries, 'duplicate message name in ' + table)
+        entries[name] = [int(number), int(legacy), kind]
+    for column in (0, 1):
+        require(entries and len({v[column] for v in entries.values()}) == len(entries),
+                'duplicate or absent wire IDs in ' + table)
+    return entries
+
+
+def command_identities(report, side):
+    commands = {}
+    for item in (report['wire_receiver_evidence'][side], report['helper_wire_receiver_evidence'][side],
+                 report['wire_sender_evidence'][side + '_helper'], report['wire_sender_evidence'][side + '_core']):
+        for key, value in item.get('proven_receiver_bindings', item.get('bindings', {})).items():
+            require(key not in commands or commands[key] == value['name'], 'conflicting command witnesses')
+            commands[key] = value['name']
+    require(len(set(commands.values())) == len(commands), 'ambiguous command identities')
+    return commands
+
+
+def reviewed_profile(report, side):
+    layout = report['layout_review'][side]
+    profile = report['native_profiles'][side]
+    init = layout['init']
+    witnesses = layout['pair_argument_witnesses']
+    require(not layout['review_required'] and len(witnesses) == 2 and
+            len(layout['stream_publication_children']) == 1, 'stream publication changed')
+    child = layout['stream_publication_children'][0]
+    handshake = next(c for c in layout['init_children'] if c['rva'] == child['caller'])
+    require(len(profile['controller_tables']) == len(profile['stream_tables']) == 1 and
+            layout['controller']['methods'][4] == init['rva'] and layout['stream']['slots'] == 7 and
+            layout['exports'] == {'CreateInterface': profile['factory']['rva']} and
+            witnesses[0]['call'] == handshake['rva'] and
+            handshake['stream_slots'] == ['stream-slot-3', 'stream-slot-6', 'stream-slot-4', 'stream-slot-5'],
+            'incorrect controller Init, export or handshake')
+    for slot, size in ((3, 76), (4, 72)):
+        calls = [c for c in handshake['calls'] if c['resolved'] == ['stream-slot-' + str(slot)]]
+        require(len(calls) == 1 and f'mov r8d, {size:#x}' in calls[0]['setup'], 'bootstrap record size changed')
+    code = [asm for _, asm in child['instructions']]
+    require('mov rsi, rcx' in code and 'mov qword ptr [rsi], rdi' in code and
+            'mov qword ptr [rsi + 8], rbx' in code and code.count('mov r8d, 0x1900000') == 2,
+            'stream pair storage or capacity changed')
+    return dict(file_sha256=layout['file_sha256'], controller_slots=layout['controller']['slots'],
+                controller_table=layout['controller']['rva'], controller_object=layout['registry']['returned_object_rva'],
+                stream_table=layout['stream']['rva'], stream_entries=layout['stream']['methods'],
+                factory=profile['factory']['rva'], init=init['rva'], handshake=handshake['rva'],
+                publish=child['rva'], publish_shape_sha256=child['shape_sha256'],
+                layout_sha256=digest(layout), native_profile_sha256=digest(profile))
+
+
+def reviewed_wire(report, side):
+    result = {}
+    for part, key in (('core', 'wire_receiver_evidence'), ('helper', 'helper_wire_receiver_evidence')):
+        receiver = report[key][side]
+        require(len(receiver['receiver_switches']) == 1, 'unexpected receiver switch count')
+        switch = receiver['receiver_switches'][0]
+        sender = report['wire_sender_evidence'][side + '_' + part]
+        # Include actual wrapper stores, forwarding calls, bounds, encoder and
+        # switch evidence. Review-only calls are never promoted to bindings.
+        result[part] = dict(receiver_first=switch['first_command'], receiver_last=switch['last_command'],
+                            receiver_count=len(receiver['proven_receiver_bindings']),
+                            receiver_sha256=digest(receiver['proven_receiver_bindings']),
+                            switch_table_sha256=switch['table_bytes_sha256'],
+                            untyped_cases_sha256=digest(switch['untyped_cases']),
+                            sender_count=len(sender['bindings']), sender_sha256=digest(sender['bindings']))
+    commands = command_identities(report, side)
+    result.update(typed_count=len(commands), typed_sha256=digest(commands))
+    return result
+
+
+def dedicated_evidence(report, side, manual):
+    """Pin the seven reviewed cases without labelling them encoder witnesses."""
+    rows = report['wire_sender_evidence'][side + '_helper']['review_only_constants']
+    helper_cases = report['helper_wire_receiver_evidence'][side]['receiver_switches'][0]['untyped_cases']
+    core_cases = report['wire_receiver_evidence'][side]['receiver_switches'][0]['untyped_cases']
+    evidence = {}
+    for name, pair in manual.items():
+        number = pair[0 if side == 'old' else 1]
+        if name.startswith('CMsgJS'):
+            # A dispatch call directly targets a method referencing the named
+            # wrapper. The generic in-case stack-store pass cannot reach it.
+            targets = [case['targets'][-2] for case in helper_cases.values()
+                       if case['ids'] == [number] and case['shape'][-2:] == ['call', 'jmp']]
+            require(len(targets) == 1, 'missing dedicated JS dispatch for ' + name)
+            found = [[begin, wrapper] for wrapper, begin, _, _ in rows[name] if begin == targets[0]]
+        else:
+            # A constant near a wrapper in the same function is corroboration
+            # only. Keep pinned switch bodies and the request/response context.
+            found = [[begin, wrapper, addr] for wrapper, begin, _, values in rows[name]
+                     for addr, args in values if args == f'edx, {number:#x}']
+            if name == 'CMsgStartRequestResponse':
+                request = report['wire_sender_evidence'][side + '_helper']['bindings'][str(number-1)]
+                require(request['name'] == 'CMsgStartRequest' and len(found) == 1 and
+                        int(found[0][0], 16) <= int(request['call']['rva'], 16) < int(found[0][2], 16) and
+                        int(found[0][1], 16) - int(found[0][2], 16) == 25,
+                        'dedicated request/response evidence changed')
+            else:
+                require(any(number in c['ids'] for c in core_cases.values()), 'missing core case for ' + name)
+        require(found, 'missing reviewed wrapper for ' + name)
+        evidence[name] = found
+    return evidence
+
+
+def check_december(report, pins, source):
+    require(report['manifest'] == pins['manifest'], 'unreviewed Valve manifest, inspect with --review-only')
+    for path in (CORE, HELPER):
+        check_component(report['current_components'][path], pins['components'][path])
+    profiles = report['native_profiles']
+    for side in ('old', 'current'):
+        require(reviewed_profile(report, side) == pins['profiles'][side], side + ' controller/stream ABI changed')
+        wire = reviewed_wire(report, side)
+        wire['dedicated'] = dedicated_evidence(report, side, pins['wire']['reviewed_untyped'])
+        require(wire == pins['wire'][side], side + ' receiver/sender witnesses changed')
+    # Inspect the actual sender and receiving case, independent of the map.
+    # Command 67 was SteamID. On this build it is a controller-global, one-way
+    # splash handle with no I386 equivalent. Never forward it as account data.
+    for part in ('core', 'helper'):
+        controls = report['wire_sender_evidence']['current_'+part]['review_only_controls']
+        require(digest(controls['CMsgSplashWindow']) == pins['splash'][part],
+                'changed splash controller or receiver')
+    before, after = profiles['old'], profiles['current']
+    require(len(before['stream_complete_methods']) == len(after['stream_complete_methods']) == 7,
+            'incomplete native stream method set')
+
+    def references(method):
+        return [[(ref['kind'], ref.get('name') if ref['kind'] == 'named-target' else
+                  ref.get('instruction_index') if ref['kind'] == 'local' else ref.get('section'))
+                 for ref in instruction['references']] for instruction in method['instructions']]
+
+    for old_method, new_method in zip(before['stream_complete_methods'], after['stream_complete_methods']):
+        require(old_method['control_flow_statically_closed'] and new_method['control_flow_statically_closed'] and
+                old_method['relative_encoding_shape_sha256'] == new_method['relative_encoding_shape_sha256'] and
+                references(old_method) == references(new_method), 'native stream ABI or named target changed')
+    for key in ('embedded_protobuf_comparison', 'helper_embedded_protobuf_comparison'):
+        comparison = report[key]
+        for side in ('old', 'current'):
+            require(comparison[side + '_files']['htmlmessages.proto']['sha256'] == pins['schema'][side],
+                    'unreviewed HTMLIPC descriptor')
+        require(digest(comparison['changed_fields']) == pins['schema']['changed_fields_sha256'] and
+                all(ok or name == 'htmlmessages.proto' for name, ok in comparison['files_identical'].items()),
+                'unreviewed protobuf change')
+    old, current = read_command_table(source, 'entries'), read_command_table(source, 'december_entries')
+    require(digest(old) == pins['wire']['legacy_map_sha256'] and old.keys() == current.keys(),
+            'legacy bridge map or routed command set changed')
+    manual = pins['wire']['reviewed_untyped']
+    for side, table, column in (('old', old, 0), ('current', current, 1)):
+        names = command_identities(report, side)
+        unresolved = set()
+        for name, (number, legacy, kind) in table.items():
+            require([legacy, kind] == old[name][1:], 'legacy ID or codec changed for ' + name)
+            if name in manual:
+                require(manual[name][column] == number and str(number) not in names,
+                        'unexpected untyped mapping for ' + name)
+                unresolved.add(name)
+            else:
+                require(names.get(str(number)) == name, 'missing/contradicted command witness for ' + name)
+        require(unresolved == set(manual), 'reviewed command exception set changed')
+    return dict(result='passed', native_entry_cfg_count=7, controller_init='reviewed December layout',
+                embedded_core_and_helper_descriptors='reviewed HTMLIPC changes only',
+                maintained_proven_count=len(current)-len(manual), unresolved_maintained_count=len(manual),
+                scope='Static comparison. Reviewed untyped case evidence is separate from typed bindings. '
+                      'Runtime readiness and signature trust require independent checks.')
+
+
+def rolling_manifest(temporary):
+    manifest_file = temporary / 'manifest'
+    result = fetch('steam_client_win64', manifest_file, 1 << 20)
+    manifest = manifest_file.read_text()
+    version = re.search(r'"version"\s+"([0-9]+)"', manifest)
+    require(version is not None, 'manifest has no version')
+    result['version'] = version[1]
+    packages = {}
+    for package in ('bins_win64', 'bins_webhelpers_win64', 'bins_cef_win64'):
+        block = re.search(r'"' + package + r'"\s*\{([^{}]+)\}', manifest)
+        require(block is not None, 'missing manifest package ' + package)
+        values = dict(re.findall(r'"([A-Za-z0-9_]+)"\s+"([^"\r\n]+)"', block[1]))
+        require(re.fullmatch(package + r'\.zip\.[0-9a-f]{40}', values.get('file', '')) is not None, 'unsupported package container')
+        require(re.fullmatch(r'[0-9a-f]{64}', values.get('sha2', '')) is not None, 'missing authenticated package digest')
+        packages[package] = [values['file'], int(values['size']), values['sha2']]
+    result['packages'] = packages
+    return result
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--output', type=Path, required=True)
+    parser.add_argument('--output', type=Path)
+    parser.add_argument('--pinned-december', action='store_true',
+                        help='Recheck the reviewed December packages without consulting the rolling manifest')
+    parser.add_argument('--core-only', action='store_true',
+                        help='Extract only the exact pinned core for a separate integration test')
     parser.add_argument('--core-file', type=Path, help='temporary local copy for offline signature verification')
     parser.add_argument('--review-only', action='store_true',
                         help='Collect comparison evidence for manual review without declaring an ABI match')
     args = parser.parse_args()
+    if args.core_only:
+        if not args.pinned_december or not args.core_file or args.review_only or args.output:
+            parser.error('--core-only requires --pinned-december --core-file FILE and no other modes')
+    elif not args.output:
+        parser.error('the ABI inspection requires --output FILE')
+    pins = checked_pins()
     report = {'format': 1, 'mode': 'read-only-public-file-inspection',
               'runtime_readiness': 'unmeasured', 'trust_scope': 'HTTPS Valve manifest plus package SHA-256; no VAC verdict'}
     with tempfile.TemporaryDirectory(prefix='madeira-steam-browser-inspection-') as name:
         temporary = Path(name)
-        manifest_file = temporary / 'manifest'
-        report['manifest'] = fetch('steam_client_win64', manifest_file, 1 << 20)
-        manifest = manifest_file.read_text()
-        version = re.search(r'"version"\s+"([0-9]+)"', manifest)
-        require(version is not None, 'manifest has no version')
-        report['manifest']['version'] = version[1]
-        packages = {}
-        for package in ('bins_win64', 'bins_webhelpers_win64', 'bins_cef_win64'):
-            block = re.search(r'"' + package + r'"\s*\{([^{}]+)\}', manifest)
-            require(block is not None, 'missing manifest package ' + package)
-            values = dict(re.findall(r'"([A-Za-z0-9_]+)"\s+"([^"\r\n]+)"', block[1]))
-            require(re.fullmatch(package + r'\.zip\.[0-9a-f]{40}', values.get('file', '')) is not None, 'unsupported package container')
-            require(re.fullmatch(r'[0-9a-f]{64}', values.get('sha2', '')) is not None, 'missing authenticated package digest')
-            packages[package] = (values['file'], int(values['size']), values['sha2'])
-        report['manifest']['packages'] = packages
+        report['manifest_source'] = 'recorded December package pins' if args.pinned_december else 'current Valve HTTPS'
+        report['manifest'] = pins['manifest'] if args.pinned_december else rolling_manifest(temporary)
+        packages = report['manifest']['packages']
         print('Valve manifest', report['manifest'], flush=True)
-        checkpoint(args.output, report)
+        if not args.core_only:
+            checkpoint(args.output, report)
         report['current_packages'] = []
         selected = {}
-        for package in ('bins_win64', 'bins_webhelpers_win64'):
+        needed = ('bins_win64',) if args.core_only else ('bins_win64', 'bins_webhelpers_win64')
+        for package in needed:
             file, size, sha = packages[package]
             path = temporary / (package + '.zip')
             report['current_packages'].append(fetch(file, path, 128 << 20, size, sha))
-            wanted = {'bin/chromehtml.dll', 'bin/steamservice.dll', 'bin/steamservice.exe',
+            wanted = {CORE} if args.core_only else {CORE, 'bin/steamservice.dll', 'bin/steamservice.exe',
                       'bin/cef/cef.win64/steamwebhelper.exe', 'steamclient64.dll', 'steamclient.dll'}
             for member, data in select(path, wanted).items():
                 require(member not in selected, 'duplicate selected component')
                 selected[member] = data
-        require('bin/chromehtml.dll' in selected and 'bin/cef/cef.win64/steamwebhelper.exe' in selected, 'required current components absent')
+        require(CORE in selected and (args.core_only or HELPER in selected), 'required current components absent')
         report['current_components'] = {member: PE(data).describe() for member, data in selected.items()}
-        current = PE(selected['bin/chromehtml.dll'])
+        if args.pinned_december:
+            for member in (CORE,) if args.core_only else (CORE, HELPER):
+                check_component(report['current_components'][member], pins['components'][member])
+        current = PE(selected[CORE])
         require(current.bits == 64 and current.machine == 0x8664, 'expected AMD64 browser core')
         print('Current core', len(current.data), hashlib.sha256(current.data).hexdigest(), flush=True)
         if args.core_file:
             with args.core_file.open('xb') as output:
                 output.write(current.data)
+        if args.core_only:
+            print('Extracted pinned official core only. ABI and signature checks run separately.')
+            return
         report['candidate_layout'] = describe_layout(current)
         checkpoint(args.output, report)
         old_path = temporary / 'old-core.zip'
@@ -1060,17 +1292,10 @@ def main():
         new_core_sender = sender.extract_sender_evidence(current.data, WireInspector)
         report['wire_sender_evidence'] = {'old_helper': old_sender, 'current_helper': new_sender,
                                           'old_core': old_core_sender, 'current_core': new_core_sender}
-        def combined(*evidence):
-            result = {}
-            for item in evidence:
-                for key, value in item.get('proven_receiver_bindings', item.get('bindings', {})).items():
-                    require(key not in result or result[key] == value['name'], 'conflicting command identities in actual receivers')
-                    result[key] = value['name']
-            return result
-        old_commands = combined(old_wire, old_helper_wire, old_sender, old_core_sender)
-        current_commands = combined(new_wire, new_helper_wire, new_sender, new_core_sender)
-        source = (Path(__file__).resolve().parents[1] / 'build/htmlipc/runtime/proven_map.cpp').read_text()
-        maintained = {number: name for number, legacy, name in re.findall(r'\{(\d+),(\d+),MessageKind::\w+\}, // (CMsg\w+)', source)}
+        old_commands = command_identities(report, 'old')
+        current_commands = command_identities(report, 'current')
+        source = (ROOT / 'build/htmlipc/runtime/proven_map.cpp').read_text()
+        maintained = {str(row[0]): name for name, row in read_command_table(source, 'december_entries').items()}
         report['combined_receiver_comparison'] = {
             'exact_binding_set_unchanged': old_commands == current_commands,
             'old_count': len(old_commands), 'current_count': len(current_commands),
@@ -1091,39 +1316,7 @@ def main():
         if args.review_only:
             print('Inspection only. No runtime profile approved. Commands, schemas and controller require review.')
             return
-        # These are executable regression gates, not assertions of device UI,
-        # full wire-map exhaustiveness, certificate trust or VAC acceptance.
-        before, after = report['native_profiles']['old'], report['native_profiles']['current']
-        require(len(before['stream_tables']) == len(after['stream_tables']) == 1 and
-                len(before['controller_tables']) == len(after['controller_tables']) == 1,
-                'native RTTI identities are ambiguous')
-        require(len(before['stream_complete_methods']) == len(after['stream_complete_methods']) == 7,
-                'incomplete native stream method set')
-        for old_method, new_method in zip(before['stream_complete_methods'], after['stream_complete_methods']):
-            require(old_method['control_flow_statically_closed'] and new_method['control_flow_statically_closed'] and
-                    old_method['relative_encoding_shape_sha256'] == new_method['relative_encoding_shape_sha256'],
-                    'native stream registers, member offsets, constants or control-flow encoding changed')
-            def references(method):
-                return [[(ref['kind'], ref.get('name') if ref['kind'] == 'named-target' else
-                          ref.get('instruction_index') if ref['kind'] == 'local' else ref.get('section'))
-                         for ref in instruction['references']] for instruction in method['instructions']]
-            require(references(old_method) == references(new_method), 'native local branch target or imported API identity changed')
-        require(before['controller_init']['relative_encoding_shape_sha256'] == after['controller_init']['relative_encoding_shape_sha256'],
-                'controller Init member layout/instruction shape changed')
-        for key in ('embedded_protobuf_comparison', 'helper_embedded_protobuf_comparison'):
-            comparison = report[key]
-            require('htmlmessages.proto' in comparison['files_identical'] and
-                    all(comparison['files_identical'].values()), 'embedded protobuf descriptor bytes changed')
-        comparison = report['combined_receiver_comparison']
-        require(comparison['exact_binding_set_unchanged'] and not comparison['contradicted_maintained_bindings'],
-                'actual command/type instruction witnesses changed or contradict the maintained map')
-        report['regression_gates'] = {'result': 'passed', 'native_entry_cfg_count': 7,
-            'native_named_api_and_local_branch_targets': 'unchanged',
-            'controller_init_member_layout': 'unchanged', 'embedded_core_and_helper_descriptors': 'byte-identical',
-            'known_command_instruction_bindings': 'unchanged',
-            'maintained_proven_count': comparison['proven_maintained_count'],
-            'unresolved_maintained_count': len(comparison['unresolved_maintained_bindings']),
-            'scope': 'Static actual-file regression only; unresolved IDs remain explicitly unresolved and no device/browser/VAC success is asserted.'}
+        report['regression_gates'] = check_december(report, pins, source)
     checkpoint(args.output, report)
     print(report['regression_gates'])
 

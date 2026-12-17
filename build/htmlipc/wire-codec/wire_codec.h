@@ -14,7 +14,8 @@ enum class Direction { CurrentToLegacy, LegacyToCurrent };
 enum class MessageKind { OpaqueCommon, BrowserCreate };
 /* The owner must supply its independently proven current/legacy command map.
  * There is no default identity map or guessed command ID. A configured pair
- * must have the same pinned message name and schema, except BrowserCreate.
+ * must have the same pinned message name and compatible protobuf fields, except
+ * BrowserCreate. Reviewed optional additions pass through unchanged.
  * Unknown/new/removed commands must be absent. No C++ protobuf object crosses
  * this boundary. IDs in the fixture are exclusively test fixtures. */
 struct MapEntry { U32 current_command; U32 legacy_command; MessageKind kind; };

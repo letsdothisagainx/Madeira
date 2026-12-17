@@ -216,12 +216,14 @@ for spoof in ["spoof-marker.zip", "spoof-marker-case.zip"] {
 try checked("current-core") { try F.core(core, steamRoot: steam, recipe: recipe, digest: digestFile) }
 fails("core outside Steam") { try F.core(core, steamRoot: base, recipe: recipe, digest: digestFile) }
 // Hash-provider injection exercises production compatibility selection only.
-// These fixture bytes are NOT either genuine Valve DLL. Official-archive
-// integration independently verifies the actual binaries and all 80 records.
+// Use test-owned bytes here. The official-archive integration independently
+// exercises real CryptoKit, an atomic Valve core replacement and all 80 records.
 let oldCoreSHA = "37f5ddbe874362d729b7cd33504943a9d649d845525afae4bcc2af36ab971f4b"
 let updatedCoreSHA = "7afabbd8fae70a1b9831546d4c126ebd74c18796457e3a12fa259f529f7f2266"
 let reviewedCoreSHA = "872c1373defbe853260b5eed5e8b25ab85a680a05b1801cb12e01df7aabb1736"
-assert(F.officialCompatibleCoreSHA256 == [oldCoreSHA, updatedCoreSHA, reviewedCoreSHA])
+let decemberCoreSHA = "48e1c6a1e8e5384186a8c8e43e1b3149cb5a82995425e8caca20a2aff316fb4e"
+let reviewedPins = [oldCoreSHA, updatedCoreSHA, reviewedCoreSHA, decemberCoreSHA]
+assert(F.officialCompatibleCoreSHA256 == reviewedPins)
 assert(F.official.coreSHA256 == oldCoreSHA && F.official.expectedFiles + 1 == 80)
 // Metadata-only 80-record shape; no placeholder records are materialized into
 // an official cache or accepted as files. The archive integration uses real
@@ -235,9 +237,13 @@ for index in officialRecords.count..<F.official.expectedFiles {
 }
 officialRecords.append(F.generatedRecord(recipe: F.official))
 let officialBefore = try JSONEncoder().encode(F.manifest(recipe: F.official, records: officialRecords))
-for selected in [oldCoreSHA, updatedCoreSHA, reviewedCoreSHA] {
+for selected in reviewedPins {
     let result = try F.compatibleCoreSHA256(core, steamRoot: steam, recipe: F.official, digest: { _ in selected })
     assert(result == selected)
+    let nearMiss = String(selected.dropLast()) + (selected.last == "0" ? "1" : "0")
+    fails("one differing hash digit must reject") {
+        try F.core(core, steamRoot: steam, recipe: F.official, digest: { _ in nearMiss })
+    }
     try F.core(core, steamRoot: steam, recipe: F.official, digest: { _ in selected })
     fails("foreign recipe cannot inherit official core compatibility") {
         try F.core(core, steamRoot: steam, recipe: recipe, digest: { _ in selected })
@@ -257,7 +263,7 @@ do {
         let report = issue.diagnostic(phase: "core", recipe: F.official)
         assert(report.contains("component=bin/chromehtml.dll reason=unsupported-profile"))
         assert(report.contains("sha256=" + unknown) && report.contains("bytes=\(bytes.count) machine=unknown"))
-        assert(report.contains("supported-profiles=3 cache-enumeration=not-started"))
+        assert(report.contains("supported-profiles=\(reviewedPins.count) cache-enumeration=not-started"))
         assert(!report.contains(steam.path) && !report.contains(temp.path) && !report.contains("\n"))
         assert(issue.errorDescription!.contains("bin/chromehtml.dll") && issue.errorDescription!.contains(String(unknown.prefix(16))))
     }
@@ -272,7 +278,7 @@ do {
         assert(issue.reason == .unsupportedProfile && issue.bytes == 512 && issue.machine == 0x8664,
                issue.diagnostic(phase: "fixture-pe-identity", recipe: F.official))
         assert(issue.sha256 == digest(try! fixture("amd64.exe")))
-        assert(issue.diagnostic(phase: "pre-commit", recipe: F.official).contains("machine=8664 supported-profiles=3 cache-enumeration=separate"))
+        assert(issue.diagnostic(phase: "pre-commit", recipe: F.official).contains("machine=8664 supported-profiles=\(reviewedPins.count) cache-enumeration=separate"))
     }
     try bytes.write(to: core)
     var digestCalled = false
@@ -299,8 +305,8 @@ do {
     assert(try! Data(contentsOf: core) == bytes)
     print("PASS actual core admission diagnostics: known profiles retained, unknown full hash/size/PE machine attributed, outside location rejected before digest, malformed provider values redacted; no cache enumeration or trust claim")
 }
-// Matching the public cache identifier is insufficient to obtain the second
-// core profile. Every altered recipe field retains its original exact pin.
+// Matching the public cache identifier cannot authorize additional
+// core profiles. Every altered recipe field retains its original exact pin.
 let spoofedRecipes = [
     F.Recipe(id: F.official.id, coreSHA256: oldCoreSHA, prefix: F.official.prefix,
         expectedFiles: F.official.expectedFiles, packages: [package], keys: F.official.keys, marker: F.official.marker),
@@ -314,7 +320,7 @@ let spoofedRecipes = [
         expectedFiles: F.official.expectedFiles, packages: F.official.packages, keys: F.official.keys, marker: generated)
 ]
 for spoof in spoofedRecipes {
-    for selected in [updatedCoreSHA, reviewedCoreSHA] {
+    for selected in reviewedPins.dropFirst() {
         fails("altered official recipe cannot inherit an additional reviewed core profile") {
             try F.core(core, steamRoot: steam, recipe: spoof, digest: { _ in selected })
         }
@@ -339,7 +345,7 @@ let beforeManifest = try JSONDecoder().decode(F.Manifest.self, from: officialBef
 let afterManifest = try JSONDecoder().decode(F.Manifest.self, from: officialAfter)
 assert(beforeManifest == afterManifest)
 assert(afterManifest.files.count == 80)
-print("PASS production core compatibility selection: exact three reviewed profile hashes, full-recipe isolation, unknown/hash/path/symlink rejection, unchanged 80-record cache identity; injected hash-provider fixture, not Valve trust authentication")
+print("PASS production core compatibility selection: exact four reviewed profile hashes, full-recipe isolation, unknown/hash/path/symlink rejection, unchanged 80-record cache identity; injected hash-provider fixture, not Valve trust authentication")
 fails("active owner acquisition") { _ = try F.ownerRoot(cacheBase: base, steamRoot: steam, idle: { false }) }
 let alien = base.appendingPathComponent("SteamBrowserRuntime")
 try fm.createDirectory(at: alien, withIntermediateDirectories: false)
