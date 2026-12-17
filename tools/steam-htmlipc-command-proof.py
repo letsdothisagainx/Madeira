@@ -204,7 +204,28 @@ def extract_sender_evidence(raw, wire_class):
                     if item.mnemonic == 'jmp':
                         continue
                 pending.append((item.address + item.size, next_regs, next_objects))
-    return {'scope': 'Bounded AMD64 stack-wrapper, constant-command and ordinary encoder forwarding instruction witnesses; not exhaustive semantic equivalence.',
+    # New control messages need explicit review before deciding whether they
+    # have a legacy representation. Keep receiver, wrapper and argument
+    # evidence separate from ordinary proven command mappings.
+    controls = {}
+    for name in ('CMsgSplashWindow', 'CMsgSetSimulatedLatency', 'CMsgStartTracing'):
+        if name not in review:
+            continue
+        def instructions(lo, size):
+            items = []
+            for ins in a.md.disasm(a.data(lo, size), lo, count=90):
+                items.append([hex(ins.address), ins.mnemonic, ins.op_str])
+                if ins.mnemonic in ('ret', 'int3'):
+                    break
+            return items
+        methods = {lo:instructions(int(lo,16),min(480,int(hi,16)-int(lo,16)))
+                   for _,lo,hi,values in review[name]
+                   if any(arg.startswith('edx, 0x') and int(arg[5:],16) > 32 for _,arg in values)}
+        cases = {k:instructions(int(v['case_rva'],16),220)
+                 for switch in a.receivers() for k,v in switch['bindings'].items() if v['name']==name}
+        controls[name] = dict(methods=methods, cases=cases)
+    return {'review_only_controls': controls,
+            'scope': 'Bounded AMD64 stack-wrapper, constant-command and ordinary encoder forwarding instruction witnesses; not exhaustive semantic equivalence.',
             'bindings': bindings, 'count': len(bindings), 'bounded_or_indirect_exits': unresolved,
             'review_only_constants': review,
             'review_only_calls': [list(key)+[at] for key,at in calls.items()],
