@@ -101,6 +101,11 @@ enum MadeiraConfig {
 final class LogStore { static let shared = LogStore(); var lines: [String] = []; func log(_ s: String) { lines.append(s) } }
 var published: (Int32, Int32) = (0, 0)
 func winios_display_mode_changed(_ w: Int32, _ h: Int32) { published = (w, h) }
+// Record the native Winios.h boundary used by LibraryController.configure.
+var inputContexts: [(UInt32,Int32)] = []
+func winios_input_context(_ bit: UInt32, _ blocked: Int32) {
+    inputContexts.append((bit,blocked))
+}
 var vsync: Int32 = -1
 func madeira_set_vsync_locked(_ mode: Int32) { vsync = mode }
 enum ProMotionIntent {
@@ -493,6 +498,9 @@ got = []
 c.configure(enabled: false, ownsInput: true)
 c.sample(buttons: 0x1000, lx: 0, ly: 0); pump()
 expect(got.isEmpty && !c.ownsInput, "developer interface: no navigation")
+expect(inputContexts.count == 3 && inputContexts[0] == (2,1) &&
+       inputContexts[1] == (2,0) && inputContexts[2] == (2,0),
+       "library blocks guest input only while enabled and owning input")
 _ = sub
 exit(failed == 0 ? 0 : 1)
 '''

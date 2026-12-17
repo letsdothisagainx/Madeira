@@ -179,8 +179,13 @@ require('if let profile { library.begin(profile, dock: game) }' in start and sta
 configure = block(library, 'func configureLaunch()')
 require(configure.index('if steamAppID != nil {') < configure.index('setenv("MADEIRA_EXE"'),
         "a Steam game's profile leaves Dock's program, arguments and desktop in place")
-begin = block(library, 'func begin(_ entry: LibraryEntry, remember: Bool = true, dock: DockGame? = nil)')
-require('if remember { var played = entry; played.lastPlayed = Date(); save(played) }' in begin,
+begin = block(library, 'func begin(_ entry: LibraryEntry,')
+require(re.search(r'remember:\s*Bool\s*=\s*true,\s*dock:\s*DockGame\?\s*=\s*nil,\s*'
+                  r'nativeSteamAppID:\s*Int\?\s*=\s*nil\s*\)', begin.partition('{')[0])
+        and re.search(r'if let app\s*=\s*nativeSteamAppID\s*\{', begin),
+        'Dock starts default to no native Steam launch observer')
+require('if remember { var played = entry; played.lastPlayed = Date(); save(played) }' in begin
+        and begin.count('save(') == 1 and begin.count('.lastPlayed =') == 1,
         'begin(remember: false) neither adds nor stamps an entry')
 dock_entry = block(onboarding, 'static func dockSession(')
 require('entry.desktop = true' in dock_entry and 'save(' not in dock_entry, 'the Dock session entry is a desktop session, never saved')
