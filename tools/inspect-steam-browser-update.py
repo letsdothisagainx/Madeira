@@ -908,9 +908,34 @@ def wire_extract_command_evidence(data):
 
 
 
+def describe_layout(image):
+    """Report candidates, never enroll one. Matching names or size cannot authorize a profile."""
+    helper = occurrences(image, b'bin/cef/cef.win64/steamwebhelper.exe\0')
+    return {
+        'stream': rtti_tables(image, '.?AVCSharedMemStream@@', 7),
+        'controller': rtti_tables(image, '.?AVCHTMLController@@', 42),
+        'interfaces': interface_registry(image, 'ChromeHTML_Controller_003'),
+        'exports': {name: hex(rva) for name, rva in image.exports().items()},
+        'stream_type_names': occurrences(image, b'.?AVCSharedMemStream@@\0'),
+        'interface_type_names': occurrences(image, b'.?AVIMemStream@@\0'),
+        'helper': helper,
+        'helper_pointers': [occurrences(image, struct.pack('<Q', image.base + int(entry['rva'], 16)))
+                            for entry in helper if entry['rva']],
+    }
+
+
+def checkpoint(path, report):
+    """Leave a bounded, explicitly unqualified review even if a later gate rejects it."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    text = json.dumps(report, indent=2, sort_keys=True) + '\n'
+    require(len(text) < 4 << 20, 'inspection report exceeds bound')
+    path.write_text(text)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--output', type=Path, required=True)
+    parser.add_argument('--core-file', type=Path, help='temporary local copy for offline signature verification')
     args = parser.parse_args()
     report = {'format': 1, 'mode': 'read-only-public-file-inspection',
               'runtime_readiness': 'unmeasured', 'trust_scope': 'HTTPS Valve manifest plus package SHA-256; no VAC verdict'}
@@ -931,16 +956,8 @@ def main():
             require(re.fullmatch(r'[0-9a-f]{64}', values.get('sha2', '')) is not None, 'missing authenticated package digest')
             packages[package] = (values['file'], int(values['size']), values['sha2'])
         report['manifest']['packages'] = packages
-        old_path = temporary / 'old-core.zip'
-        report['old_package'] = fetch(OLD[0], old_path, 128 << 20, OLD[1], OLD[2])
-        old_bytes = select(old_path, {'bin/chromehtml.dll'})['bin/chromehtml.dll']
-        require(hashlib.sha256(old_bytes).hexdigest() == OLD_CORE_SHA, 'old core provenance mismatch')
-        old = PE(old_bytes)
-        report['old_core'] = old.describe()
-        old_helper_path = temporary / 'old-helper.zip'
-        report['old_helper_package'] = fetch(OLD_HELPER[0], old_helper_path, 16 << 20, OLD_HELPER[1], OLD_HELPER[2])
-        old_helper_bytes = select(old_helper_path, {'bin/cef/cef.win64/steamwebhelper.exe'})['bin/cef/cef.win64/steamwebhelper.exe']
-        require(hashlib.sha256(old_helper_bytes).hexdigest() == OLD_HELPER_SHA, 'old AMD64 helper provenance mismatch')
+        print('Valve manifest', report['manifest'], flush=True)
+        checkpoint(args.output, report)
         report['current_packages'] = []
         selected = {}
         for package in ('bins_win64', 'bins_webhelpers_win64'):
@@ -955,9 +972,27 @@ def main():
         require('bin/chromehtml.dll' in selected and 'bin/cef/cef.win64/steamwebhelper.exe' in selected, 'required current components absent')
         report['current_components'] = {member: PE(data).describe() for member, data in selected.items()}
         current = PE(selected['bin/chromehtml.dll'])
+        require(current.bits == 64 and current.machine == 0x8664, 'expected AMD64 browser core')
+        print('Current core', len(current.data), hashlib.sha256(current.data).hexdigest(), flush=True)
+        if args.core_file:
+            with args.core_file.open('xb') as output:
+                output.write(current.data)
+        report['candidate_layout'] = describe_layout(current)
+        checkpoint(args.output, report)
+        old_path = temporary / 'old-core.zip'
+        report['old_package'] = fetch(OLD[0], old_path, 128 << 20, OLD[1], OLD[2])
+        old_bytes = select(old_path, {'bin/chromehtml.dll'})['bin/chromehtml.dll']
+        require(hashlib.sha256(old_bytes).hexdigest() == OLD_CORE_SHA, 'old core provenance mismatch')
+        old = PE(old_bytes)
+        report['old_core'] = old.describe()
+        old_helper_path = temporary / 'old-helper.zip'
+        report['old_helper_package'] = fetch(OLD_HELPER[0], old_helper_path, 16 << 20, OLD_HELPER[1], OLD_HELPER[2])
+        old_helper_bytes = select(old_helper_path, {'bin/cef/cef.win64/steamwebhelper.exe'})['bin/cef/cef.win64/steamwebhelper.exe']
+        require(hashlib.sha256(old_helper_bytes).hexdigest() == OLD_HELPER_SHA, 'old AMD64 helper provenance mismatch')
         report['core_comparison'] = compare(old, current)
         report['native_profiles'] = {'old': native_profile(old), 'current': native_profile(current)}
         report['embedded_protobuf_comparison'] = descriptor_comparison(old, current)
+        checkpoint(args.output, report)
         old_wire = wire_extract_command_evidence(old.data)
         new_wire = wire_extract_command_evidence(current.data)
         report['wire_receiver_evidence'] = {'old': old_wire, 'current': new_wire}
@@ -1001,6 +1036,7 @@ def main():
             'contradicted_maintained_bindings': {key: {'expected': value, 'actual': current_commands[key]} for key, value in maintained.items() if key in current_commands and current_commands[key] != value},
             'unresolved_maintained_bindings': {key: value for key, value in maintained.items() if key not in current_commands},
             'scope': 'Typed receiver switches plus stack-wrapper/command/encoder forwarding instruction witnesses; absent commands are explicitly unresolved, never inferred from ordering or descriptor identity.'}
+        checkpoint(args.output, report)
         # These are executable regression gates, not assertions of device UI,
         # full wire-map exhaustiveness, certificate trust or VAC acceptance.
         before, after = report['native_profiles']['old'], report['native_profiles']['current']
@@ -1034,11 +1070,8 @@ def main():
             'maintained_proven_count': comparison['proven_maintained_count'],
             'unresolved_maintained_count': len(comparison['unresolved_maintained_bindings']),
             'scope': 'Static actual-file regression only; unresolved IDs remain explicitly unresolved and no device/browser/VAC success is asserted.'}
-    text = json.dumps(report, indent=2, sort_keys=True) + '\n'
-    require(len(text) < 2 << 20, 'inspection report exceeds bound')
-    args.output.parent.mkdir(parents=True, exist_ok=True)
-    args.output.write_text(text)
-    print(text, end='')
+    checkpoint(args.output, report)
+    print(report['regression_gates'])
 
 
 if __name__ == '__main__':
