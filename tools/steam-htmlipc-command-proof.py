@@ -15,6 +15,10 @@ def extract_sender_evidence(raw, wire_class):
     if a.bits != 64:
         return {'scope': 'AMD64 sender witnesses only', 'bindings': {}, 'count': 0}
     proofs = {}
+    # Match the helper encoder's compare constant against its command range.
+    # Derive the bound independently from this helper's receiver switch.
+    bounds = {row['last_command'] for row in a.receivers() if row['first_command']==1}
+    bound = bounds.pop() if len(bounds)==1 else None
 
     def addr(op, state):
         mem = op.mem
@@ -62,7 +66,7 @@ def extract_sender_evidence(raw, wire_class):
         constants = [o.imm for i in ins if i.mnemonic == 'cmp' for o in i.operands if o.type == cs.x86.X86_OP_IMM]
         virtual_size = any(i.mnemonic == 'call' and len(i.operands) == 1 and
                            i.operands[0].type == cs.x86.X86_OP_MEM and i.operands[0].mem.disp == 0x40 for i in ins)
-        return 0x8000000 in constants and 0x9e in constants and virtual_size
+        return 0x8000000 in constants and bound in constants and virtual_size
 
     def forwarding(target, kind):
         key = (target, kind)
@@ -80,7 +84,7 @@ def extract_sender_evidence(raw, wire_class):
                 break
             if item.mnemonic == 'call':
                 if ops and ops[0].type == cs.x86.X86_OP_IMM and state.get('r8') == ('command', 0) and state.get('rcx') in (('arg', 0), ('arg', 8)) and encoder(ops[0].imm):
-                    proofs[key] = {'forwarder_rva': hex(target), 'encoder_rva': hex(ops[0].imm),
+                    proofs[key] = {'receiver_range_end':bound, 'forwarder_rva': hex(target), 'encoder_rva': hex(ops[0].imm),
                                    'call': a.row(item), 'object_offset': state['rcx'][1],
                                    'argument_order': kind}
                     return proofs[key]
@@ -92,6 +96,7 @@ def extract_sender_evidence(raw, wire_class):
         return None
 
     bindings = {}
+    calls = {}
     unresolved = 0
     for section, code in a.code:
         for match in re.finditer(rb'[\x40-\x4f]\x8d[\x05\x0d\x15\x1d\x25\x2d\x35\x3d]....', code, re.S):
@@ -146,6 +151,9 @@ def extract_sender_evidence(raw, wire_class):
                             wrapper = objects.get(location)
                             if not wrapper:
                                 continue
+                            entry = (a.vtables[wrapper[0]], command[1], kind, hex(ops[0].imm))
+                            if len(calls) < 512:
+                                calls.setdefault(entry, hex(item.address))
                             proof = forwarding(ops[0].imm, kind)
                             if not proof:
                                 continue
@@ -172,4 +180,5 @@ def extract_sender_evidence(raw, wire_class):
                 pending.append((item.address + item.size, next_regs, next_objects))
     return {'scope': 'Bounded AMD64 stack-wrapper, constant-command and ordinary encoder forwarding instruction witnesses; not exhaustive semantic equivalence.',
             'bindings': bindings, 'count': len(bindings), 'bounded_or_indirect_exits': unresolved,
+            'review_only_calls': [list(key)+[at] for key,at in calls.items()],
             'forwarders': [p for p in proofs.values() if p]}

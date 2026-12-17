@@ -564,6 +564,14 @@ def descriptor_comparison(old, current):
         output['message_comparison'].append({'name': name, 'old_present': name in a, 'current_present': name in b,
             'serialized_definition_identical': bool(name in a and name in b and a[name].SerializeToString(deterministic=True) == b[name].SerializeToString(deterministic=True))})
     output['scope'] = 'Exact embedded protobuf descriptors and definitions only; producer/consumer numeric command assignment still requires its actual instruction/table proof.'
+    # A different file descriptor can contain purely additive fields, or a
+    # breaking change to a routed message. Keep complete field numbers/types
+    # for the actual changed definitions, separately from command evidence.
+    from google.protobuf.json_format import MessageToDict
+    output['changed_fields'] = {
+        item['name']: {side: MessageToDict(table[item['name']], preserving_proto_field_name=True)
+                       for side,table in (('old',a),('current',b)) if item['name'] in table}
+        for item in output['message_comparison'] if not item['serialized_definition_identical']}
     return output
 
 
@@ -851,6 +859,39 @@ class WireInspector:
             return found[0]
         return None
 
+    def case_evidence(self, targets, default, bias, typed):
+        """Record dispatch grouping and normalized case bodies for manual ABI review.
+
+        No command identity is assigned by case similarity or relative order.
+        """
+        result = {}
+        ends = sorted(set(targets) | {default})
+        for target in set(targets):
+            if target == default:
+                continue
+            ids = [n+bias for n,t in enumerate(targets) if t==target]
+            if all(i in typed for i in ids):
+                continue
+            after = next((e for e in ends if e>target),target+384)
+            calls, wrappers, shape = [], [], []
+            for ins in self.md.disasm(self.data(target,min(after-target,384)),target):
+                operands = ins.operands
+                token = ins.mnemonic + ' ' + ins.op_str
+                if ins.group(cs.CS_GRP_JUMP) or ins.group(cs.CS_GRP_CALL):
+                    if operands and operands[0].type==cs.x86.X86_OP_IMM:
+                        token = ins.mnemonic
+                        calls.append(hex(operands[0].imm))
+                for op in operands:
+                    if op.type==cs.x86.X86_OP_MEM and op.mem.base==cs.x86.X86_REG_RIP:
+                        key=ins.address+ins.size+op.mem.disp
+                        if key in self.vtables:
+                            wrappers.append(self.vtables[key])
+                        token=re.sub(r'\[rip [+-] 0x[0-9a-f]+\]', '[rip]', token)
+                shape.append(token)
+                if ins.mnemonic in ('ret','int3','jmp'): break
+            result[hex(target)] = dict(ids=ids, references=wrappers, targets=calls, shape=shape)
+        return result
+
     def receivers(self):
         candidates = []
         pattern = rb'\x3d....|\x81[\xf8-\xff]....|\x83[\xf8-\xff].'
@@ -883,6 +924,7 @@ class WireInspector:
                         'last_command': bias+maximum, 'bound_and_lookup': [self.row(i) for i in header+ins[:2]+pipeline],
                         'table_bytes_sha256': hashlib.sha256(b''.join(struct.pack('<II', a, n)+self.data(a,n) for a,n in sorted(tables))).hexdigest(),
                         'bindings': bindings,
+                        'untyped_cases': self.case_evidence(targets, ins[1].operands[0].imm,bias,bindings),
                         'unresolved': [i+bias for i in range(maximum+1) if i+bias not in bindings]})
                 except (ValueError, IndexError, struct.error, pefile.PEFormatError): continue
         return candidates
@@ -936,6 +978,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--output', type=Path, required=True)
     parser.add_argument('--core-file', type=Path, help='temporary local copy for offline signature verification')
+    parser.add_argument('--review-only', action='store_true',
+                        help='Collect comparison evidence for manual review without declaring an ABI match')
     args = parser.parse_args()
     report = {'format': 1, 'mode': 'read-only-public-file-inspection',
               'runtime_readiness': 'unmeasured', 'trust_scope': 'HTTPS Valve manifest plus package SHA-256; no VAC verdict'}
@@ -1037,6 +1081,16 @@ def main():
             'unresolved_maintained_bindings': {key: value for key, value in maintained.items() if key not in current_commands},
             'scope': 'Typed receiver switches plus stack-wrapper/command/encoder forwarding instruction witnesses; absent commands are explicitly unresolved, never inferred from ordering or descriptor identity.'}
         checkpoint(args.output, report)
+        import sys
+        layout_spec = importlib.util.spec_from_file_location('layout', Path(__file__).with_name('steam-htmlipc-layout.py'))
+        layout = importlib.util.module_from_spec(layout_spec)
+        layout_spec.loader.exec_module(layout)
+        report['layout_review'] = {name: layout.inspect_layout(image, sys.modules[__name__], report['native_profiles'][name])
+                                   for name, image in [('old',old),('current',current)]}
+        checkpoint(args.output, report)
+        if args.review_only:
+            print('Inspection only. No runtime profile approved. Commands, schemas and controller require review.')
+            return
         # These are executable regression gates, not assertions of device UI,
         # full wire-map exhaustiveness, certificate trust or VAC acceptance.
         before, after = report['native_profiles']['old'], report['native_profiles']['current']

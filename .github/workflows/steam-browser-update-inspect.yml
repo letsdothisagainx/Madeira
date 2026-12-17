@@ -1,6 +1,11 @@
 name: Inspect genuine Steam browser update
 on:
   workflow_dispatch:
+    inputs:
+      review_only:
+        type: boolean
+        description: Collect ABI changes for review without asserting compatibility
+        default: false
   push:
     branches: ['codex/inspect-*']
     paths:
@@ -18,9 +23,14 @@ jobs:
           persist-credentials: false
           fetch-depth: 0
       - name: Install bounded static PE inspection dependencies
-        run: python3 -m pip install --disable-pip-version-check capstone==5.0.3 protobuf==5.29.5 pefile==2024.8.26
+        run: python3 -m pip install --disable-pip-version-check capstone==5.0.3 protobuf==5.29.5 pefile==2024.8.26 asn1crypto==1.5.1 cryptography==46.0.3
       - name: Read verified official archives without installing or executing components
-        run: python3 tools/inspect-steam-browser-update.py --output inspection/steam-browser-update.json --core-file "$RUNNER_TEMP/chromehtml.dll"
+        run: python3 tools/inspect-steam-browser-update.py --output inspection/steam-browser-update.json --core-file "$RUNNER_TEMP/chromehtml.dll" ${{ inputs.review_only && '--review-only' || '' }}
+      - name: Bind the signed image and timestamp to Valve using independent trust roots
+        if: always()
+        run: |
+          python3 tools/verify-steam-core-signature.py --core-file "$RUNNER_TEMP/chromehtml.dll" --output inspection/signature.json
+          python3 tests/integration/check-steam-core-signature.py --core-file "$RUNNER_TEMP/chromehtml.dll"
       - name: Check Authenticode and timestamp using independent system roots
         if: always()
         run: |
