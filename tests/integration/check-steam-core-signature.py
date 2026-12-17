@@ -24,7 +24,7 @@ def reject(verify, data, why):
         if why is None or why not in str(exc):
             raise
     else:
-        raise AssertionError('accepted ' + (why or 'damaged timestamp signature'))
+        raise AssertionError('accepted ' + (why or 'damaged RSA signature'))
 
 
 def main():
@@ -37,14 +37,16 @@ def main():
         parser.error('oversized image')
     data = path.read_bytes()
     proof = verify(data)
-    signature, _, _ = gate['image'](data)
+    signature, _ = gate['image'](data)
     publisher = signature['signer_infos'][0]
     timestamp = gate['attribute'](publisher['unsigned_attrs'], 'counter_signature')
 
     # Only immutable test copies change. The input file is never rewritten.
     reject(verify, data[:-1], 'EOF certificate table')
     reject(verify, changed(data, proof['certificateTable']['fileOffset']-1), 'PE digest mismatch')
-    reject(verify, changed(data, data.index(publisher['signature'].native)), 'timestamp imprint mismatch')
+    reject(verify, changed(data, data.index(publisher['signature'].native)), None)
+    imprint = gate['attribute'](timestamp['signed_attrs'], 'message_digest').native
+    reject(verify, changed(data, data.index(imprint)), 'timestamp imprint mismatch')
     reject(verify, changed(data, data.index(timestamp['signature'].native)), None)
     with patch.object(ssl.SSLContext, 'get_ca_certs', return_value=[]):
         reject(verify, data, 'system DigiCert G4 trust anchor')

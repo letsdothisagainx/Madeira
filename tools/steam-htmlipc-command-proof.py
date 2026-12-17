@@ -6,6 +6,7 @@ A witness connects a stack wrapper RTTI identity, a constant command argument,
 and a call forwarding that exact object/command to the ordinary encoder.
 Absent commands and indirect control-flow exits remain unresolved.
 """
+import bisect
 import re
 
 
@@ -97,6 +98,30 @@ def extract_sender_evidence(raw, wire_class):
 
     bindings = {}
     calls = {}
+    review = {}
+    # Some messages use dedicated queues outside the ordinary encoder. For
+    # review only, collect enum constants within each typed wrapper's own
+    # unwind range. Proximity is never promoted to an automatic binding.
+    def record_constants(start, vt):
+        pos = bisect.bisect_right(a.starts, start) - 1
+        if pos < 0 or not start < a.functions[pos][1] or len(review) >= 256:
+            return
+        lo, hi = a.functions[pos]
+        if hi - lo > 32768:
+            return
+        constants = []
+        for ins in a.md.disasm(a.data(lo, hi-lo), lo):
+            if ins.mnemonic != 'mov' or len(ins.operands) != 2:
+                continue
+            dst, src = ins.operands
+            if src.type == cs.x86.X86_OP_IMM and dst.size == 4 and 1 <= src.imm <= 511:
+                constants.append([hex(ins.address), ins.op_str])
+        if constants:
+            row = [hex(start), hex(lo), hex(hi), constants[:24]]
+            ranges = review.setdefault(a.vtables[vt], [])
+            if len(ranges) < 12:
+                ranges.append(row)
+
     unresolved = 0
     for section, code in a.code:
         for match in re.finditer(rb'[\x40-\x4f]\x8d[\x05\x0d\x15\x1d\x25\x2d\x35\x3d]....', code, re.S):
@@ -107,6 +132,7 @@ def extract_sender_evidence(raw, wire_class):
             vt = start + 7 + first.operands[1].mem.disp
             if vt not in a.vtables:
                 continue
+            record_constants(start, vt)
             # Each path carries its own register and stack-wrapper identities.
             pending = [(start, {}, {})]
             visited = set()
@@ -180,5 +206,6 @@ def extract_sender_evidence(raw, wire_class):
                 pending.append((item.address + item.size, next_regs, next_objects))
     return {'scope': 'Bounded AMD64 stack-wrapper, constant-command and ordinary encoder forwarding instruction witnesses; not exhaustive semantic equivalence.',
             'bindings': bindings, 'count': len(bindings), 'bounded_or_indirect_exits': unresolved,
+            'review_only_constants': review,
             'review_only_calls': [list(key)+[at] for key,at in calls.items()],
             'forwarders': [p for p in proofs.values() if p]}

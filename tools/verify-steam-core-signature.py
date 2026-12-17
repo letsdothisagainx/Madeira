@@ -80,7 +80,7 @@ def image(data):
     digest = sha256()
     for begin, end in ranges:
         digest.update(data[begin:end])
-    return signed['content'], der, dict(
+    return signed['content'], dict(
         input=dict(bytes=len(data), sha256=sha256(data).hexdigest(), machine=f'{machine:04x}',
                    peTimestamp=hex(stamp), imageSize=hex(size)),
         certificateTable=dict(fileOffset=start, bytes=length, derSHA256=sha256(der).hexdigest()),
@@ -114,8 +114,16 @@ def describe(cert):
                 sha256=cert.fingerprint(hashes.SHA256()).hex(), serial=f'{cert.serial_number:x}')
 
 
+def verify_authenticated_attributes(cert, info):
+    # Preserve the signed attribute byte order. Both PKCS#7 and its PKCS#9
+    # countersignature use the DER SET tag in place of the implicit [0] tag.
+    raw = info['signed_attrs'].dump()
+    require(raw[0] == 0xa0, 'missing authenticated attributes')
+    cert.public_key().verify(info['signature'].native, b'\x31'+raw[1:], padding.PKCS1v15(), hashes.SHA256())
+
+
 def verify(data):
-    signed, der, result = image(data)
+    signed, result = image(data)
     content = signed['encap_content_info']
     require(content['content_type'].dotted == SPC_INDIRECT, 'missing SpcIndirectDataContent')
     payload = content['content'].parsed
@@ -129,9 +137,13 @@ def verify(data):
     publisher = one(signed['signer_infos'], 'publisher')
     valve = leaf(certs, publisher, Purpose.CODE_SIGNING)
     require(describe(valve)['sha256'] == VALVE, 'Valve signing certificate changed, review required')
+    # Authenticode signs the contents of the SpcIndirectDataContent SEQUENCE.
+    # OpenSSL's generic S/MIME verifier does not handle that encoding on
+    # every runner. Check the exact bytes and RSA signature directly.
     require(attribute(publisher['signed_attrs'], 'content_type').dotted == SPC_INDIRECT and
             attribute(publisher['signed_attrs'], 'message_digest').native == sha256(payload.contents).digest(),
             'publisher digest does not bind SpcIndirectDataContent')
+    verify_authenticated_attributes(valve, publisher)
 
     counter = attribute(publisher['unsigned_attrs'], 'counter_signature')
     tsa = leaf(certs, counter, Purpose.TIME_STAMPING)
@@ -140,12 +152,7 @@ def verify(data):
     require(attribute(attrs, 'message_digest').native == imprint, 'timestamp imprint mismatch')
     time = attribute(attrs, 'signing_time').native
     require(time <= datetime.now(timezone.utc), 'future timestamp')
-    # Preserve the signed attribute byte order. PKCS#9 verification uses a
-    # SET tag in place of the implicit [0] tag in the enclosing SignerInfo.
-    raw = attrs.dump()
-    require(raw[0] == 0xa0, 'missing timestamp authenticated attributes')
-    tsa.public_key().verify(counter['signature'].native, b'\x31'+raw[1:], padding.PKCS1v15(), hashes.SHA256())
-
+    verify_authenticated_attributes(tsa, counter)
     # Trust this anchor only if independently present in the host root store.
     roots = ssl.create_default_context().get_ca_certs(binary_form=True)
     anchor = one((c for c in roots if sha256(c).hexdigest() == DIGICERT_G4), 'system DigiCert G4 trust anchor')
@@ -156,20 +163,15 @@ def verify(data):
                                   stdout=subprocess.PIPE).stdout
         (work/'root.pem').write_text(ssl.DER_cert_to_PEM_cert(anchor))
         (work/'chain.pem').write_text(''.join(ssl.DER_cert_to_PEM_cert(c.dump()) for c in certs))
-        (work/'signed.der').write_bytes(der)
-        # OpenSSL's default S/MIME purpose is email. Require digitalSignature,
-        # codeSigning and the reviewed Valve leaf above, then check both chains
-        # at the authenticated time, with the timestamp-specific purpose.
+        # Require digitalSignature, codeSigning and the pinned Valve leaf
+        # above. Check the publisher chain both now and at the authenticated
+        # timestamp. Check the TSA chain with the timestamp-specific purpose.
         for name, cert, purpose in [('publisher', valve, 'any'), ('timestamp', tsa, 'timestampsign')]:
             (work/name).write_bytes(cert.public_bytes(Encoding.PEM))
             openssl('verify', '-trusted', 'root.pem', '-untrusted', 'chain.pem',
                     '-purpose', purpose, '-attime', str(int(time.timestamp())), name)
-        decoded = openssl('smime', '-verify', '-binary', '-inform', 'DER', '-in', 'signed.der',
-                          '-purpose', 'any', '-CAfile', 'root.pem', '-no-CApath', '-no-CAstore',
-                          '-signer', 'verified.pem')
-        require(decoded == payload.contents and
-                x509.load_pem_x509_certificate((work/'verified.pem').read_bytes()) == valve,
-                'OpenSSL signed content or publisher mismatch')
+        openssl('verify', '-trusted', 'root.pem', '-untrusted', 'chain.pem',
+                '-purpose', 'any', 'publisher')
     result.update(
         publisherSignature=dict(signer=describe(valve), result='valid', codeSigning=True,
                                 independentSystemRootSHA256=DIGICERT_G4,
