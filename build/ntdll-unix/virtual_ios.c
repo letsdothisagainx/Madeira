@@ -24082,12 +24082,14 @@ static uint64_t ios_swap_normal_attempts,ios_swap_normal_success,ios_swap_normal
 static int ios_swap_normal_last_error;
 /* Select on the fresh native file span, including gaps left by a partial
  * anonymous grant. Allow Darwin to cluster faults on large reservation runs.
- * Keep speculative reads disabled on small fragments and whole allocations.
- * This changes no residency or protections and never flushes dirty pages. */
+ * The paired 26.5 and 32 MiB controls reduced sequential and scattered
+ * kernel cost. Oversize sparse and scattered controls regressed, so keep
+ * RANDOM outside the bounded growth class, including whole allocations.
+ * No explicit population, writeback or change to protection or contents. */
 static int __attribute__((noinline)) md_churn_pager_mode(uint64_t view_bytes,uint64_t bytes)
 {
     return view_bytes>=MD_CHURN_LARGE_VIEW && bytes>=MD_CHURN_LARGE_MIN &&
-           bytes<view_bytes ? MADV_NORMAL : MADV_RANDOM;
+           bytes<=MD_CHURN_REQUEST_CAP && bytes<view_bytes ? MADV_NORMAL : MADV_RANDOM;
 }
 static void ios_swap_private_pager_advice(void *base,size_t size)
 {

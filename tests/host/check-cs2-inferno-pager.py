@@ -262,7 +262,7 @@ def trial(binary, variant, iteration, size, isolated, output):
         else:
             assert row['mode'] == variant
             rows.append(row)
-    expected = 'NORMAL' if variant == 'candidate' and size >= 8*M else 'RANDOM'
+    expected = 'NORMAL' if variant == 'candidate' and 8*M <= size <= 32*M else 'RANDOM'
     assert hints == [expected]*4, hints
     assert len(rows) == (13 if size == 32*M else 10)
     assert all(r['pressure-dirty-bytes'] == 28*M and r['punches'] == 8

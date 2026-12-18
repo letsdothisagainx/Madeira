@@ -95,6 +95,9 @@ int main(void){
  view.base=range; view.size=large;
  CHECK(md_churn_pager_mode(large-1,bytes)==MADV_RANDOM && md_churn_pager_mode(large,large)==MADV_RANDOM);
  CHECK(md_churn_pager_mode(large,bytes-16384)==MADV_RANDOM);
+ CHECK(md_churn_pager_mode(large,32u<<20)==MADV_NORMAL);
+ CHECK(md_churn_pager_mode(large,(32u<<20)+16384)==MADV_RANDOM);
+ CHECK(md_churn_pager_mode(large,64u<<20)==MADV_RANDOM);
  char *body=range+bytes;
  range[bytes-1]=3;body[0]=4;body[bytes-1]=5;body[bytes]=6;
  ios_native_current.lease++;ios_swap_private_pager_advice(body,bytes);ios_native_current.lease--;
