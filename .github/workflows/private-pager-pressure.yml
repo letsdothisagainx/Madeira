@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
   push:
     branches: [codex/cs2-live-memory-upload-reuse-20261116]
-    paths: [.github/workflows/private-pager-pressure.yml, tests/host/check-private-pager-pressure.py, tests/host/check-cs2-large-coverage.py, tests/host/check-cs2-successive-coverage.py, tests/fixtures/cs2-successive-access-workloads.json, tests/host/check-cs2-private-receipts.py, tests/host/fixtures/private-budget-provider.cpp]
+    paths: [.github/workflows/private-pager-pressure.yml, tests/host/check-private-pager-pressure.py, tests/host/check-cs2-late-reservation.py, tests/host/check-cs2-large-coverage.py, tests/host/check-cs2-successive-coverage.py, tests/fixtures/cs2-successive-access-workloads.json, tests/host/check-cs2-private-receipts.py, tests/host/fixtures/private-budget-provider.cpp]
 permissions:
   contents: read
 jobs:
@@ -14,6 +14,16 @@ jobs:
       - uses: actions/checkout@v4
       - name: Fetch pinned native-control ABI without building vendor binaries
         run: git submodule update --init --depth 1 dxmt
+      - name: Compare installed d6fc9d96 and current late commits on real Darwin mappings
+        run: |
+          git fetch --no-tags --depth=1 origin d6fc9d961d1793d64c925fd86a23bda5e8df7a33
+          python3 tests/host/check-cs2-late-reservation.py --require-darwin --repeats 3 --output late-reservation
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Late-reservation-measurements
+          path: late-reservation/
+          if-no-files-found: error
+          retention-days: 30
       - name: Real production map/zero/advice producers under bounded normal dirty turnover
         run: python3 tests/host/check-private-pager-pressure.py --require-darwin --output private-pager-pressure
       - name: Separately labelled live dirty-page writeback control

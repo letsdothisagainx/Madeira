@@ -18,6 +18,9 @@ extern "C" {
 extern uint64_t native_available, native_floor, query_calls;
 extern int budget_valid;
 static uint64_t fixture_anchor_settled;
+// The two task samples can straddle a charge change. Replay their actual
+// sum when available rather than rounding a recorded decision to 6 GiB.
+static uint64_t fixture_task_limit = UINT64_C(6144) << 20;
 static uint64_t fixture_settled(void) {
 #ifdef FROZEN
  return 0;
@@ -33,7 +36,7 @@ static uint64_t fixture_settled(void) {
  * Ready credit not yet drained remains future debt and conservatively covers
  * that same amount until the next native query drains and resamples it. */
 uint64_t fixture_modeled_available(void) {
- const uint64_t now=fixture_settled(),anchor=fixture_anchor_settled,limit=UINT64_C(6144)<<20;
+ const uint64_t now=fixture_settled(),anchor=fixture_anchor_settled,limit=fixture_task_limit;
  if(now>=anchor)return native_available>now-anchor?native_available-(now-anchor):0;
  const uint64_t refund=anchor-now;return refund>limit || native_available>limit-refund?limit:native_available+refund;
 }
@@ -57,7 +60,7 @@ unsigned long long ios_thread_process_quiescent_lease(void*){return 0;}
 int mach_task_self(void){return 1;}
 int task_info(int,int,task_info_t out,mach_msg_type_number_t *count){
  __atomic_add_fetch(&query_calls,1,__ATOMIC_RELAXED);
- ((task_vm_info_data_t*)out)->phys_footprint=(UINT64_C(6144)<<20)-fixture_modeled_available();*count=TASK_VM_INFO_COUNT;
+ ((task_vm_info_data_t*)out)->phys_footprint=fixture_task_limit-fixture_modeled_available();*count=TASK_VM_INFO_COUNT;
  return budget_valid?KERN_SUCCESS:1;
 }
 size_t os_proc_available_memory(void){return fixture_modeled_available();}

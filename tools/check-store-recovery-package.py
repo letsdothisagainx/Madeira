@@ -61,7 +61,7 @@ def retained_zero_contract(data, symbols, functions):
                    b'cs2-retained-zero-union-v1',b'coverage=live-zero-union-v1',b'cs2-reservation-fair-v1',b'[swap-distribution-v1]',
                    b'cs2-interior-borrow-v1',b'[swap-interior-v1]',b'growth=second-half',
                    b'cs2-headroom-private-v1',b'[swap-adaptive-v1]',PRIVATE_BUDGET_POLICY,
-                   b'cs2-reservation-fair-suffix-v1',b'[swap-large-v1]',b'policy=reservation-fair-suffix-v1'):
+                   b'cs2-reservation-fair-suffix-v1',b'[swap-large-v1]',b'policy=reservation-fair-suffix-v1',b'cs2-growing-reservation-v1'):
         if marker not in data:
             raise ValueError('retained zero recommit policy missing: '+marker.decode())
     for producer in ('_ios_churn_decommit_zero','_ios_churn_recommit_zero','_md_churn_reuse_zero','_madeira_private_commit_budget','_md_churn_coverage','_md_churn_select','_md_churn_abort_direct'):
@@ -141,8 +141,12 @@ def retained_zero_contract(data, symbols, functions):
         if target not in large_targets:raise ValueError('large reservation producer lacks compiled dependency: '+target)
     if not large_native:raise ValueError('large reservation producer lacks native zero mapping')
     large_paths=[adaptive_path(t) for t in providers+('_madeira_private_commit_budget',)]
-    return dict(reservationPolicy='reservation-fair-suffix-v1',reservationPaths=large_paths,reservationFreshProducer=large_native,
-                ordinaryCeilingBytes=134217728,reservationCeilingBytes=134217728,reservationViewCeilingBytes=25165824,reservationRequestCeilingBytes=33554432,
+    if '_md_churn_growth_offer' not in large_targets or '_md_churn_growth_hint' not in large_targets:
+        raise ValueError('missing growth decision in compiled large producer')
+    return dict(growthPolicy='cs2-growing-reservation-v1',securedOrdinaryLimitBytes=50331648,
+                securedReservationLimitBytes=83886080,securedSeedBytes=4194304,
+                fallbackReservationViewCeilingBytes=25165824,reservationPolicy='reservation-fair-suffix-v1',reservationPaths=large_paths,reservationFreshProducer=large_native,
+                ordinaryCeilingBytes=134217728,reservationCeilingBytes=134217728,reservationViewCeilingBytes=37748736,reservationRequestCeilingBytes=33554432,
                 adaptivePolicy='headroom-private-v1',adaptivePaths=adaptive_paths,adaptiveFreshProducer=adaptive_zero,adaptiveCeilingBytes=268435456,legacyCeilingBytes=33554432,
                 distribution='reservation-fair-v1',selectionCallers=select,abortCallers=abort,freshAdmissionProducer=admission_zero,
                 interiorPolicy='interior-borrow-v1',interiorGrowth='second-half',interiorCallers=['_ios_swap_commit'],interiorPlanner=planner,interiorFreshProducer=fresh_interior,

@@ -24727,8 +24727,10 @@ void ios_swap_stats_line( void )
         (unsigned long long)MD_CHURN_GET(sparse_failures),(unsigned long long)MD_CHURN_GET(sparse_restores),
         (unsigned long long)MD_CHURN_GET(sparse_restored_bytes));
     dprintf(2,"[swap-large-v1] policy=reservation-fair-suffix-v1 ordinary-cap=%llu view-cap=%llu large-cap=%llu request-cap=%llu ordinary-held=%llu reservation-held=%llu plans=%llu selected=%llu maps=%llu bytes=%llu full=%llu partial=%llu reuses=%llu reuse-bytes=%llu view-denied=%llu lane-denied=%llu physical-denied=%llu denials-scope=decision-probes scope=logical-commitments physical-freed=unmeasured\n",
-        (unsigned long long)MD_CHURN_ORDINARY_CAP,(unsigned long long)MD_CHURN_RESERVATION_CAP,
-        (unsigned long long)MD_CHURN_LARGE_CAP,(unsigned long long)MD_CHURN_REQUEST_CAP,
+        (unsigned long long)(md_churn_private_receipts()?MD_CHURN_WORKING_LIMIT:MD_CHURN_ORDINARY_CAP),
+        (unsigned long long)(md_churn_private_receipts()?MD_CHURN_SEED+MD_CHURN_REQUEST_CAP:MD_CHURN_RESERVATION_CAP),
+        (unsigned long long)(md_churn_private_receipts()?MD_CHURN_GROWING_LIMIT:MD_CHURN_LARGE_CAP),
+        (unsigned long long)MD_CHURN_REQUEST_CAP,
         (unsigned long long)MD_CHURN_GET(ordinary_held),(unsigned long long)MD_CHURN_GET(reservation_held),
         (unsigned long long)MD_CHURN_GET(reservation_plans),(unsigned long long)MD_CHURN_GET(reservation_selected),
         (unsigned long long)MD_CHURN_GET(reservation_maps),(unsigned long long)MD_CHURN_GET(reservation_bytes),
@@ -24736,6 +24738,11 @@ void ios_swap_stats_line( void )
         (unsigned long long)MD_CHURN_GET(reservation_reuses),(unsigned long long)MD_CHURN_GET(reservation_reuse_bytes),
         (unsigned long long)MD_CHURN_GET(reservation_view_denied),(unsigned long long)MD_CHURN_GET(reservation_lane_denied),
         (unsigned long long)MD_CHURN_GET(reservation_physical_denied));
+    dprintf(2,"[swap-growth-v1] policy=cs2-growing-reservation-v1 active=%d ordinary-limit=%llu large-limit=%llu seed=%llu candidates=%llu full=%llu full-bytes=%llu scope=logical\n",
+        md_churn_private_receipts(),(unsigned long long)MD_CHURN_WORKING_LIMIT,
+        (unsigned long long)MD_CHURN_GROWING_LIMIT,(unsigned long long)MD_CHURN_SEED,
+        (unsigned long long)MD_CHURN_GET(growing_candidates),(unsigned long long)MD_CHURN_GET(growing_full),
+        (unsigned long long)MD_CHURN_GET(growing_bytes));
     ios_swap_fresh_stats_line();
     /* ml1221: the census (bytes by reason) with every stats line, ~10 s, not only
      * after its own 30 s: Ori and the Will of the Wisps was jetsammed at 26 s and never printed one. */
@@ -25000,7 +25007,12 @@ static int __attribute__((noinline)) ios_churn_reservation_commit(void *base,siz
     }
     uint64_t room=md_churn_adaptive_room(owner,lease,view->ios_evidence_id,2,budget->available,budget->floor);
     count=md_churn_large_ready_plan(owner,lease,view->ios_evidence_id,(uintptr_t)base,size,plan);
-    if(!count)count=md_churn_large_plan((uintptr_t)view->base,view->size,(uintptr_t)base,size,room,plan);
+    int growing=0;
+    if(!count) {
+        growing=md_churn_growth_hint(owner,lease,view->ios_evidence_id,(uintptr_t)view->base,view->size,size);
+        room=md_churn_growth_offer(owner,lease,view->ios_evidence_id,size,room,growing);
+        count=md_churn_large_plan((uintptr_t)view->base,view->size,(uintptr_t)base,size,room,plan);
+    }
     if(!count)return 0;
     MD_CHURN_ADD(reservation_plans,1);
     for(unsigned i=0;i<count;i++)selected+=plan[i].bytes;
@@ -25039,7 +25051,10 @@ static int __attribute__((noinline)) ios_churn_reservation_commit(void *base,siz
         for(unsigned r=0;r<records;r++)if(!rows[r]->charged)md_churn_abort_direct(rows[r]);
     }
     if(!completed)return 0;
-    if(completed==1 && count==1 && plan[0].bytes==size)MD_CHURN_ADD(reservation_full,1);
+    if(completed==1 && count==1 && plan[0].bytes==size) {
+        MD_CHURN_ADD(reservation_full,1);
+        if(growing) {MD_CHURN_ADD(growing_full,1);MD_CHURN_ADD(growing_bytes,size);}
+    }
     else MD_CHURN_ADD(reservation_partial,1);
     uintptr_t cursor=(uintptr_t)base,end=cursor+size;
     for(unsigned i=0;i<count;i++)if(done[i]) {
@@ -25070,6 +25085,7 @@ static int __attribute__((noinline)) ios_churn_medium_commit(void *base,size_t s
             for(unsigned p=0;p<4;p++)owned+=(uint64_t)__builtin_popcountll(v->pages[p])*MD_CHURN_PAGE;
     }
     uint64_t room=md_churn_adaptive_room(owner,lease,view->ios_evidence_id,1,budget->available,budget->floor);
+    room=md_churn_ordinary_offer(view->size,size,room);
     if(owned>=cap)room=0;else if(room>cap-owned)room=cap-owned;
     if(room>cap)room=cap;
     if(room>=size) {plan[0]=(struct md_churn_large_range){(uintptr_t)base,size};count=1;}
@@ -25136,6 +25152,8 @@ static int __attribute__((noinline)) ios_churn_adaptive_commit(void *base,size_t
         return ios_churn_reservation_commit(base,size,vprot,view,owner,lease,budget);
     if(md_churn_private_receipts() && size>MD_CHURN_MAX && size<MD_CHURN_ADAPTIVE_BULK_MIN)
         return ios_churn_medium_commit(base,size,vprot,view,owner,lease,budget);
+    if(view->size>=MD_CHURN_LARGE_VIEW && size<=MD_CHURN_MAX)
+        md_churn_growth_hint(owner,lease,view->ios_evidence_id,(uintptr_t)view->base,view->size,size);
     uint64_t selected=md_churn_adaptive_size(size),available,floor;
     struct md_churn_view *v,*receipt;
     int done=0,retained;
@@ -25143,6 +25161,7 @@ static int __attribute__((noinline)) ios_churn_adaptive_commit(void *base,size_t
     receipt=md_churn_retained_zero(owner,lease,view->ios_evidence_id,(uintptr_t)base,selected);
     if(receipt && !receipt->adaptive)return 0; /* Existing receipt uses its original single attempt. */
     retained=!!receipt;
+    if(!retained && md_churn_ordinary_offer(view->size,size,selected)<selected)return 0;
     if(!retained && (MD_CHURN_GET(adaptive_held)>MD_CHURN_ADAPTIVE_CAP ||
        selected>MD_CHURN_ADAPTIVE_CAP-MD_CHURN_GET(adaptive_held))) {
         MD_CHURN_ADD(adaptive_cap_denied,1);return 0;

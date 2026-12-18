@@ -113,6 +113,7 @@ def inspect(data):
     finished={name:path(name,'_madeira_private_commit_finish') for name in roots}
     materialized={name:path(name,'_md_churn_materialize_fresh') for name in roots}
     for name in roots:
+        assert '_md_churn_materialize_fresh' in body(name)[0]['branches'], 'missing direct materialization in '+name
         assert any('mmap' in branch for branch in body(name)[0]['branches']), 'missing fresh zero producer: '+name
     reused=body('_ios_churn_recommit_zero')[0]
     assert '_madeira_private_commit_acquire' not in reused['branches'], 'paid recommit must not buy new debt'
@@ -192,7 +193,20 @@ def inspect(data):
     assert any('mmap' in t or t=='_ios_ev_swap_map' for t in body('_ios_swap_map')[0]['branches'])
     assert not any('pthread_cond_' in t or 'md_resource_growth_acquire' in t
                    for f in (park,restore) for t in body(f)[0]['branches'])
-    return dict(policy='materialized-private-receipts-v1',privateDecommit=sparse,imageSHA256=hashlib.sha256(data).hexdigest(),providers=providers,
+    # Trace direct calls from the actual commit producers. A policy string
+    # alone (or unrelated callers retaining dead helpers) is insufficient.
+    assert b'cs2-growing-reservation-v1' in data
+    growth={}
+    for producer,helpers in (
+        ('_ios_churn_adaptive_commit',('_md_churn_growth_hint','_md_churn_ordinary_offer','_ios_churn_reservation_commit')),
+        ('_ios_churn_medium_commit',('_md_churn_ordinary_offer',)),
+        ('_ios_churn_reservation_commit',('_md_churn_growth_hint','_md_churn_growth_offer','_md_churn_large_plan')),
+        ('_md_churn_growth_offer',('_md_churn_reservation_room',))):
+        branches=body(producer)[0]['branches']
+        for helper in helpers:
+            assert helper in branches and helper in defined, 'missing growth edge '+producer+' -> '+helper
+            growth[helper]=body(helper)[0]
+    return dict(policy='materialized-private-receipts-v1',privateDecommit=sparse,growthPlacement=growth,imageSHA256=hashlib.sha256(data).hexdigest(),providers=providers,
         acquirePaths=acquired,finishPaths=finished,graphicsConsumer=gpu,graphicsDebt=protection,nativeRetirement=retirement,
         materializePaths=materialized,materializeTransfer=transfer,materializeLoop=proved,
         materializeFenceOffsets=fences,settlementBeforeMeasurement=settled,rearmPaths=rearmed,

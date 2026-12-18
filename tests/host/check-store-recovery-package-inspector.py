@@ -187,7 +187,7 @@ print('PASS compiled retry caller contract preserves Mach-server inlining and co
 
 # Metadata-only call graph fixtures for the actual newly required native path.
 assert module.PRIVATE_BUDGET_POLICY in (root/'build/dxmt-ios/private_commit_native.h').read_bytes(), 'recovery package gate differs from current native budget producer'
-zero_data=b'[swap-retained-zero-v1] policy=retained-zero-v1 cs2-retained-zero-recommit-v1 cs2-retained-zero-union-v1 coverage=live-zero-union-v1 cs2-reservation-fair-v1 [swap-distribution-v1] cs2-interior-borrow-v1 [swap-interior-v1] growth=second-half cs2-headroom-private-v1 [swap-adaptive-v1] '+module.PRIVATE_BUDGET_POLICY+b' cs2-reservation-fair-suffix-v1 [swap-large-v1] policy=reservation-fair-suffix-v1'
+zero_data=b'cs2-growing-reservation-v1 [swap-retained-zero-v1] policy=retained-zero-v1 cs2-retained-zero-recommit-v1 cs2-retained-zero-union-v1 coverage=live-zero-union-v1 cs2-reservation-fair-v1 [swap-distribution-v1] cs2-interior-borrow-v1 [swap-interior-v1] growth=second-half cs2-headroom-private-v1 [swap-adaptive-v1] '+module.PRIVATE_BUDGET_POLICY+b' cs2-reservation-fair-suffix-v1 [swap-large-v1] policy=reservation-fair-suffix-v1'
 zero_symbols=[(name,0xe,1,0x1000+i*16) for i,name in enumerate(('_ios_churn_decommit_zero','_ios_churn_recommit_zero','_md_churn_reuse_zero','_madeira_private_commit_budget','_md_churn_coverage','_md_churn_select','_md_churn_abort_direct','_ios_churn_interior_commit','_md_churn_interior_plan','_ios_churn_adaptive_commit','_md_churn_adaptive_size','_md_churn_adaptive_can_admit','_ios_churn_reservation_commit','_md_churn_large_plan','_md_churn_large_ready_plan','_md_churn_adaptive_room','_md_churn_reservation_room'))]
 zero_calls={'_decommit_pages_evidence_impl':[(0x2000,'_ios_churn_decommit_zero')],
             '_ios_swap_commit':[(0x3000,'_ios_churn_recommit_zero'),(0x3010,'_md_churn_select'),(0x3020,'_md_churn_abort_direct'),(0x3030,'_anon_mmap_fixed'),(0x3040,'_ios_churn_interior_commit'),(0x3050,'_ios_churn_adaptive_commit')],
@@ -202,6 +202,9 @@ zero_calls={'_decommit_pages_evidence_impl':[(0x2000,'_ios_churn_decommit_zero')
             '_md_churn_adaptive_size':[],'_md_churn_adaptive_can_admit':[],
             '_ios_churn_reservation_commit':[(0x8000,'_md_churn_large_plan'),(0x8004,'_md_churn_large_ready_plan'),(0x8008,'_md_churn_adaptive_room'),(0x800c,'_md_churn_abort_direct'),(0x8010,'_anon_mmap_fixed'),(0x8014,'_ios_churn_recommit_zero'),(0x8018,'_ios_churn_budget_query')],
             '_md_churn_large_plan':[],'_md_churn_large_ready_plan':[],'_md_churn_adaptive_room':[(0x9000,'_md_churn_reservation_room')],'_md_churn_reservation_room':[]}
+zero_calls['_md_churn_growth_offer']=[]
+zero_calls['_md_churn_growth_hint']=[]
+zero_calls['_ios_churn_reservation_commit'] += [(0x801c,'_md_churn_growth_hint'),(0x8020,'_md_churn_growth_offer')]
 assert module.retained_zero_contract(zero_data,zero_symbols,zero_calls)['policy']=='retained-zero-v1'
 try: module.retained_zero_contract(zero_data.replace(module.PRIVATE_BUDGET_POLICY,b'budget=graphics-adjusted-two-floor-double-charge'),zero_symbols,zero_calls)
 except ValueError as error: assert module.PRIVATE_BUDGET_POLICY.decode() in str(error)

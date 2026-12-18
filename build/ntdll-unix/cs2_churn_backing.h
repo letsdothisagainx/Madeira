@@ -48,6 +48,14 @@ static int md_churn_private_receipts(void) {return madeira_private_commit_acquir
 #define MD_CHURN_REQUEST_CAP (UINT64_C(32) << 20)
 #define MD_CHURN_LARGE_VIEW (UINT64_C(512) << 20)
 #define MD_CHURN_LARGE_MIN (UINT64_C(8) << 20)
+/* Receipted producer. Avoid faulting in a full lane of speculative
+ * allocations. Four provisional large views + two complete growing bodies
+ * fit simultaneously. The historical caps remain upper bounds. */
+#define MD_CHURN_SEED (UINT64_C(4) << 20)
+#define MD_CHURN_PROBATION (4 * MD_CHURN_SEED)
+#define MD_CHURN_SMALL_HISTORY 8u
+#define MD_CHURN_WORKING_LIMIT (MD_CHURN_PROBATION + MD_CHURN_REQUEST_CAP)
+#define MD_CHURN_GROWING_LIMIT (MD_CHURN_PROBATION + 2 * MD_CHURN_REQUEST_CAP)
 #define MD_CHURN_LARGE_INTERVALS 8
 #define MD_CHURN_LARGE_RECORDS 40
 #define MD_CHURN_YOUNG_NS UINT64_C(3000000000)
@@ -80,6 +88,7 @@ struct md_churn_counters {
              reservation_maps, reservation_bytes, reservation_full, reservation_partial,
              reservation_reuses, reservation_reuse_bytes, reservation_view_denied,
              reservation_lane_denied, reservation_physical_denied,
+             growing_candidates, growing_full, growing_bytes,
              sparse_maps, sparse_retired_bytes, sparse_failures, sparse_restores, sparse_restored_bytes,
              private_attempts, private_denied, private_grants, private_map_failures;
 };
@@ -128,22 +137,50 @@ static void __attribute__((noinline)) md_churn_materialize_fresh(uintptr_t owner
     }
 }
 
-/* Ordinary small/whole-view allocations cannot consume the capacity reserved
- * for later large-reservation subcommits. Each lane owns at most 128 MiB;
- * one reservation owns at most 24 MiB. Five retained views can qualify before
- * the 128-MiB lane fills, instead of two early 64-MiB requests monopolizing it.
- * Admission still requires a fresh physical budget; no live grant is revoked.
- * Native retirement, not age, restores capacity. virtual_mutex is held. */
+/* A new reservation can draw a small initial allocation. Prior small
+ * subcommits interleaved with bulk growth help distinguish
+ * an active allocator from a sequential run of startup-sized blocks. No
+ * payload, clock, address band or sampled operation participates. This is
+ * priority only, never evidence of freshness, ownership or a right to reuse.
+ * A collision loses history. Even the same VA in a new lifetime starts cold.
+ * All accesses happen under virtual_mutex after fresh-span validation. */
+struct md_churn_growth {
+    uintptr_t owner, base;
+    uint64_t lease, generation, size;
+    unsigned small, bulk;
+};
+
+static int __attribute__((noinline)) md_churn_growth_hint(uintptr_t owner, uint64_t lease,
+    uint64_t generation, uintptr_t base, uint64_t size, uint64_t bytes)
+{
+    static struct md_churn_growth history[64];
+    static const volatile char policy[]="cs2-growing-reservation-v1";
+    (void)policy[0];
+    if (!owner || !lease || !generation || size < MD_CHURN_LARGE_VIEW ||
+        bytes < MD_CHURN_MIN || bytes >= size || !md_churn_private_receipts()) return 0;
+    struct md_churn_growth *h = &history[generation % 64];
+    if (h->generation != generation || h->owner != owner || h->lease != lease ||
+        h->base != base || h->size != size)
+        *h = (struct md_churn_growth){owner,base,lease,generation,size,0,0};
+    int growing = h->bulk && h->small >= MD_CHURN_SMALL_HISTORY;
+    if (bytes <= MD_CHURN_MAX && h->small < MD_CHURN_SMALL_HISTORY) ++h->small;
+    if (bytes >= MD_CHURN_LARGE_MIN) h->bulk = 1;
+    return growing;
+}
+
+/* Compute live pages, including partially retired rows. There is no second
+ * quota ledger to synchronize with sparse decommit or failed replacements. */
 static uint64_t __attribute__((noinline)) md_churn_reservation_room(uintptr_t owner,uint64_t lease,uint64_t generation)
 {
     uint64_t held=0;
+    uint64_t limit=md_churn_private_receipts() ? MD_CHURN_SEED+MD_CHURN_REQUEST_CAP : MD_CHURN_RESERVATION_CAP;
     for(unsigned i=0;i<MD_CHURN_VIEWS;i++) {
         const struct md_churn_view *v=&md_churn_views[i];
         if(!v->charged || v->adaptive!=2 || v->owner!=owner || v->lease!=lease || v->generation!=generation)continue;
         for(unsigned p=0;p<4;p++)held+=(uint64_t)__builtin_popcountll(v->pages[p])*MD_CHURN_PAGE;
-        if(held>MD_CHURN_RESERVATION_CAP)return 0;
+        if(held>=limit)return 0;
     }
-    return MD_CHURN_RESERVATION_CAP-held;
+    return limit-held;
 }
 
 static uint64_t __attribute__((noinline)) md_churn_adaptive_room(uintptr_t owner,uint64_t lease,
@@ -176,18 +213,52 @@ static uint64_t __attribute__((noinline)) md_churn_adaptive_room(uintptr_t owner
     if(room>MD_CHURN_ADAPTIVE_CAP-held)room=MD_CHURN_ADAPTIVE_CAP-held;
     if(kind==1) {
         uint64_t ordinary=MD_CHURN_GET(ordinary_held);
-        if(ordinary>MD_CHURN_ORDINARY_CAP)return 0;
-        if(room>MD_CHURN_ORDINARY_CAP-ordinary)room=MD_CHURN_ORDINARY_CAP-ordinary;
+        uint64_t limit=secured ? MD_CHURN_WORKING_LIMIT:MD_CHURN_ORDINARY_CAP;
+        if(ordinary>=limit)return 0;
+        if(room>limit-ordinary)room=limit-ordinary;
     } else {
         uint64_t large=MD_CHURN_GET(reservation_held);
-        if(large>MD_CHURN_LARGE_CAP)return 0;
-        if(room>MD_CHURN_LARGE_CAP-large)room=MD_CHURN_LARGE_CAP-large;
-        if(MD_CHURN_LARGE_CAP-large<MD_CHURN_ADAPTIVE_MIN)MD_CHURN_ADD(reservation_lane_denied,1);
+        uint64_t limit=secured ? MD_CHURN_GROWING_LIMIT:MD_CHURN_LARGE_CAP;
+        if(large>=limit) {MD_CHURN_ADD(reservation_lane_denied,1);return 0;}
+        if(room>limit-large)room=limit-large;
+        if(limit-large<MD_CHURN_ADAPTIVE_MIN)MD_CHURN_ADD(reservation_lane_denied,1);
         uint64_t per_view=md_churn_reservation_room(owner,lease,generation);
         if(per_view<MD_CHURN_ADAPTIVE_MIN)MD_CHURN_ADD(reservation_view_denied,1);
         if(room>per_view)room=per_view;
     }
     return room&~(uint64_t)(MD_CHURN_PAGE-1);
+}
+
+/* Allow medium heaps (whole or fragmented) to keep using the ordinary
+ * working set when speculative small bodies or slices of giant reservations
+ * have filled the initial share. Paid reuse is independent of this offer. */
+static uint64_t __attribute__((noinline)) md_churn_ordinary_offer(
+    uint64_t view_bytes, uint64_t bytes, uint64_t room)
+{
+    if (!md_churn_private_receipts() ||
+        (view_bytes < MD_CHURN_ADAPTIVE_BULK_MIN && (bytes < view_bytes || bytes > MD_CHURN_MAX))) return room;
+    uint64_t held=MD_CHURN_GET(ordinary_held);
+    if (held>=MD_CHURN_PROBATION) return 0;
+    return room < MD_CHURN_PROBATION-held ? room : MD_CHURN_PROBATION-held;
+}
+
+/* Admit a growing body in one native operation with a single receipt batch.
+ * Do not consume growth capacity piecemeal on speculative partial placements.
+ * Both per-generation and global seed limits leave room for later growth. */
+static uint64_t __attribute__((noinline)) md_churn_growth_offer(uintptr_t owner,
+    uint64_t lease, uint64_t generation, uint64_t bytes, uint64_t room, int growing)
+{
+    if (!room || !md_churn_private_receipts()) return room;
+    if (growing && bytes>=MD_CHURN_LARGE_MIN && bytes<=MD_CHURN_REQUEST_CAP && room>=bytes) {
+        MD_CHURN_ADD(growing_candidates,1);
+        return bytes;
+    }
+    uint64_t remaining=md_churn_reservation_room(owner,lease,generation);
+    uint64_t held=MD_CHURN_GET(reservation_held);
+    if (remaining<=MD_CHURN_REQUEST_CAP || held>=MD_CHURN_PROBATION) return 0;
+    remaining-=MD_CHURN_REQUEST_CAP;
+    if (remaining>MD_CHURN_PROBATION-held) remaining=MD_CHURN_PROBATION-held;
+    return room<remaining ? room : remaining;
 }
 
 struct md_churn_large_range {uintptr_t base;uint64_t bytes;};

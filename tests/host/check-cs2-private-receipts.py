@@ -51,17 +51,25 @@ static void setup(void){mode=3;fixture_set_available(2048*M);
  for(unsigned i=0;i<8;i++){size_t bytes=i==7?legacy_bytes-28*M:4*M;struct md_churn_view*v=md_churn_begin(owner,lease,1000+i,(uintptr_t)legacy+i*4*M,bytes,++now,1);assert(v);v->streaming=i>=2;v->bulk=i>=2;v->band=i;assert(md_churn_can_admit(v,native_available,native_floor));assert(ios_churn_private_map(&v,1,(void*)v->base,v->bytes,3,native_available,native_floor));}
  assert(MD_CHURN_GET(held)==legacy_bytes);
  for(unsigned i=0;i<6;i++){contexts[i].fd=backing(contexts[i].name);remake(i,(size_t)1<<30);}
- // Startup owns29 ordinary4MiB bodies. A normal native partial retirement
- // leaves precisely the captured ordinary commitment, with no false refund.
+ // Identical 29 x 4 MiB startup requests. Only the frozen policy charges
+ // every body. The candidate maps the unproven remainder externally.
  select_view(0);for(unsigned i=0;i<29;i++){unsigned char*b=(void*)(reservation+i*4*M);struct file_view v={b,4*M,3,0,owner,++now,NULL,NULL};fixture_lookup=&v;ios_swap_commit(b,4*M,3|VPROT_COMMITTED,&v,IOS_SWAP_FRESH_VIEW);fixture_lookup=NULL;}
+#ifdef FROZEN
  assert(MD_CHURN_GET(ordinary_held)==116*M);
+#else
+ assert(MD_CHURN_GET(ordinary_held)==16*M);
+#endif
  uintptr_t tail=reservation+114*M+(192<<10);size_t released=116*M-(114*M+(192<<10));assert(!munmap((void*)tail,released));md_churn_unmapped(tail,released,++now);
  for(unsigned i=1;i<5;i++)commit_at(i,96*M,96*M);
+#ifdef FROZEN
  // The installed per-view planner rounds to host pages. Retire actual native
  // pages to match the recorded preactivation commitment, not a synthetic count.
  uint64_t target=99893248;
  for(unsigned i=0;MD_CHURN_GET(reservation_held)>target&&i<MD_CHURN_VIEWS;i++){struct md_churn_view*v=&md_churn_views[i];if(!v->charged||v->adaptive!=2)continue;uint64_t remaining=MD_CHURN_GET(reservation_held)-target;size_t remove=v->bytes<remaining?v->bytes:remaining;assert(!munmap((void*)v->base,remove));md_churn_unmapped(v->base,remove,++now);}
  assert(MD_CHURN_GET(adaptive_held)==219627520&&MD_CHURN_GET(held)==32768000);
+#else
+ assert(MD_CHURN_GET(reservation_held)==16*M && MD_CHURN_GET(adaptive_held)==32*M && MD_CHURN_GET(held)==32768000);
+#endif
  printf("RECEIPT_STARTUP variant=%s adaptive=%llu legacy=%llu native-debt=%llu old-next-requires-MiB=834.15625 budget=modeled-with-real-native-receipts\n",BENCH_VARIANT,(unsigned long long)MD_CHURN_GET(adaptive_held),(unsigned long long)MD_CHURN_GET(held),(unsigned long long)fixture_private_debt());
 }
 static unsigned coverage(size_t at,size_t bytes){unsigned cover=0;for(unsigned i=0;i<sizeof(offsets)/sizeof(*offsets);i++){size_t off=offsets[i];assert(off<bytes);cover+=!file[(at+off)/page_size];}return cover;}

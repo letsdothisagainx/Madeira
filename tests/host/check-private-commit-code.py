@@ -6,6 +6,7 @@ r=Path(__file__).resolve().parents[2];inspect=runpy.run_path(str(r/'tools/check-
 def image(mode='valid'):
  names=['_madeira_private_commit_acquire','_madeira_private_commit_finish','_madeira_private_commit_retire','_madeira_private_commit_native_removed','_madeira_private_commit_reserved','_madeira_private_commit_unmaterialized','_madeira_private_commit_materialized','_madeira_private_commit_rearm','_madeira_private_commit_budget','_md_private_commit_settle_locked','_md_private_commit_debt','_md_churn_materialize_fresh','_md_churn_private_rearm_range','_ios_churn_medium_commit','_md_churn_medium_ready_plan','_ios_churn_adaptive_commit','_ios_churn_reservation_commit','_ios_churn_interior_commit','_ios_swap_commit','_ios_churn_recommit_zero','_md_churn_removed','_md_resource_growth_acquire','__madeira_ctl','_anon_mmap_fixed','_pthread_mutex_trylock','_pthread_mutex_lock','_task_info','_decommit_pages_evidence_impl','_allocate_virtual_memory','_ios_protect_host_range']
  names+=['_ios_private_decommit_park','_ios_private_recommit','_ios_swap_map','_ios_churn_decommit_zero','_ios_swap_release_range','_mmap']
+ names+=['_md_churn_growth_hint','_md_churn_growth_offer','_md_churn_reservation_room','_md_churn_large_plan','_md_churn_ordinary_offer']
  calls={n:[] for n in names}
  for n in ('_ios_churn_medium_commit','_ios_churn_adaptive_commit','_ios_churn_reservation_commit','_ios_churn_interior_commit','_ios_swap_commit'):calls[n]=['_madeira_private_commit_acquire','_anon_mmap_fixed','_madeira_private_commit_finish','_md_churn_materialize_fresh']
  calls['_madeira_private_commit_acquire']=['_pthread_mutex_trylock','_md_private_commit_settle_locked','_task_info','_md_private_commit_debt']
@@ -25,6 +26,13 @@ def image(mode='valid'):
  calls['_ios_swap_map']=['_mmap','_md_churn_removed']
  calls['_allocate_virtual_memory']+=['_ios_private_recommit']
  calls['_ios_private_recommit']=['_anon_mmap_fixed','_ios_swap_release_range']
+ calls['_ios_churn_adaptive_commit']+=['_md_churn_growth_hint','_md_churn_ordinary_offer','_ios_churn_reservation_commit']
+ calls['_ios_churn_medium_commit']+=['_md_churn_ordinary_offer']
+ calls['_ios_churn_reservation_commit']+=['_md_churn_growth_hint','_md_churn_growth_offer','_md_churn_large_plan']
+ calls['_md_churn_growth_offer']=['_md_churn_reservation_room']
+ if mode=='no-history':calls['_ios_churn_adaptive_commit'].remove('_md_churn_growth_hint')
+ if mode=='no-offer':calls['_ios_churn_reservation_commit'].remove('_md_churn_growth_offer')
+ if mode=='no-quota':calls['_md_churn_growth_offer']=[]
  if mode=='no-park':calls['_decommit_pages_evidence_impl'].remove('_ios_private_decommit_park')
  if mode=='no-sparse-retire':calls['_ios_swap_map'].remove('_md_churn_removed')
  if mode=='no-recommit-zero':calls['_ios_private_recommit'].remove('_anon_mmap_fixed')
@@ -39,7 +47,7 @@ def image(mode='valid'):
  if mode=='old-all-P':names=[n for n in names if n not in ('_madeira_private_commit_unmaterialized','_madeira_private_commit_materialized','_madeira_private_commit_rearm','_md_churn_materialize_fresh','_md_churn_private_rearm_range')]
  vm=0x100000000;raw=0x400;length=len(names)*64;symoff=raw+length;stroff=symoff+16*len(names);strings=bytearray(b'\0');indices=[]
  for name in names:indices.append(len(strings));strings+=name.encode()+b'\0'
- policy=b'private-lifetime-receipts-v1\0materialized-private-receipts-v1\0sparse-decommit-v1';total=stroff+len(strings)+len(policy)
+ policy=b'private-lifetime-receipts-v1\0materialized-private-receipts-v1\0sparse-decommit-v1\0cs2-growing-reservation-v1';total=stroff+len(strings)+len(policy)
  section=struct.pack('<16s16sQQIIIIIIII',b'__text',b'__TEXT',vm+raw,length,raw,2,0,0,0x80000400,0,0,0)
  segment=struct.pack('<II16sQQQQIIII',0x19,152,b'__TEXT',vm,total,0,total,5,5,1,0)+section
  commands=segment+struct.pack('<6I',2,24,symoff,len(names),stroff,len(strings));data=bytearray(total)
@@ -62,7 +70,7 @@ def image(mode='valid'):
   struct.pack_into('<IBBHQ',data,symoff+16*index,indices[index],0xf,1,0,vm+raw+index*64)
  data[stroff:stroff+len(strings)]=strings;data[stroff+len(strings):]=policy;return bytes(data)
 assert inspect(image())['graphicsDebt'][-1]=='_md_private_commit_debt'
-for mode in ('no-park','no-sparse-retire','no-recommit-zero','no-GPU-debt','extra-reuse-charge','blocking','marker-only','old-all-P',
+for mode in ('no-history','no-offer','no-quota','no-park','no-sparse-retire','no-recommit-zero','no-GPU-debt','extra-reuse-charge','blocking','marker-only','old-all-P',
              'wrong-stride','no-zero','no-fence','old-scan','no-materialization-call',
              'no-rearm','late-settlement','missing-initializer'):
  try:inspect(image(mode))
