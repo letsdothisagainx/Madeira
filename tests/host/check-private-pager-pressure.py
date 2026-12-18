@@ -48,6 +48,16 @@ static void ios_runtime_end(unsigned k,uint64_t start){(void)k;(void)start;}
 static uint64_t ios_evidence_begin(unsigned o,uintptr_t b,uint64_t n,uint64_t off,unsigned f){(void)o;(void)b;(void)n;(void)off;(void)f;return 0;}
 static void ios_evidence_end(uint64_t t,int status,int e){(void)t;(void)status;(void)e;}
 '''
+# Older frozen headers predate the reservation geometry. Those controls
+# used RANDOM on every eligible span, including the large reservation paths.
+selector='static int __attribute__((noinline)) md_churn_pager_mode('
+pre+=vm[vm.index('static uint64_t ios_swap_normal_attempts'):vm.index(selector)]
+pre+='''
+#ifndef MD_CHURN_GROWING_LIMIT
+static int md_churn_pager_mode(uint64_t view_bytes,uint64_t bytes)
+{ (void)view_bytes; (void)bytes; return MADV_RANDOM; }
+#else
+'''+n['function'](selector)+'\n#endif\n'
 pre+=n['function']('static void ios_swap_private_pager_advice(')+n['function']('static void *ios_ev_swap_map(')
 pre+=n['ns']['decoder']+n['ns']['enum']+n['function']('static int ios_swap_why(')
 pre+=n['function']('static int __attribute__((noinline)) ios_churn_recommit_zero(')

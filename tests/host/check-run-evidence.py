@@ -208,6 +208,10 @@ func verify(_ ok:@autoclosure ()->Bool,_ file:StaticString=#file,_ line:Int=#lin
   var pager=[UInt64](repeating:0,count:48);pager[0]=1;pager[1]=6;pager[9]=2;pager[28]=1;pager[29]=2;pager[30]=2;pager[32]=8388608
   let (_,paging)=RunEvidenceSchema.native(pager)!
   try verify(paging["privatePagingPolicy"] as? String == "cs2-private-random-pager-v1" && paging["pagingAdviceAccepted"] as? UInt64 == 2)
+  pager[28]=2;pager[34]=1;pager[35]=1;pager[37]=33554432
+  let (_,splitPaging)=RunEvidenceSchema.native(pager)!
+  try verify(splitPaging["privatePagingPolicy"] as? String == "cs2-private-bulk-normal-v1")
+  try verify(splitPaging["randomAdviceAccepted"] as? UInt64 == 2 && splitPaging["normalAdviceBytesCumulative"] as? UInt64 == 33554432)
   var runtime=[UInt64](repeating:0,count:48);runtime[0]=1;runtime[1]=16;runtime[4]=0x1000;runtime[5]=34;runtime[8]=98;runtime[9]=10;runtime[10]=40;runtime[11]=2;runtime[12]=3;runtime[16]=4;runtime[20]=30;runtime[24]=20;runtime[32]=1
   let (_,runtimeRow)=RunEvidenceSchema.native(runtime)!
   try verify(runtimeRow["event"] as? String == "main-runtime-operations" && runtimeRow["nativeThreadLifetimeID"] as? String == "98")

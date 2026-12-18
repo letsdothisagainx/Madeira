@@ -7,6 +7,7 @@ def image(mode='valid'):
  names=['_madeira_private_commit_acquire','_madeira_private_commit_finish','_madeira_private_commit_retire','_madeira_private_commit_native_removed','_madeira_private_commit_reserved','_madeira_private_commit_unmaterialized','_madeira_private_commit_materialized','_madeira_private_commit_rearm','_madeira_private_commit_budget','_md_private_commit_settle_locked','_md_private_commit_debt','_md_churn_materialize_fresh','_md_churn_private_rearm_range','_ios_churn_medium_commit','_md_churn_medium_ready_plan','_ios_churn_adaptive_commit','_ios_churn_reservation_commit','_ios_churn_interior_commit','_ios_swap_commit','_ios_churn_recommit_zero','_md_churn_removed','_md_resource_growth_acquire','__madeira_ctl','_anon_mmap_fixed','_pthread_mutex_trylock','_pthread_mutex_lock','_task_info','_decommit_pages_evidence_impl','_allocate_virtual_memory','_ios_protect_host_range']
  names+=['_ios_private_decommit_park','_ios_private_recommit','_ios_swap_map','_ios_churn_decommit_zero','_ios_swap_release_range','_mmap']
  names+=['_md_churn_growth_hint','_md_churn_growth_offer','_md_churn_reservation_room','_md_churn_large_plan','_md_churn_ordinary_offer']
+ names+=['_md_churn_growth_ready','_ios_swap_private_pager_advice','_ios_cs2_current_private_owner','_md_churn_pager_mode','_madvise']
  calls={n:[] for n in names}
  for n in ('_ios_churn_medium_commit','_ios_churn_adaptive_commit','_ios_churn_reservation_commit','_ios_churn_interior_commit','_ios_swap_commit'):calls[n]=['_madeira_private_commit_acquire','_anon_mmap_fixed','_madeira_private_commit_finish','_md_churn_materialize_fresh']
  calls['_madeira_private_commit_acquire']=['_pthread_mutex_trylock','_md_private_commit_settle_locked','_task_info','_md_private_commit_debt']
@@ -23,13 +24,25 @@ def image(mode='valid'):
  for n in ('_decommit_pages_evidence_impl','_allocate_virtual_memory','_ios_protect_host_range'):calls[n]=['_md_churn_private_rearm_range']
  calls['_decommit_pages_evidence_impl']+=['_ios_churn_decommit_zero','_ios_private_decommit_park']
  calls['_ios_private_decommit_park']=['_ios_swap_map']
- calls['_ios_swap_map']=['_mmap','_md_churn_removed']
+ calls['_ios_swap_commit']+=['_ios_swap_map']
+ calls['_ios_churn_reservation_commit']+=['_ios_swap_map']
+ calls['_ios_swap_map']=['_mmap','_md_churn_removed','_ios_swap_private_pager_advice']
+ calls['_ios_swap_private_pager_advice']=['_ios_cs2_current_private_owner','_md_churn_pager_mode','_madvise']
+ calls['_md_churn_growth_hint']=['_md_churn_growth_ready']
  calls['_allocate_virtual_memory']+=['_ios_private_recommit']
  calls['_ios_private_recommit']=['_anon_mmap_fixed','_ios_swap_release_range']
  calls['_ios_churn_adaptive_commit']+=['_md_churn_growth_hint','_md_churn_ordinary_offer','_ios_churn_reservation_commit']
  calls['_ios_churn_medium_commit']+=['_md_churn_ordinary_offer']
  calls['_ios_churn_reservation_commit']+=['_md_churn_growth_hint','_md_churn_growth_offer','_md_churn_large_plan']
  calls['_md_churn_growth_offer']=['_md_churn_reservation_room']
+ if mode=='no-turnover-check':calls['_md_churn_growth_hint']=[]
+ if mode=='unrelated-pager':calls['_ios_swap_map'].remove('_ios_swap_private_pager_advice')
+ if mode=='blanket-random':calls['_ios_swap_private_pager_advice'].remove('_md_churn_pager_mode')
+ if mode=='no-owner-check':calls['_ios_swap_private_pager_advice'].remove('_ios_cs2_current_private_owner')
+ if mode=='missing-advice':calls['_ios_swap_private_pager_advice'].remove('_madvise')
+ if mode=='late-selector':calls['_ios_swap_private_pager_advice']=['_ios_cs2_current_private_owner','_madvise','_md_churn_pager_mode']
+ if mode=='early-advice':calls['_ios_swap_map']=['_ios_swap_private_pager_advice','_mmap','_md_churn_removed']
+ if mode=='no-gap-backing':calls['_ios_churn_reservation_commit'].remove('_ios_swap_map')
  if mode=='no-history':calls['_ios_churn_adaptive_commit'].remove('_md_churn_growth_hint')
  if mode=='no-offer':calls['_ios_churn_reservation_commit'].remove('_md_churn_growth_offer')
  if mode=='no-quota':calls['_md_churn_growth_offer']=[]
@@ -69,11 +82,16 @@ def image(mode='valid'):
    at=index*64+i*4;destination=names.index(target)*64;struct.pack_into('<I',data,raw+at,0x94000000|(((destination-at)//4)&0x3ffffff))
   struct.pack_into('<IBBHQ',data,symoff+16*index,indices[index],0xf,1,0,vm+raw+index*64)
  data[stroff:stroff+len(strings)]=strings;data[stroff+len(strings):]=policy;return bytes(data)
-assert inspect(image())['graphicsDebt'][-1]=='_md_private_commit_debt'
+proof=inspect(image())
+assert proof['graphicsDebt'][-1]=='_md_private_commit_debt'
+assert proof['growthPlacement']['_md_churn_growth_ready']['codeSHA256']
+assert proof['bulkPager']['commitPath']==['_ios_swap_commit','_ios_swap_map']
+assert proof['bulkPager']['partialPath']==['_ios_churn_reservation_commit','_ios_swap_map']
 for mode in ('no-history','no-offer','no-quota','no-park','no-sparse-retire','no-recommit-zero','no-GPU-debt','extra-reuse-charge','blocking','marker-only','old-all-P',
+             'no-turnover-check','unrelated-pager','blanket-random','no-owner-check','missing-advice','late-selector','early-advice','no-gap-backing',
              'wrong-stride','no-zero','no-fence','old-scan','no-materialization-call',
              'no-rearm','late-settlement','missing-initializer'):
  try:inspect(image(mode))
  except AssertionError:pass
  else:raise AssertionError('accepted invalid compiled contract '+mode)
-print('PASS actual ARM64 Mach-O decoder: CPU/GPU/retirement paths, sparse fresh-zero materializer and charge-drop rearm; rejects old all-P, marker-only, wrong stride, missing zero/fence/provider/rearm/consumer, late settlement, extra paid-reuse charge and blocking admission; metadata-only fixtures')
+print('PASS ARM64 Mach-O metadata fixtures cover CPU/GPU/retirement, sparse materialization, charge-drop rearm, growth eligibility and owner-checked file pager selection')

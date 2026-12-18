@@ -24072,17 +24072,23 @@ static int ios_swap_pq_state;   /* 0 not started, 1 running, -1 off */
 static unsigned long long ios_swap_pq_done, ios_swap_punch_slow, ios_swap_punch_max_ms;
 static unsigned long long ios_swap_decommit_remaps, ios_swap_decommit_fallbacks;
 
-#if defined(WINE_IOS) && defined(__APPLE__) && !defined(MADV_RANDOM)
-#error "CS2 private-data paging policy requires Darwin MADV_RANDOM declarations"
+#if defined(WINE_IOS) && defined(__APPLE__) && (!defined(MADV_RANDOM) || !defined(MADV_NORMAL))
+#error "CS2 private-data paging policy requires Darwin paging advice declarations"
 #endif
 static uint64_t ios_swap_random_attempts,ios_swap_random_success,ios_swap_random_failures,ios_swap_random_bytes;
 static int ios_swap_random_last_error;
 static const char ios_swap_private_pager_policy[] __attribute__((used)) = "cs2-private-random-pager-v1";
-/* File backing is an implementation detail of private guest data. The external
- * pager's default speculative clustering treats it like a file access stream.
- * MADV_RANDOM changes future clustering only: no touch/discard, new residency,
- * copy, permission or ordering change. Apply only to an established fresh map
- * while its existing VM lifetime lock excludes unmap/protection changes. */
+static uint64_t ios_swap_normal_attempts,ios_swap_normal_success,ios_swap_normal_failures,ios_swap_normal_bytes;
+static int ios_swap_normal_last_error;
+/* Select on the fresh native file span, including gaps left by a partial
+ * anonymous grant. Allow Darwin to cluster faults on large reservation runs.
+ * Keep speculative reads disabled on small fragments and whole allocations.
+ * This changes no residency or protections and never flushes dirty pages. */
+static int __attribute__((noinline)) md_churn_pager_mode(uint64_t view_bytes,uint64_t bytes)
+{
+    return view_bytes>=MD_CHURN_LARGE_VIEW && bytes>=MD_CHURN_LARGE_MIN &&
+           bytes<view_bytes ? MADV_NORMAL : MADV_RANDOM;
+}
 static void ios_swap_private_pager_advice(void *base,size_t size)
 {
 #ifdef MADV_RANDOM
@@ -24093,14 +24099,22 @@ static void ios_swap_private_pager_advice(void *base,size_t size)
        (view->protect & (SEC_FILE|SEC_IMAGE|SEC_RESERVE|VPROT_SYSTEM|VPROT_ARM64EC|VPROT_WRITEWATCH|
                          VPROT_EXEC|VPROT_GUARD|VPROT_WRITECOPY|VPROT_PLACEHOLDER|VPROT_FREE_PLACEHOLDER)) ||
        !ios_cs2_current_private_owner(view->ios_evidence_owner))return;
-    ++ios_swap_random_attempts;
+    int advice=md_churn_pager_mode(view->size,size);
     uint64_t runtime=ios_runtime_begin(3,7);
     uint64_t event=ios_evidence_begin(7,(uintptr_t)base,size,view->ios_evidence_id,1);
-    rc=madvise(base,size,MADV_RANDOM);
+    rc=madvise(base,size,advice);
     int advice_error=rc ? errno : 0;
     ios_runtime_end(3,runtime);ios_evidence_end(event,rc,advice_error);
-    if(!rc) {++ios_swap_random_success;ios_swap_random_bytes+=size;__atomic_add_fetch(&ios_ev_vm_generation,1,__ATOMIC_RELEASE);}
-    else {++ios_swap_random_failures;ios_swap_random_last_error=errno;}
+    if (advice==MADV_NORMAL) {
+        ++ios_swap_normal_attempts;
+        if(!rc) {++ios_swap_normal_success;ios_swap_normal_bytes+=size;}
+        else {++ios_swap_normal_failures;ios_swap_normal_last_error=advice_error;}
+    } else {
+        ++ios_swap_random_attempts;
+        if(!rc) {++ios_swap_random_success;ios_swap_random_bytes+=size;}
+        else {++ios_swap_random_failures;ios_swap_random_last_error=advice_error;}
+    }
+    if(!rc)__atomic_add_fetch(&ios_ev_vm_generation,1,__ATOMIC_RELEASE);
     /* Advice failure never turns a valid mapping into a failed allocation. */
     errno=saved;
 #endif
@@ -24738,7 +24752,7 @@ void ios_swap_stats_line( void )
         (unsigned long long)MD_CHURN_GET(reservation_reuses),(unsigned long long)MD_CHURN_GET(reservation_reuse_bytes),
         (unsigned long long)MD_CHURN_GET(reservation_view_denied),(unsigned long long)MD_CHURN_GET(reservation_lane_denied),
         (unsigned long long)MD_CHURN_GET(reservation_physical_denied));
-    dprintf(2,"[swap-growth-v1] policy=cs2-growing-reservation-v1 active=%d ordinary-limit=%llu large-limit=%llu seed=%llu candidates=%llu full=%llu full-bytes=%llu scope=logical\n",
+    dprintf(2,"[swap-growth-v1] policy=cs2-growing-reservation-v1 selection=staged-growth-v2 active=%d ordinary-limit=%llu large-limit=%llu seed=%llu candidates=%llu full=%llu full-bytes=%llu scope=logical\n",
         md_churn_private_receipts(),(unsigned long long)MD_CHURN_WORKING_LIMIT,
         (unsigned long long)MD_CHURN_GROWING_LIMIT,(unsigned long long)MD_CHURN_SEED,
         (unsigned long long)MD_CHURN_GET(growing_candidates),(unsigned long long)MD_CHURN_GET(growing_full),
@@ -25041,6 +25055,7 @@ static int __attribute__((noinline)) ios_churn_reservation_commit(void *base,siz
             if(!v)break;
             /* Unpublished group members cannot be evicted as old learning
              * observations while the remaining rows are being prepared. */
+            v->growing=growing && plan[i].bytes==size;
             v->adaptive=2;v->bulk=1;v->prepared=1;rows[records++]=v;cursor+=bytes;remaining-=bytes;
         }
         if(!remaining) {
@@ -40837,8 +40852,10 @@ void madeira_evidence_backing(void)
     r.w[13]=ios_swap_bump; r.w[14]=ios_swap_cap; r.w[15]=ios_swap_refused;
     r.w[28]=0;
 #ifdef MADV_RANDOM
-    r.w[28]=1;
+    r.w[28]=2;
 #endif
+    r.w[34]=ios_swap_normal_attempts;r.w[35]=ios_swap_normal_success;r.w[36]=ios_swap_normal_failures;
+    r.w[37]=ios_swap_normal_bytes;r.w[38]=ios_swap_normal_last_error;
     r.w[29]=ios_swap_random_attempts;r.w[30]=ios_swap_random_success;r.w[31]=ios_swap_random_failures;
     r.w[32]=ios_swap_random_bytes;r.w[33]=ios_swap_random_last_error;
     r.w[26]=__atomic_load_n(&ios_evidence_backing_file,__ATOMIC_ACQUIRE);r.w[27]=1; /* external-retire-no-killpages-v1 */

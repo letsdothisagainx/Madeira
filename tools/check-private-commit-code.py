@@ -30,7 +30,7 @@ def native_functions(data):
         elif cmd == 0xb:
             indirect = struct.unpack_from('<II', data, pos + 56)
         pos += size
-    assert symbols, 'linked upload proof needs native symbols'
+    assert symbols, 'linked private memory proof needs native symbols'
     symoff, nsym, stroff, strsize = symbols
     assert nsym <= 1 << 22 and symoff + nsym * 16 <= len(data) and stroff + strsize <= len(data)
     names, defined = [], {}
@@ -59,9 +59,9 @@ def native_functions(data):
 
     def body(name):
         start = defined.get(name)
-        assert start, 'missing compiled upload function: ' + name
+        assert start, 'missing compiled native function: ' + name
         section_end = next((a + n for a, n, f, _, _ in sections if a <= start < a + n and f & 0x80000000),None)
-        assert section_end is not None,'upload symbol is not executable text: '+name
+        assert section_end is not None,'native symbol is not executable text: '+name
         end = min([section_end] + [v for v in defined.values() if start < v <= section_end])
         assert 0 < end - start <= 65536 and (end - start) % 4 == 0
         for vm, off, length in segments:
@@ -69,7 +69,7 @@ def native_functions(data):
                 raw = data[off + start - vm:off + end - vm]
                 break
         else:
-            raise AssertionError('upload function is outside file-backed text')
+            raise AssertionError('native function is outside file-backed text')
         branches, sites = [], []
         for i in range(0, len(raw), 4):
             word = struct.unpack_from('<I', raw, i)[0]
@@ -190,7 +190,23 @@ def inspect(data):
         map=path(park,'_ios_swap_map'),retire=path('_ios_swap_map','_madeira_private_commit_native_removed'),
         recommitCaller=path('_allocate_virtual_memory',restore),
         refresh=path(restore,'_anon_mmap_fixed'),offsetRelease=path(restore,'_ios_swap_release_range'))
-    assert any('mmap' in t or t=='_ios_ev_swap_map' for t in body('_ios_swap_map')[0]['branches'])
+    # Follow both the plain file fallback and the gaps in a partial growing
+    # placement. An unrelated madvise call or an unreferenced selector in
+    # __text must not qualify an older blanket-RANDOM producer.
+    pager=dict(producer=body('_ios_swap_map')[0],
+               advice=body('_ios_swap_private_pager_advice')[0],
+               selector=body('_md_churn_pager_mode')[0],
+               commitPath=path('_ios_swap_commit','_ios_swap_map'),
+               partialPath=path('_ios_churn_reservation_commit','_ios_swap_map'))
+    def ordered(proof, *steps):
+        at=-1
+        for targets in steps:
+            site=next((s for s in proof['branchSites']
+                       if s['offset']>at and s['target'] in targets),None)
+            assert site, 'missing or out-of-order bulk pager branch: '+str(targets)
+            at=site['offset']
+    ordered(pager['producer'],('_mmap','_ios_ev_swap_map'),('_ios_swap_private_pager_advice',))
+    ordered(pager['advice'],('_ios_cs2_current_private_owner',),('_md_churn_pager_mode',),('_madvise',))
     assert not any('pthread_cond_' in t or 'md_resource_growth_acquire' in t
                    for f in (park,restore) for t in body(f)[0]['branches'])
     # Trace direct calls from the actual commit producers. A policy string
@@ -201,12 +217,13 @@ def inspect(data):
         ('_ios_churn_adaptive_commit',('_md_churn_growth_hint','_md_churn_ordinary_offer','_ios_churn_reservation_commit')),
         ('_ios_churn_medium_commit',('_md_churn_ordinary_offer',)),
         ('_ios_churn_reservation_commit',('_md_churn_growth_hint','_md_churn_growth_offer','_md_churn_large_plan')),
+        ('_md_churn_growth_hint',('_md_churn_growth_ready',)),
         ('_md_churn_growth_offer',('_md_churn_reservation_room',))):
         branches=body(producer)[0]['branches']
         for helper in helpers:
             assert helper in branches and helper in defined, 'missing growth edge '+producer+' -> '+helper
             growth[helper]=body(helper)[0]
-    return dict(policy='materialized-private-receipts-v1',privateDecommit=sparse,growthPlacement=growth,imageSHA256=hashlib.sha256(data).hexdigest(),providers=providers,
+    return dict(policy='materialized-private-receipts-v1',privateDecommit=sparse,growthPlacement=growth,bulkPager=pager,imageSHA256=hashlib.sha256(data).hexdigest(),providers=providers,
         acquirePaths=acquired,finishPaths=finished,graphicsConsumer=gpu,graphicsDebt=protection,nativeRetirement=retirement,
         materializePaths=materialized,materializeTransfer=transfer,materializeLoop=proved,
         materializeFenceOffsets=fences,settlementBeforeMeasurement=settled,rearmPaths=rearmed,

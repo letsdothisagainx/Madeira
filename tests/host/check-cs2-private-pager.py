@@ -10,7 +10,7 @@ def body(s,sig):
 thread=(root/'build/ntdll-unix/thread_ios.c').read_text();server=(root/'build/ntdll-unix/server_ios.c').read_text();vm=(root/'build/ntdll-unix/virtual_ios.c').read_text()
 identity=body(thread,'int ios_native_current_process_identity(')
 owner=body(server,'int ios_cs2_current_private_owner(')
-policy=body(vm,'static void ios_swap_private_pager_advice(')
+policy=vm[vm.index('static uint64_t ios_swap_normal_attempts'):vm.index('static void ios_swap_private_pager_advice(')]+body(vm,'static void ios_swap_private_pager_advice(')
 with tempfile.TemporaryDirectory() as d:
  p=Path(d)
  (p/'test.c').write_text(r'''
@@ -32,6 +32,7 @@ with tempfile.TemporaryDirectory() as d:
 #include <mach/mach_vm.h>
 #endif
 #include "native_thread_lifetime.h"
+#include "cs2_churn_backing.h"
 #include "cs2_stall_watch.h"
 #define CHECK(c) do{if(!(c)){fprintf(stderr,"ordinary pager fixture line %d: %s errno=%d\n",__LINE__,#c,errno);return 1;}}while(0)
 typedef struct {void *Peb;struct{void *UniqueProcess,*UniqueThread;}ClientId;} TEB;
@@ -87,8 +88,32 @@ int main(void){
  /* A real worker registration in the same live owner/lease is eligible. */
  teb.ClientId.UniqueThread=(void*)20;ios_native_current.tid=20;ios_swap_private_pager_advice(data,bytes);CHECK(ios_swap_random_success==2 && errno==EDOM);
  for(size_t i=0;i<bytes/8;i++)CHECK(data[i]==(uint64_t)i*UINT64_C(0x9e3779b97f4a7c15));
- CHECK(!munmap(data,bytes));CHECK(!close(fd));
- puts("actual CS2 private pager policy: real MADV_RANDOM, preserved every byte, Main/worker identity+lease, Steam/foreign/stale/executable/image/view exclusions, errno and bounded range PASS");return 0;
+ CHECK(!munmap(data,bytes));
+ size_t large=512u<<20;
+ CHECK(!ftruncate(fd,(off_t)large));
+ char *range=mmap(NULL,large,PROT_READ|PROT_WRITE,MAP_SHARED,fd,0); CHECK(range!=MAP_FAILED);
+ view.base=range; view.size=large;
+ CHECK(md_churn_pager_mode(large-1,bytes)==MADV_RANDOM && md_churn_pager_mode(large,large)==MADV_RANDOM);
+ CHECK(md_churn_pager_mode(large,bytes-16384)==MADV_RANDOM);
+ char *body=range+bytes;
+ range[bytes-1]=3;body[0]=4;body[bytes-1]=5;body[bytes]=6;
+ ios_native_current.lease++;ios_swap_private_pager_advice(body,bytes);ios_native_current.lease--;
+ view.protect|=VPROT_EXEC;ios_swap_private_pager_advice(body,bytes);view.protect=3;
+ CHECK(!ios_swap_normal_attempts);
+ ios_swap_private_pager_advice(range,bytes-16384);
+ CHECK(ios_swap_random_success==3);
+ errno=EDOM;ios_swap_private_pager_advice(body,bytes);
+ CHECK(errno==EDOM && ios_swap_normal_attempts==1 && ios_swap_normal_success==1 && !ios_swap_normal_failures && ios_swap_normal_bytes==bytes && ios_swap_random_attempts==3);
+ CHECK(range[bytes-1]==3 && body[0]==4 && body[bytes-1]==5 && body[bytes]==6);
+#ifdef __APPLE__
+ at=(uintptr_t)body;span=0;n=VM_REGION_BASIC_INFO_COUNT_64;object=0;
+ CHECK(mach_vm_region(mach_task_self(),&at,&span,VM_REGION_BASIC_INFO_64,(vm_region_info_t)&info,&n,&object)==KERN_SUCCESS);
+ CHECK(at<=(uintptr_t)body && at+span>=(uintptr_t)body+bytes);
+ CHECK(info.behavior==VM_BEHAVIOR_DEFAULT && info.protection==(VM_PROT_READ|VM_PROT_WRITE));
+ if(object)mach_port_deallocate(mach_task_self(),object);
+#endif
+ CHECK(!munmap(range,large));CHECK(!close(fd));
+ puts("actual CS2 private pager policy: real MADV_NORMAL and MADV_RANDOM, preserved every byte, Main/worker identity+lease, Steam/foreign/stale/executable/image/view exclusions, errno and bounded range PASS");return 0;
 }
 ''')
  subprocess.run([os.getenv('CC','cc'),'-std=c11','-O2','-Wall','-Wextra','-Werror','-Wno-unused-function','-pthread','-I'+str(root/'build/ntdll-unix'),str(p/'test.c'),'-o',str(p/'test')],check=True)

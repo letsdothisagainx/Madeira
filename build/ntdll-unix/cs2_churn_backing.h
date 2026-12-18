@@ -69,7 +69,7 @@ struct md_churn_view {
     uint64_t bytes, generation, born, pages[4];
     uintptr_t owner;
     uint64_t lease, zero_ready[4], private_token;
-    unsigned class_index, charged, learned, direct, streaming, bulk, adaptive, prepared;
+    unsigned class_index, charged, learned, direct, streaming, bulk, adaptive, prepared, growing;
     uint64_t band;
 };
 static struct md_churn_class md_churn_classes[MD_CHURN_CLASSES];
@@ -147,8 +147,36 @@ static void __attribute__((noinline)) md_churn_materialize_fresh(uintptr_t owner
 struct md_churn_growth {
     uintptr_t owner, base;
     uint64_t lease, generation, size;
+    uint64_t demand;
     unsigned small, bulk;
 };
+
+/* The old mixed-history test alone promoted the first two startup views
+ * into both 32 MiB tranches before later reservations even existed. Release
+ * one tranche with three competing views and both with four. A single
+ * allocator that has turned over a whole view of fresh requests can still
+ * earn the first tranche on its own. This is only a demand heuristic.
+ * Count the caller even without a seed. Deduplicate fragmented receipts
+ * and rely only on live, identically owned pages for its competitors.
+ * Never infer retirement, free bytes or permission from this history. */
+static unsigned __attribute__((noinline)) md_churn_growth_ready(const struct md_churn_growth *h)
+{
+    uint64_t peers[3];
+    unsigned n=0;
+    for (unsigned i=0; i<MD_CHURN_VIEWS; ++i) {
+        const struct md_churn_view *v=&md_churn_views[i];
+        if (!v->charged || v->adaptive!=2 || !v->private_token ||
+            v->owner!=h->owner || v->lease!=h->lease || !v->generation ||
+            v->generation==h->generation) continue;
+        unsigned j=0;
+        while (j<n && peers[j]!=v->generation) ++j;
+        if (j==n) {
+            peers[n++]=v->generation;
+            if (n==3) return 2;
+        }
+    }
+    return n>=2 || h->demand>=h->size;
+}
 
 static int __attribute__((noinline)) md_churn_growth_hint(uintptr_t owner, uint64_t lease,
     uint64_t generation, uintptr_t base, uint64_t size, uint64_t bytes)
@@ -161,8 +189,12 @@ static int __attribute__((noinline)) md_churn_growth_hint(uintptr_t owner, uint6
     struct md_churn_growth *h = &history[generation % 64];
     if (h->generation != generation || h->owner != owner || h->lease != lease ||
         h->base != base || h->size != size)
-        *h = (struct md_churn_growth){owner,base,lease,generation,size,0,0};
-    int growing = h->bulk && h->small >= MD_CHURN_SMALL_HISTORY;
+        *h = (struct md_churn_growth){owner,base,lease,generation,size,0,0,0};
+    int growing = 0;
+    if (bytes>=MD_CHURN_LARGE_MIN && bytes<=MD_CHURN_REQUEST_CAP &&
+        h->bulk && h->small>=MD_CHURN_SMALL_HISTORY)
+        growing = md_churn_growth_ready(h);
+    h->demand += bytes < size-h->demand ? bytes : size-h->demand;
     if (bytes <= MD_CHURN_MAX && h->small < MD_CHURN_SMALL_HISTORY) ++h->small;
     if (bytes >= MD_CHURN_LARGE_MIN) h->bulk = 1;
     return growing;
@@ -249,12 +281,25 @@ static uint64_t __attribute__((noinline)) md_churn_growth_offer(uintptr_t owner,
     uint64_t lease, uint64_t generation, uint64_t bytes, uint64_t room, int growing)
 {
     if (!room || !md_churn_private_receipts()) return room;
-    if (growing && bytes>=MD_CHURN_LARGE_MIN && bytes<=MD_CHURN_REQUEST_CAP && room>=bytes) {
+    uint64_t held=MD_CHURN_GET(reservation_held);
+    /* A full placement must not block the seeds needed by its peers.
+     * Sum live pages, not original sizes. Partial native retirement refunds
+     * exactly the corresponding tranche without a second retirement hook. */
+    uint64_t full=0;
+    for (unsigned i=0;i<MD_CHURN_VIEWS;i++) {
+        const struct md_churn_view *v=&md_churn_views[i];
+        if(!v->charged || v->adaptive!=2 || !v->growing)continue;
+        for(unsigned p=0;p<4;p++)full+=(uint64_t)__builtin_popcountll(v->pages[p])*MD_CHURN_PAGE;
+    }
+    if (full>held) return 0;
+    uint64_t released=(growing>1 ? 2 : 1)*MD_CHURN_REQUEST_CAP;
+    if (growing && bytes>=MD_CHURN_LARGE_MIN && bytes<=MD_CHURN_REQUEST_CAP &&
+        room>=bytes && full<=released-bytes) {
         MD_CHURN_ADD(growing_candidates,1);
         return bytes;
     }
+    held-=full;
     uint64_t remaining=md_churn_reservation_room(owner,lease,generation);
-    uint64_t held=MD_CHURN_GET(reservation_held);
     if (remaining<=MD_CHURN_REQUEST_CAP || held>=MD_CHURN_PROBATION) return 0;
     remaining-=MD_CHURN_REQUEST_CAP;
     if (remaining>MD_CHURN_PROBATION-held) remaining=MD_CHURN_PROBATION-held;

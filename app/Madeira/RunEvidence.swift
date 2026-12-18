@@ -418,7 +418,7 @@ enum RunEvidenceSchema {
             return ("memory-access", r)
         case 4, 7:
             r["event"] = w[1] == 4 ? "VM-slow-or-error" : "VM-in-flight"
-            r["operation"] = [1:"map-shared-fixed",2:"set-guest-protection-or-commit",3:"protect",4:"discard-MS_KILLPAGES",5:"hole-punch",6:"decommit",7:"private-data-paging-advice-RANDOM"][w[10]] ?? "unknown"
+            r["operation"] = [1:"map-shared-fixed",2:"set-guest-protection-or-commit",3:"protect",4:"discard-MS_KILLPAGES",5:"hole-punch",6:"decommit",7:"private-data-paging-advice"][w[10]] ?? "unknown"
             r["operationToken"] = String(w[8]); r["beginNS"] = String(w[9]); r["address"] = hex(w[11]); r["bytes"] = w[12]
             r["generationOrPunchFileOffset"] = String(w[13]); r["VM-lock-held"] = w[14] & 1 != 0
             r["execution"] = w[14] & 2 != 0 ? "deferred" : "synchronous"
@@ -448,7 +448,7 @@ enum RunEvidenceSchema {
             r["pages"]=pages;r["hostPageBytes"]=w[38];r["scope"]="actual-EA-host-pages; mach_vm_page_query; raw-disposition-not-region-counts; no-payload-read"
             return ("memory-access",r)
         case 12:
-            r["event"]="VM-operation-aggregate";r["operation"]=[1:"map-shared-fixed",2:"set-guest-protection-or-commit",3:"protect",4:"discard-MS_KILLPAGES",5:"hole-punch",6:"decommit",7:"private-data-paging-advice-RANDOM"][w[9]] ?? "unknown"
+            r["event"]="VM-operation-aggregate";r["operation"]=[1:"map-shared-fixed",2:"set-guest-protection-or-commit",3:"protect",4:"discard-MS_KILLPAGES",5:"hole-punch",6:"decommit",7:"private-data-paging-advice"][w[9]] ?? "unknown"
             r["VM-lock-held"]=w[10]&1 != 0;r["execution"]=w[10]&2 != 0 ? "deferred" : "synchronous"
             r["countCumulative"]=w[11];r["bytesCumulative"]=w[12];r["errorsCumulative"]=w[13];r["durationNSCumulative"]=w[14]
             r["scope"]="host-app-instrumented-operations; nested-or-overlapping-elapsed-totals-not-main-CPU; try-lock-drops-separate"
@@ -469,7 +469,17 @@ enum RunEvidenceSchema {
             r["initialized"] = w[9] == 2 && w[25] == 1
             r["backingFileOpenLifetime"]=w[26]>0 ? String(w[26]) : NSNull()
             r["retirementPolicy"]=w[27]==1 ? "external-retire-no-killpages-v1" : "unobserved"
-            r["privatePagingPolicy"]=w[28]==1 ? "cs2-private-random-pager-v1" : "unavailable"
+            r["privatePagingPolicy"]=w[28]==2 ? "cs2-private-bulk-normal-v1" : (w[28]==1 ? "cs2-private-random-pager-v1" : "unavailable")
+            if w[28]==2 {
+                for (name,index) in [("random",29),("normal",34)] {
+                    r[name+"AdviceAttempts"]=w[index]
+                    r[name+"AdviceAccepted"]=w[index+1]
+                    r[name+"AdviceFailures"]=w[index+2]
+                    r[name+"AdviceBytesCumulative"]=w[index+3]
+                    r[name+"LastErrno"]=w[index+2]>0 ? w[index+4] : NSNull()
+                }
+                r["pagingAdviceScope"]="host-session; validated-current-CS2-private-fresh-maps; cumulative-replacements-not-live-bytes"
+            }
             if w[28]==1 {r["pagingAdviceAttempts"]=w[29];r["pagingAdviceAccepted"]=w[30];r["pagingAdviceFailures"]=w[31];r["pagingAdviceBytesCumulative"]=w[32];r["lastPagingAdviceErrno"]=w[31]>0 ? w[33] : NSNull();r["pagingAdviceScope"]="host-session; validated-current-CS2-private-fresh-maps; cumulative-replacements-not-live-bytes; accepted-syscall-not-proof-of-pagein-or-FPS-improvement"}
             if w[9] == 2 {
                 for (i,k) in [(10,"liveBytes"),(11,"extentCount"),(12,"freeRangeCount"),(13,"fileBumpBytes"),(14,"fileCapBytes"),(15,"refusals"),(16,"quarantinedPunchFailures"),(17,"vmEpoch"),(18,"hostPageBytes"),(21,"freeBytes")] { r[k] = w[i] }
@@ -1149,7 +1159,7 @@ final class RunEvidenceRecorder {
                 }
                 if r["event"] as? String == "backing-progress",let initialized=r["initialized"] as? Bool,initialized {
                     let base=i*48
-                    store.setConfig("effective-private-data-pager",["policy":words[base+28]==1 ? "cs2-private-random-pager-v1" : "unsupported-or-unavailable","scope":"validated-current-CS2-private-fresh-maps-only","receipt":"counts-in-backing-progress; syscall-acceptance-not-performance-proof"])
+                    store.setConfig("effective-private-data-pager",["policy":r["privatePagingPolicy"] as? String ?? "unsupported-or-unavailable","scope":"validated-current-CS2-private-fresh-maps-only","receipt":"counts-in-backing-progress; syscall-acceptance-not-performance-proof"])
                     store.setConfig("effective-native-backing",["capBytes":String(words[base+14]),"minBytes":String(words[base+22]),"reservationMaxBytes":String(words[base+23]),"retirementPolicy":words[base+27]==1 ? "external-retire-no-killpages-v1" : "unobserved","fileOpenLifetime":String(words[base+26]),"coverage":["classic","blocks","wide","broad"][min(3,Int(words[base+24]))]])
                 }
                 store.record(channel,stamp(r))

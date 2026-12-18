@@ -35,7 +35,7 @@ def installed_tree(dest):
     (dest / 'dxmt').symlink_to(ROOT / 'dxmt', target_is_directory=True)
 
 
-def program(tree, work, label, sanitize):
+def program(tree, work, label, sanitize, prepare=None):
     # Reuse existing extraction and mock ABI setup, without running the old
     # medium-heap benchmark or changing any installed producer.
     fixture = tree / 'tests/host/check-cs2-private-receipts.py'
@@ -65,6 +65,8 @@ def program(tree, work, label, sanitize):
  assert(task_info(mach_task_self(), TASK_EVENTS_INFO, (task_info_t)&events, &ec)==KERN_SUCCESS);
  c.faults=events.faults; c.pageins=events.pageins;
  thread_basic_info_data_t t;''')
+    if prepare:
+        code = prepare(code)
     src = work / 'late.c'
     src.write_text(code.replace('host_page_size', 'fixture_host_page_size') + WORKLOAD)
     cc, cxx = os.getenv('CC', 'cc'), os.getenv('CXX', 'c++')
