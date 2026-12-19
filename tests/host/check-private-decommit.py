@@ -12,6 +12,7 @@ import subprocess
 import tempfile
 
 from private_debt_abi import write_debt_abi
+from private_receipt_link import optional_swap_link
 
 root = Path(__file__).resolve().parents[2]
 extract = root / 'tests/host/check-swap-coverage.py'
@@ -89,7 +90,7 @@ with tempfile.TemporaryDirectory(prefix='madeira-decommit-') as tmp:
     subprocess.run([cxx, '-std=c++17', *common, '-I', str(work), '-I', str(root/'build/dxmt-ios'),
                     '-c', str(root/'tests/host/fixtures/private-budget-provider.cpp'),
                     '-o', str(work/'provider.o')], check=True)
-    subprocess.run([cxx, *common, str(work/'vm.o'), str(work/'provider.o'),
+    subprocess.run([cxx, *common, *optional_swap_link(), str(work/'vm.o'), str(work/'provider.o'),
                     '-o', str(work/'test')], check=True)
     subprocess.run([str(work/'test')], check=True, timeout=60, cwd=work,
                    env=dict(os.environ, MADEIRA_SWAP_PUNCH_DEFER='1', MADEIRA_SWAP_FILE=''))

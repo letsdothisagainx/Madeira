@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
   push:
     branches: [codex/cs2-live-memory-upload-reuse-20261116]
-    paths: [tests/host/check-cs2-dust-pressure.py, tests/host/fixtures/dust-pressure.c, tests/host/check-cs2-dust-backfill.py, tests/host/fixtures/dust-backfill.c, tests/host/check-cs2-inferno-pager.py, tests/host/check-cs2-inferno-growth.py, tests/host/fixtures/inferno-growth.c, .github/workflows/private-pager-pressure.yml, tests/host/check-private-pager-pressure.py, tests/host/check-cs2-late-reservation.py, tests/host/check-cs2-large-coverage.py, tests/host/check-cs2-successive-coverage.py, tests/fixtures/cs2-successive-access-workloads.json, tests/host/check-cs2-private-receipts.py, tests/host/fixtures/private-budget-provider.cpp]
+    paths: [tests/host/check-swap-bank-safety.py, tests/host/check-pager-banks.py, tests/host/fixtures/pager-vnode-control.c, tests/host/check-cs2-dust-pressure.py, tests/host/fixtures/dust-pressure.c, tests/host/check-cs2-dust-backfill.py, tests/host/fixtures/dust-backfill.c, tests/host/check-cs2-inferno-pager.py, tests/host/check-cs2-inferno-growth.py, tests/host/fixtures/inferno-growth.c, .github/workflows/private-pager-pressure.yml, tests/host/check-private-pager-pressure.py, tests/host/check-cs2-late-reservation.py, tests/host/check-cs2-large-coverage.py, tests/host/check-cs2-successive-coverage.py, tests/fixtures/cs2-successive-access-workloads.json, tests/host/check-cs2-private-receipts.py, tests/host/fixtures/private-budget-provider.cpp]
 permissions:
   contents: read
 jobs:
@@ -14,6 +14,18 @@ jobs:
       - uses: actions/checkout@v4
       - name: Fetch pinned native-control ABI without building vendor binaries
         run: git submodule update --init --depth 1 dxmt
+      - name: Exercise striped storage, split extents, quarantine and rollback
+        run: MADEIRA_REMAP_SANITIZERS=1 python3 tests/host/check-swap-bank-safety.py
+      - name: Compare installed c03bd787 and current mapping under sparse dirty turnover
+        run: |
+          git fetch --no-tags --depth=1 origin c03bd787e74879b88f682ae8b13cf638fe6a9a62
+          python3 tests/host/check-pager-banks.py --require-darwin --output bank-pager --repeats 3
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Mirage-pager-measurements
+          path: bank-pager/
+          if-no-files-found: error
+          retention-days: 30
       - name: Installed a5b3466c and mixed reservation growth under concurrent dirty turnover
         run: |
           git fetch --no-tags --depth=1 origin a5b3466c449c454c157157d0df1fc13ecc3da922

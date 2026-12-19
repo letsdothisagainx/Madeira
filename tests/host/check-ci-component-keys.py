@@ -184,6 +184,7 @@ cases = {
     'rust-toolchain': ('rust-toolchain.toml', {'rppairing', 'ipa'}),
     'fex-inner-recipe': ('build/fex-ios/build.sh', {'fex', 'ipa'}),
     'docs': ('BUILDING.md', {'ipa'}),
+    'swap-bank-code': ('tools/check-swap-bank-code.py', {'ipa'}),
     'workflow': ('.github/workflows/build.yml', {'ipa'}),
 }
 files = {path: path for path, _ in cases.values() if not path.startswith('pin:')}

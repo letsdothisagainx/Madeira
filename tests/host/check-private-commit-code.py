@@ -4,12 +4,16 @@ from pathlib import Path
 import runpy,struct
 r=Path(__file__).resolve().parents[2];inspect=runpy.run_path(str(r/'tools/check-private-commit-code.py'))['inspect']
 inspect_backfill=runpy.run_path(str(r/'tools/check-churn-backfill-code.py'))['inspect']
+inspect_banks=runpy.run_path(str(r/'tools/check-swap-bank-code.py'))['inspect']
 def image(mode='valid'):
  names=['_madeira_private_commit_acquire','_madeira_private_commit_finish','_madeira_private_commit_retire','_madeira_private_commit_native_removed','_madeira_private_commit_reserved','_madeira_private_commit_unmaterialized','_madeira_private_commit_materialized','_madeira_private_commit_rearm','_madeira_private_commit_budget','_md_private_commit_settle_locked','_md_private_commit_debt','_md_churn_materialize_fresh','_md_churn_private_rearm_range','_ios_churn_medium_commit','_md_churn_medium_ready_plan','_ios_churn_adaptive_commit','_ios_churn_reservation_commit','_ios_churn_interior_commit','_ios_swap_commit','_ios_churn_recommit_zero','_md_churn_removed','_md_resource_growth_acquire','__madeira_ctl','_anon_mmap_fixed','_pthread_mutex_trylock','_pthread_mutex_lock','_task_info','_decommit_pages_evidence_impl','_allocate_virtual_memory','_ios_protect_host_range']
  names+=['_ios_private_decommit_park','_ios_private_recommit','_ios_swap_map','_ios_churn_decommit_zero','_ios_swap_release_range','_mmap']
  names+=['_md_churn_growth_hint','_md_churn_growth_offer','_md_churn_reservation_room','_md_churn_large_plan','_md_churn_ordinary_offer']
  names+=['_md_churn_growth_ready','_ios_swap_private_pager_advice','_ios_cs2_current_private_owner','_md_churn_pager_mode','_madvise']
  names+=['_md_churn_backfill_room']
+ names+=['_ios_swap_init','_ios_swap_banks_init','_madeira_swap_open_bank',
+         '_ios_swap_route','_ios_swap_punch_resv','_ios_ev_swap_map','_ios_swap_bank_location',
+         '_ios_swap_punch_timed','_ios_swap_punch_thread','_fcntl','_mkstemp','_unlink','_ftruncate']
  calls={n:[] for n in names}
  for n in ('_ios_churn_medium_commit','_ios_churn_adaptive_commit','_ios_churn_reservation_commit','_ios_churn_interior_commit','_ios_swap_commit'):calls[n]=['_madeira_private_commit_acquire','_anon_mmap_fixed','_madeira_private_commit_finish','_md_churn_materialize_fresh']
  calls['_madeira_private_commit_acquire']=['_pthread_mutex_trylock','_md_private_commit_settle_locked','_task_info','_md_private_commit_debt']
@@ -28,7 +32,29 @@ def image(mode='valid'):
  calls['_ios_private_decommit_park']=['_ios_swap_map']
  calls['_ios_swap_commit']+=['_ios_swap_map']
  calls['_ios_churn_reservation_commit']+=['_ios_swap_map']
- calls['_ios_swap_map']=['_mmap','_md_churn_removed','_ios_swap_private_pager_advice']
+ calls['_ios_swap_map']=['_ios_swap_route','_ios_ev_swap_map','_md_churn_removed','_ios_swap_private_pager_advice']
+ calls['_ios_swap_init']=['_ios_swap_banks_init']
+ calls['_ios_swap_banks_init']=['_madeira_swap_open_bank']
+ calls['_madeira_swap_open_bank']=['_mkstemp','_unlink','_fcntl','_ftruncate']
+ if mode=='no-unlink':calls['_madeira_swap_open_bank'].remove('_unlink')
+ if mode=='no-file-size':calls['_madeira_swap_open_bank'].remove('_ftruncate')
+ calls['_ios_swap_punch_resv']=['_ios_swap_route','_ios_ev_swap_map']
+ calls['_ios_swap_route']=['_ios_cs2_current_private_owner']
+ if mode=='unowned-bank':calls['_ios_swap_route']=[]
+ calls['_decommit_pages_evidence_impl'].append('_ios_swap_punch_resv')
+ calls['_ios_ev_swap_map']=['_ios_swap_bank_location','_mmap']
+ calls['_ios_swap_punch_timed']=['_ios_swap_bank_location','_fcntl']
+ calls['_ios_swap_punch_thread']=['_ios_swap_punch_timed']
+ if mode=='no-bank-init':calls['_ios_swap_init']=[]
+ if mode=='no-bank-provider':calls['_ios_swap_banks_init']=[]
+ if mode=='no-commit-routing':calls['_ios_swap_map'].remove('_ios_swap_route')
+ if mode=='no-zero-routing':calls['_ios_swap_punch_resv'].remove('_ios_swap_route')
+ if mode=='unreachable-zero':calls['_decommit_pages_evidence_impl'].remove('_ios_swap_punch_resv')
+ if mode=='no-deferred-bank':calls['_ios_swap_punch_thread']=[]
+ if mode=='old-bank-map':calls['_ios_ev_swap_map']=['_mmap']
+ if mode=='old-bank-punch':calls['_ios_swap_punch_timed']=['_fcntl']
+ if mode=='late-bank-map':calls['_ios_ev_swap_map'].reverse()
+ if mode=='late-bank-punch':calls['_ios_swap_punch_timed'].reverse()
  calls['_ios_swap_private_pager_advice']=['_ios_cs2_current_private_owner','_md_churn_pager_mode','_madvise']
  calls['_md_churn_growth_hint']=['_md_churn_growth_ready']
  calls['_allocate_virtual_memory']+=['_ios_private_recommit']
@@ -51,7 +77,7 @@ def image(mode='valid'):
  if mode=='no-owner-check':calls['_ios_swap_private_pager_advice'].remove('_ios_cs2_current_private_owner')
  if mode=='missing-advice':calls['_ios_swap_private_pager_advice'].remove('_madvise')
  if mode=='late-selector':calls['_ios_swap_private_pager_advice']=['_ios_cs2_current_private_owner','_madvise','_md_churn_pager_mode']
- if mode=='early-advice':calls['_ios_swap_map']=['_ios_swap_private_pager_advice','_mmap','_md_churn_removed']
+ if mode=='early-advice':calls['_ios_swap_map']=['_ios_swap_private_pager_advice','_ios_ev_swap_map','_md_churn_removed']
  if mode=='no-gap-backing':calls['_ios_churn_reservation_commit'].remove('_ios_swap_map')
  if mode=='no-history':calls['_ios_churn_adaptive_commit'].remove('_md_churn_growth_hint')
  if mode=='no-offer':calls['_ios_churn_reservation_commit'].remove('_md_churn_growth_offer')
@@ -70,7 +96,9 @@ def image(mode='valid'):
  if mode=='old-all-P':names=[n for n in names if n not in ('_madeira_private_commit_unmaterialized','_madeira_private_commit_materialized','_madeira_private_commit_rearm','_md_churn_materialize_fresh','_md_churn_private_rearm_range')]
  vm=0x100000000;raw=0x400;length=len(names)*64;symoff=raw+length;stroff=symoff+16*len(names);strings=bytearray(b'\0');indices=[]
  for name in names:indices.append(len(strings));strings+=name.encode()+b'\0'
- policy=b'private-lifetime-receipts-v1\0materialized-private-receipts-v1\0sparse-decommit-v1\0cs2-growing-reservation-v1\0cs2-mixed-backfill-v1';total=stroff+len(strings)+len(policy)
+ policy=b'private-lifetime-receipts-v1\0materialized-private-receipts-v1\0sparse-decommit-v1\0cs2-growing-reservation-v1\0cs2-mixed-backfill-v1'
+ if mode!='missing-bank-policy':policy+=b'\0cs2-vnode-stripes-v1'
+ total=stroff+len(strings)+len(policy)
  section=struct.pack('<16s16sQQIIIIIIII',b'__text',b'__TEXT',vm+raw,length,raw,2,0,0,0x80000400,0,0,0)
  segment=struct.pack('<II16sQQQQIIII',0x19,152,b'__TEXT',vm,total,0,total,5,5,1,0)+section
  commands=segment+struct.pack('<6I',2,24,symoff,len(names),stroff,len(strings));data=bytearray(total)
@@ -79,6 +107,9 @@ def image(mode='valid'):
   for i in range(0,64,4):struct.pack_into('<I',data,raw+index*64+i,0xd503201f)
   payload=[]
   if name=='_md_churn_backfill_room' and mode!='stub-backfill':
+   payload=[0xb4000040] # cbz x0,+8
+   struct.pack_into('<I',data,raw+index*64,payload[0])
+  if name in ('_ios_swap_route','_ios_swap_bank_location','_madeira_swap_open_bank') and mode!='stub'+name:
    payload=[0xb4000040] # cbz x0,+8
    struct.pack_into('<I',data,raw+index*64,payload[0])
   if name=='_md_churn_materialize_fresh':
@@ -93,6 +124,7 @@ def image(mode='valid'):
   for i,target in enumerate(calls[name],len(payload)):
    if target not in names:continue
    op=0x14000000 if mode=='jump-backfill' and target=='_md_churn_backfill_room' else 0x94000000
+   if mode=='jump-route' and target=='_ios_swap_route':op=0x14000000
    at=index*64+i*4;destination=names.index(target)*64;struct.pack_into('<I',data,raw+at,op|(((destination-at)//4)&0x3ffffff))
   struct.pack_into('<IBBHQ',data,symoff+16*index,indices[index],0xf,1,0,vm+raw+index*64)
  data[stroff:stroff+len(strings)]=strings;data[stroff+len(strings):]=policy;return bytes(data)
@@ -118,3 +150,17 @@ for mode in ('no-backfill-small','no-backfill-bulk','unrelated-backfill','stub-b
  except AssertionError:pass
  else:raise AssertionError('accepted invalid backfill path '+mode)
 print('PASS linked mixed backfill metadata checks for both producers and six negative controls')
+
+banks=inspect_banks(image())
+assert banks['policy']=='cs2-vnode-stripes-v1'
+assert banks['callSites']['_ios_ev_swap_map']['_ios_swap_bank_location']==[0]
+assert banks['callSites']['_ios_swap_punch_timed']['_ios_swap_bank_location']==[0]
+bank_failures=('missing-bank-policy','no-bank-init','no-bank-provider','no-commit-routing','no-zero-routing',
+               'unreachable-zero','unowned-bank','no-unlink','no-file-size','no-deferred-bank','old-bank-map','old-bank-punch','late-bank-map',
+               'late-bank-punch','jump-route','stub_ios_swap_route','stub_ios_swap_bank_location',
+               'stub_madeira_swap_open_bank')
+for mode in bank_failures:
+ try:inspect_banks(image(mode))
+ except AssertionError:pass
+ else:raise AssertionError('accepted invalid swap bank producer '+mode)
+print('PASS linked ARM64 swap bank initialization, commit, decommit, map and punch with',len(bank_failures),'negative controls')

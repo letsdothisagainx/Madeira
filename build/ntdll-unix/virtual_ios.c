@@ -14932,7 +14932,7 @@ static inline UINT64 maskbits( size_t idx )
  */
 static BOOL set_vprot( struct file_view *view, void *base, size_t size, BYTE vprot );  /* fwd-decl */
 static int ios_swap_overlaps( const void *base, size_t size );
-static void ios_swap_init( void );
+static void ios_swap_init( void ) __attribute__((noinline));
 static int ios_swap_eligible( const void *base, size_t size, unsigned int vprot, struct file_view *view );
 static void ios_swap_back( void *base, size_t size, unsigned int vprot );
 
@@ -23939,6 +23939,94 @@ static void ios_swap_config( void )
         ios_swap_resv_max = ios_swap_env_size( "MADEIRA_SWAP_RESERVE_MAX_MB", 256u << 20, 20, 1u << 20, (size_t)1 << 32 );
 }
 
+/* swap banks begin */
+/* Darwin tracks scattered dirty ranges per vnode. Avoid feeding the dirty
+ * tracker for a single file the entire multi-GiB CS2 working set. Keep ONE
+ * allocator, cap and quarantine. A fresh mapping starts in a 256 MiB stripe
+ * and may overhang into its own tail, so it still takes exactly one mmap.
+ * The high byte travels with each live extent (including splits and queued
+ * punches). Never rederive the file from a split tail's logical offset.
+ * Only the free list and the reported logical offsets are untagged. */
+#define IOS_SWAP_BANK_WIDTH (256ull << 20)
+#define IOS_SWAP_BANK_TAIL  (128ull << 20)
+#define IOS_SWAP_BANK_SIZE  (IOS_SWAP_BANK_WIDTH + IOS_SWAP_BANK_TAIL)
+#define IOS_SWAP_BANK_MAX   24
+static int ios_swap_bank_fds[IOS_SWAP_BANK_MAX];
+static unsigned ios_swap_bank_count;
+static unsigned long long ios_swap_bank_maps, ios_swap_bank_bytes;
+#ifdef __APPLE__
+extern int madeira_swap_open_bank(uint64_t) __attribute__((weak_import));
+#else
+extern int madeira_swap_open_bank(uint64_t) __attribute__((weak));
+#endif
+
+/* Called once at tier setup. Descriptors then live as long as ios_swap_fd,
+ * including during asynchronous retirement after the guest owner exits. */
+static void __attribute__((noinline)) ios_swap_banks_init(void)
+{
+    unsigned count, i;
+    if (!ios_swap_wide || ios_swap_broad || ios_swap_fd < 0 || !ios_swap_cap ||
+        ios_swap_cap > IOS_SWAP_BANK_MAX * IOS_SWAP_BANK_WIDTH || ios_swap_bank_count ||
+        !madeira_swap_open_bank) return;
+    count = (ios_swap_cap + IOS_SWAP_BANK_WIDTH - 1) / IOS_SWAP_BANK_WIDTH;
+    for (i = 0; i < count; ++i)
+    {
+        int fd = madeira_swap_open_bank(IOS_SWAP_BANK_SIZE);
+        if (fd < 0)
+        {
+            dprintf(2, "[swap] bank setup failed index=%u errno=%d, retaining original file\n", i, errno);
+            while (i) close(ios_swap_bank_fds[--i]);
+            return; /* No refs published. The original single file remains usable. */
+        }
+        ios_swap_bank_fds[i] = fd;
+    }
+    ios_swap_bank_count = count;
+}
+
+static uint64_t ios_swap_raw(uint64_t off)
+{
+    return off & ((1ull << 56) - 1);
+}
+
+static uint64_t __attribute__((noinline)) ios_swap_route(void *base, size_t len, uint64_t off)
+{
+    struct file_view *view;
+    uint64_t bank = off / IOS_SWAP_BANK_WIDTH;
+    if (bank >= ios_swap_bank_count || !ios_swap_wide || ios_swap_broad || !len ||
+        len > IOS_SWAP_BANK_TAIL || len > ios_swap_cap || off > ios_swap_cap - len ||
+        ((off | len | (uintptr_t)base) & host_page_mask) || len > UINTPTR_MAX - (uintptr_t)base)
+        return off;
+    view = find_view(base, len);
+    if (!view || !is_view_valloc(view) || (uintptr_t)base < (uintptr_t)view->base ||
+        len > view->size || (uintptr_t)base - (uintptr_t)view->base > view->size - len ||
+        (view->protect & (SEC_FILE|SEC_IMAGE|SEC_RESERVE|VPROT_SYSTEM|VPROT_ARM64EC|VPROT_WRITEWATCH|
+                          VPROT_EXEC|VPROT_GUARD|VPROT_WRITECOPY|VPROT_PLACEHOLDER|VPROT_FREE_PLACEHOLDER)) ||
+        !ios_cs2_current_private_owner(view->ios_evidence_owner))
+        return off;
+    return ((bank + 1) << 56) | off;
+}
+
+static int __attribute__((noinline)) ios_swap_bank_location(uint64_t off, size_t len, off_t *local)
+{
+    uint64_t tag = off >> 56, raw = ios_swap_raw(off), start;
+    if (!tag)
+    {
+        *local = (off_t)off;
+        return ios_swap_fd;
+    }
+    start = (tag - 1) * IOS_SWAP_BANK_WIDTH;
+    if (tag > ios_swap_bank_count || !len || len > IOS_SWAP_BANK_SIZE ||
+        len > ios_swap_cap || raw > ios_swap_cap - len || raw < start ||
+        raw - start > IOS_SWAP_BANK_SIZE - len || ((raw | len) & host_page_mask))
+    {
+        errno = EINVAL;
+        return -1;
+    }
+    *local = (off_t)(raw - start);
+    return ios_swap_bank_fds[tag - 1];
+}
+/* swap banks end */
+
 static void ios_swap_init( void )
 {
     static int done;
@@ -23961,6 +24049,7 @@ static void ios_swap_init( void )
         else dprintf( 2, "[swap] ml1257 cannot size the sparse file to 128 GB (errno %d): offset space = cap\n", errno );
     }
     if (ios_swap_logical == ios_swap_cap && ftruncate( ios_swap_fd, (off_t)ios_swap_cap )) { dprintf( 2, "[swap] ml1077 ftruncate failed (errno %d): tier OFF\n", errno ); close( ios_swap_fd ); ios_swap_fd = -1; return; }
+    ios_swap_banks_init();
     dprintf( 2, "[swap] ml1077 file-backed guest data tier ON: %s, cap %llu MB\n", f, (unsigned long long)(ios_swap_cap >> 20) );
     if (ios_swap_v2)
         dprintf( 2, "[swap] coverage=%s min=%zuKB reserve-max=%zuMB (MADEIRA_SWAP_COVERAGE=classic|blocks|wide|broad, "
@@ -23992,6 +24081,7 @@ static void ios_swap_free_add( uint64_t off, uint64_t len )
 {
     unsigned i;
     int merged = 1;
+    off = ios_swap_raw(off);
     if (!ios_swap_v2)
     {
         if (ios_swap_nfree < 8192) { ios_swap_free[ios_swap_nfree].off = off; ios_swap_free[ios_swap_nfree].len = len; ios_swap_nfree++; }
@@ -24015,7 +24105,10 @@ static void ios_swap_free_add( uint64_t off, uint64_t len )
     if (ios_swap_nfree < 8192) { ios_swap_free[ios_swap_nfree].off = off; ios_swap_free[ios_swap_nfree].len = len; ios_swap_nfree++; }
     else ios_swap_free_drop++;   /* leaked offset space: later backings may be refused, never wrong */
 }
-static int ios_swap_punch_timed( uint64_t off, uint64_t len, const char *why, uint64_t extent );
+static __attribute__((noinline)) int ios_swap_punch_timed(uint64_t, uint64_t, const char *, uint64_t);
+static __attribute__((noinline)) void *ios_ev_swap_map(void *, size_t, int, uint64_t);
+static __attribute__((noinline)) int ios_swap_punch_resv(char *, size_t);
+static __attribute__((noinline)) int ios_swap_map(void *, size_t, int);
 static int ios_swap_punch_defer( uint64_t off, size_t len, uint64_t extent );   /* ml1291, below */
 static void ios_swap_give_extent( uint64_t off, size_t len, uint64_t extent )
 {
@@ -24124,9 +24217,16 @@ static void ios_swap_private_pager_advice(void *base,size_t size)
 static void *ios_ev_swap_map(void *base, size_t size, int prot, uint64_t off)
 {
     uint64_t runtime=ios_runtime_begin(3,1);
-    uint64_t token=ios_evidence_begin(1,(uintptr_t)base,size,off,1);
-    void *result=mmap(base,size,prot,MAP_FIXED|MAP_SHARED,ios_swap_fd,(off_t)off);
+    uint64_t token=ios_evidence_begin(1,(uintptr_t)base,size,ios_swap_raw(off),1);
+    off_t local;
+    int fd=ios_swap_bank_location(off,size,&local);
+    void *result=fd < 0 ? MAP_FAILED : mmap(base,size,prot,MAP_FIXED|MAP_SHARED,fd,local);
     int saved=errno;
+    if (result!=MAP_FAILED && off!=ios_swap_raw(off))
+    {
+        ++ios_swap_bank_maps;
+        ios_swap_bank_bytes+=size;
+    }
     ios_runtime_end(3,runtime);ios_evidence_end(token,result==MAP_FAILED ? -1 : 0,result==MAP_FAILED ? saved : 0);
     errno=saved; return result;
 }
@@ -24134,22 +24234,24 @@ static int ios_swap_punch_timed( uint64_t off, uint64_t len, const char *why, ui
 {
     struct fpunchhole ph;
     uint64_t t0 = ios_swap_now_ns(), ms;
-    uint64_t evidence=ios_evidence_begin_extent(5,0,len,off,strcmp(why,"deferred") ? 1 : 2,extent);
-    int rc;
+    uint64_t evidence=ios_evidence_begin_extent(5,0,len,ios_swap_raw(off),strcmp(why,"deferred") ? 1 : 2,extent);
+    off_t local;
+    int rc, fd = ios_swap_bank_location(off,len,&local);
     memset( &ph, 0, sizeof(ph) );
-    ph.fp_offset = (off_t)off; ph.fp_length = (off_t)len;
-    if ((rc = fcntl( ios_swap_fd, F_PUNCHHOLE, &ph )))
+    if (fd >= 0) ph.fp_offset = local;
+    ph.fp_length = (off_t)len;
+    if ((rc = fd < 0 ? -1 : fcntl( fd, F_PUNCHHOLE, &ph )))
     {
         static int said;
         if (!strcmp(why,"deferred") && said++ < 8) dprintf( 2, "[swap] ml1291 F_PUNCHHOLE (%s) off=%llu len=%llu failed errno=%d\n",
-                                 why, (unsigned long long)off, (unsigned long long)len, errno );
+                                 why, (unsigned long long)ios_swap_raw(off), (unsigned long long)len, errno );
     }
     { int saved=errno; ios_evidence_end(evidence,rc,rc ? saved : 0); errno=saved; }
     ms = (ios_swap_now_ns() - t0) / 1000000;
     if (ms > ios_swap_punch_max_ms) ios_swap_punch_max_ms = ms;
     if (ms >= 100 && !strcmp(why,"deferred") && (++ios_swap_punch_slow <= 16 || (ios_swap_punch_slow % 64) == 0))
         dprintf( 2, "[swap] ml1291 F_PUNCHHOLE (%s) off=%llu len=%llu took %llu ms (%llu slow, max %llu ms)\n",
-                 why, (unsigned long long)off, (unsigned long long)len, (unsigned long long)ms,
+                 why, (unsigned long long)ios_swap_raw(off), (unsigned long long)len, (unsigned long long)ms,
                  ios_swap_punch_slow, ios_swap_punch_max_ms );
     return rc;
 }
@@ -24338,6 +24440,7 @@ static int ios_swap_map( void *base, size_t size, int unix_prot )
     len = he - hs;
     off = ios_swap_take( len );
     if (off == (uint64_t)-1) { ios_swap_refused++; return IOS_SW_REFUSED; }
+    off = ios_swap_route(hs,len,off);
     p = ios_ev_swap_map( hs, len, unix_prot, off );
     if (p == MAP_FAILED)
     {
@@ -24369,7 +24472,7 @@ static int ios_swap_map( void *base, size_t size, int unix_prot )
     /* ml1221: and every extent of 64 MB or more, so the big heaps are always named */
     if (ios_swap_backs <= 16 || (ios_swap_backs % 64) == 0 || len >= (64u << 20))
         dprintf( 2, "[swap] ml1077 backed %p+0x%zx%s (file off %llu MB): %llu MB in %u extents, peak %llu MB, %llu refused\n",
-                 hs, len, ios_swap_map_tag, (unsigned long long)(off >> 20), ios_swap_bytes >> 20, ios_swap_n, ios_swap_peak >> 20, ios_swap_refused );
+                 hs, len, ios_swap_map_tag, (unsigned long long)(ios_swap_raw(off) >> 20), ios_swap_bytes >> 20, ios_swap_n, ios_swap_peak >> 20, ios_swap_refused );
     return IOS_SW_BACKED;
 }
 static void ios_swap_back( void *base, size_t size, unsigned int vprot )
@@ -24575,6 +24678,7 @@ static int ios_swap_punch_resv( char *lo, size_t len )
          * zero (never used, or successfully punched). External MS_KILLPAGES
          * neither certifies disposal nor belongs in this success predicate.
          * Retired dirty offsets remain quarantined until their punch completes. */
+        fresh = ios_swap_route(lo,len,fresh);
         if (ios_ev_swap_map( lo, len, PROT_READ | PROT_WRITE, fresh ) != MAP_FAILED)
         {
             ios_swap_private_pager_advice(lo,len);
@@ -24668,6 +24772,9 @@ void ios_swap_stats_line( void )
     unsigned long long disk;
     if (ios_swap_fd < 0) return;
     disk = ios_swap_disk_used();
+    if (ios_swap_wide)
+        dprintf(2, "[swap] policy=cs2-vnode-stripes-v1 files=%u cumulative-maps=%llu cumulative-bytes=%llu offsets=logical\n",
+                ios_swap_bank_count, ios_swap_bank_maps, ios_swap_bank_bytes);
     dprintf( 2, "[swap] ml1077 stats: %llu MB file-backed now (peak %llu), %u extents, file used %llu of %llu MB, backs %llu releases %llu unbacks %llu refused %llu"
              " | coverage %s: disk %llu MB of %llu cap, reservations %llu, holes %llu, disk-full refusals %llu"
              " | ml1258 churn: %u sizes, %llu blocks left anonymous\n",
@@ -25891,8 +25998,13 @@ static unsigned long long ios_swap_footprint_mb( void )
 static unsigned long long ios_swap_disk_used( void )
 {
     struct stat st;
+    unsigned i;
+    unsigned long long blocks;
     if (ios_swap_fd < 0 || fstat( ios_swap_fd, &st )) return 0;
-    return (unsigned long long)st.st_blocks * 512;
+    blocks = st.st_blocks;
+    for (i = 0; i < ios_swap_bank_count; ++i)
+        if (!fstat(ios_swap_bank_fds[i], &st)) blocks += st.st_blocks;
+    return blocks * 512;
 }
 
 /* ml1257: madeira.cfg swap-mode = 2 selects broad coverage (when
@@ -40809,7 +40921,7 @@ void ios_evidence_access(struct ios_evidence_record *r)
             if (ea >= (uintptr_t)ios_swap_ext[i].va && ea-(uintptr_t)ios_swap_ext[i].va < ios_swap_ext[i].len)
             { r->w[19]=2; r->w[20]=ios_swap_ext[i].evidence_id;
               file_lifetime=__atomic_load_n(&ios_evidence_backing_file,__ATOMIC_ACQUIRE);
-              r->w[21]=ios_swap_ext[i].off + ea-(uintptr_t)ios_swap_ext[i].va; break; }
+              r->w[21]=ios_swap_raw(ios_swap_ext[i].off) + ea-(uintptr_t)ios_swap_ext[i].va; break; }
         if (ios_swap_is_fexjit(ea,1)) r->w[19]=4;
         r->w[35]=3;
     }

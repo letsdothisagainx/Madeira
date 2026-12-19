@@ -87,6 +87,13 @@ with tempfile.TemporaryDirectory() as tmp:
     t=Path(tmp)
     for label,s,expected in [('baseline',old,1),('corrected',new,0)]:
         bodies=(function(s,'ios_swap_give_extent')+'\n' if label=='corrected' else '')+'\n'.join(function(s,n) for n in ['ios_swap_take','ios_swap_free_add','ios_swap_give','ios_swap_release_range','ios_swap_punch_resv'])
+        if label=='corrected':
+            # This metadata model has a single file and no view registry.
+            # Keep real free-list tag stripping, with untagged offsets as in
+            # the production no-bank fallback. Tagged splits are exercised
+            # with owned files by check-swap-bank-safety.py.
+            bodies=(function(s,'ios_swap_raw')+'\n'
+                    'static uint64_t ios_swap_route(void *a,size_t n,uint64_t off){(void)a;(void)n;return off;}\n'+bodies)
         c=t/(label+'.c');c.write_text(prelude+'\n#define EXPECTED_DISCARD '+str(expected)+'\n'+bodies+harness)
         subprocess.run([os.getenv('CC','cc'),'-std=c11','-O2','-Wall','-Wno-unused-function',str(c),'-o',str(t/label)],check=True)
         subprocess.run([str(t/label)],check=True)

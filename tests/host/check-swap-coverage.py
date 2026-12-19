@@ -199,8 +199,8 @@ def production_function(signature):
     while depth:
         depth+=(virt[b]=='{')-(virt[b]=='}');b+=1
     return virt[start:b]
-prelude += '\n#include "' + str(root/'build/ntdll-unix/cs2_churn_backing.h') + '"\n'
-prelude += r'''
+view_metadata = '\n#include "' + str(root/'build/ntdll-unix/cs2_churn_backing.h') + '"\n'
+view_metadata += r'''
 #define ARRAY_SIZE(a) (sizeof(a)/sizeof((a)[0]))
 /* Mach declares host_page_size(); Wine supplies this metadata variable. */
 #define host_page_size fixture_host_page_size
@@ -215,10 +215,14 @@ static uintptr_t coverage_owner=1;static uint64_t coverage_lease=34;
 static int coverage_cs2,coverage_alias,coverage_protection_result;
 static unsigned coverage_protection_calls;
 static unsigned char coverage_guest[262144];
+#ifdef IMAGE_TEST_VIEW
+static struct file_view *find_view(const void *,size_t);
+#else
 static struct file_view *find_view(const void *b,size_t n){
  struct file_view *v=coverage_view;return v&&(uintptr_t)b>=(uintptr_t)v->base&&n<=v->size&&
  (uintptr_t)b-(uintptr_t)v->base<=v->size-n?v:NULL;
 }
+#endif
 static int ios_jit_anon_alias_overlaps(const void*b,size_t n,uintptr_t*a,uintptr_t*z){return coverage_alias;}
 static void ios_alias_stats_line(void){}
 int ios_cs2_current_private_owner(uintptr_t o){return coverage_cs2&&o==coverage_owner;}
@@ -235,8 +239,8 @@ typedef unsigned ULONG,DWORD;typedef int BOOL,NTSTATUS;
 enum {PAGE_NOACCESS=1,PAGE_READONLY=2,PAGE_READWRITE=4,PAGE_WRITECOPY=8,PAGE_EXECUTE=16,
  PAGE_EXECUTE_READ=32,PAGE_EXECUTE_READWRITE=64,PAGE_EXECUTE_WRITECOPY=128,PAGE_GUARD=256};
 '''
-prelude += production_function('static NTSTATUS get_vprot_flags(')
-prelude += r'''
+view_metadata += production_function('static NTSTATUS get_vprot_flags(')
+view_metadata += r'''
 static NTSTATUS set_protection(struct file_view*v,void*b,size_t n,ULONG p){
  unsigned flags=0;++coverage_protection_calls;
  if(coverage_protection_result)return coverage_protection_result;
@@ -248,6 +252,8 @@ static NTSTATUS set_protection(struct file_view*v,void*b,size_t n,ULONG p){
  return mprotect((void*)lo,hi-lo,get_unix_prot(flags|VPROT_COMMITTED));
 }
 '''
+
+prelude += view_metadata
 
 def write_budget_provider(directory):
     # Keep the native supplier in a distinct TU, matching the real app link.

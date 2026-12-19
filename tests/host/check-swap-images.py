@@ -91,7 +91,7 @@ prelude = r'''
 #include <sys/mman.h>
 #include <linux/falloc.h>
 typedef unsigned long ULONG_PTR;
-typedef long NTSTATUS;
+#define IMAGE_TEST_VIEW 1
 #define NT_SUCCESS(s) ((s) >= 0)
 #define VPROT_READ       0x01
 #define VPROT_WRITE      0x02
@@ -109,7 +109,8 @@ typedef long NTSTATUS;
 #define SEC_IMAGE   0x01000000
 #define SEC_RESERVE 0x04000000
 #define SEC_COMMIT  0x08000000
-struct file_view { void *base; size_t size; unsigned int protect; };
+struct file_view { void *base; size_t size; unsigned int protect;
+ uint64_t ios_evidence_owner,ios_evidence_id;unsigned ios_flags;void *ios_fex_owner,*ios_cef_owner; };
 static inline int is_view_valloc( const struct file_view *view )
 { return !(view->protect & (SEC_FILE | SEC_RESERVE | SEC_COMMIT)); }
 static uintptr_t host_page_mask = 0x3fff;
@@ -169,6 +170,13 @@ static unsigned long long ios_swap_disk_used( void ) { return 0; }
 #define ios_swap_image_take real_ios_swap_image_take
 #define ios_swap_image_map real_ios_swap_image_map
 '''
+
+# Reuse the core fixture's native identity, guest metadata and receipt
+# adapters. Keep the image fixture's own locked view table and protections.
+coverage = root / 'tests/host/check-swap-coverage.py'
+ns = {'__file__': str(coverage)}
+exec(compile(coverage.read_text().split("\nharness = r'''", 1)[0], str(coverage), 'exec'), ns)
+prelude += ns['view_metadata']
 
 glue_stubs = r'''
 #undef ios_swap_image_take
@@ -436,7 +444,7 @@ else:
     c = Path(tmp) / 'swapimg.c'
     exe = Path(tmp) / 'swapimg'
     c.write_text(prelude + core + glue_stubs + pend_decl + note_fn + enabled_fn + flush_fn + harness)
-    r = subprocess.run(['cc', '-O1', '-pthread', '-Wall', '-Wno-unused-function', '-Werror', '-o', str(exe), str(c)],
+    r = subprocess.run(['cc', '-O1', '-pthread', '-Wall', '-Wno-unused-function', '-Werror', '-o', str(exe), str(c), str(ns['write_budget_provider'](tmp))],
                        capture_output=True, text=True)
     check(r.returncode == 0, 'core + glue compile with -Wall -Werror' + ('' if r.returncode == 0 else ':\n' + r.stderr[-3000:]))
     if r.returncode == 0:

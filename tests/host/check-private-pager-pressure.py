@@ -58,6 +58,13 @@ static int md_churn_pager_mode(uint64_t view_bytes,uint64_t bytes)
 { (void)view_bytes; (void)bytes; return MADV_RANDOM; }
 #else
 '''+n['function'](selector)+'\n#endif\n'
+# This control owns its file descriptors and passes raw logical offsets.
+# Keep the production decoder and untagged fallback rather than substituting
+# a bare mmap. The separate bank benchmark exercises tagged routing.
+banks=vm.split('/* swap banks begin */',1)[1].split('/* swap banks end */',1)[0]
+pre+='static uint64_t ios_swap_cap;\n'+banks[:banks.index('#ifdef __APPLE__')]
+pre+=n['function']('static uint64_t ios_swap_raw(')
+pre+=n['function']('static int __attribute__((noinline)) ios_swap_bank_location(')
 pre+=n['function']('static void ios_swap_private_pager_advice(')+n['function']('static void *ios_ev_swap_map(')
 pre+=n['ns']['decoder']+n['ns']['enum']+n['function']('static int ios_swap_why(')
 pre+=n['function']('static int __attribute__((noinline)) ios_churn_recommit_zero(')

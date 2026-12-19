@@ -47,6 +47,74 @@ with tempfile.TemporaryDirectory(prefix='madeira-app-link-') as folder:
         subprocess.run(['xcrun', 'clang', '-Wall', '-Werror', str(path), '-o', str(exe), *flags], check=True)
         subprocess.run([str(exe)], check=True)
 
+    # Compile both sides of the app's protection-class handoff against the
+    # shipping SDK. macOS need not support iOS data protection, so adapt only
+    # those two fcntl operations when exercising the descriptor lifecycle.
+    bank = bridge[bridge.index('static char madeira_swap_bank_template['):
+                  bridge.index('// File-based logging (from server_ios.c)')]
+    headers = '''
+    #include <assert.h>
+    #include <errno.h>
+    #include <fcntl.h>
+    #include <limits.h>
+    #include <stdint.h>
+    #include <stdlib.h>
+    #include <string.h>
+    #include <sys/stat.h>
+    #include <unistd.h>
+    '''
+    assert bridge.index('madeira_swap_prepare_banks(swapPath);') < bridge.index('__wine_main(argc, argv);')
+    sdk = subprocess.check_output(['xcrun', '--sdk', 'iphoneos', '--show-sdk-path'], text=True).strip()
+    subprocess.run(['xcrun', 'clang', '-target', 'arm64-apple-ios18.0', '-isysroot', sdk,
+                    '-fobjc-arc', '-Werror', '-fsyntax-only', '-x', 'objective-c', '-'],
+                   input='#import <Foundation/Foundation.h>\n' + headers + bank, text=True, check=True)
+
+    bank_c = bank[:bank.index('static void madeira_swap_prepare_banks(')] + function(bank, 'int madeira_swap_open_bank(')
+    run_probe('bank.c', headers + '''
+    #include <stdarg.h>
+    static int mismatch, protection, last_fd;
+    static int bridge_fcntl(int fd, int cmd, ...) {
+        last_fd = fd;
+        if (cmd == F_GETPROTECTIONCLASS) return protection + mismatch;
+        va_list args;
+        va_start(args, cmd);
+        int arg = va_arg(args, int);
+        va_end(args);
+        if (cmd == F_SETPROTECTIONCLASS) { protection = arg; return 0; }
+        return fcntl(fd, cmd, arg);
+    }
+    #define fcntl bridge_fcntl
+    ''' + bank_c + '''
+    #undef fcntl
+    int main(void) {
+        int banks[24];
+        off_t size = 384ull << 20;
+        assert(madeira_swap_open_bank(size) == -1);
+        madeira_swap_bank_protection = 4;
+        strcpy(madeira_swap_bank_template, "/tmp/madeira-bank-XXXXXX");
+        assert(madeira_swap_open_bank(0) == -1 && madeira_swap_open_bank(size + 1) == -1);
+        mismatch = 1;
+        assert(madeira_swap_open_bank(size) == -1 && errno == EACCES);
+        assert(fcntl(last_fd, F_GETFD) == -1 && errno == EBADF);
+        mismatch = 0;
+        for (int i = 0; i < 24; i++) {
+            int fd = banks[i] = madeira_swap_open_bank(size);
+            struct stat st;
+            assert(fd >= 0 && protection == 4 && fcntl(fd, F_GETFD) == FD_CLOEXEC);
+            assert(!fstat(fd, &st) && st.st_nlink == 0 && st.st_size == size);
+            int initial = -1;
+            assert(pread(fd, &initial, sizeof(initial), size - 4) == 4 && !initial);
+            assert(pwrite(fd, &i, sizeof(i), size - 4) == 4);
+        }
+        for (int i = 0; i < 24; i++) {
+            int value = -1;
+            assert(pread(banks[i], &value, sizeof(value), size - 4) == 4 && value == i);
+            assert(!close(banks[i]));
+        }
+    }
+    ''')
+    print('PASS swap bank iOS SDK, protection mismatch rollback and 24 independent anonymous file descriptors')
+
     signal = (root / 'build/ntdll-unix/signal_arm64_ios.c').read_text()
     if 'ios_addr_max_prot' in virtual or 'ios_addr_max_prot' in signal:
         run_probe('protection.c', '''

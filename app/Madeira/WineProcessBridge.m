@@ -342,6 +342,49 @@ static void madeira_undo_appdata_skeleton(NSString *prefix)
 // Wine's main entry point (from ntdll unix loader.c, statically linked)
 extern void __wine_main(int argc, char *argv[]);
 
+/* Prepare once before __wine_main. The cold VM setup calls the C factory
+ * under virtual_mutex, so it cannot ask Foundation for paths or attributes.
+ * Copy the actual protection class of our NSFileProtectionNone file. */
+static char madeira_swap_bank_template[PATH_MAX];
+static int madeira_swap_bank_protection;
+
+static void madeira_swap_prepare_banks(NSString *mainPath)
+{
+    if (__atomic_load_n(&madeira_swap_bank_protection, __ATOMIC_ACQUIRE)) return;
+    int fd = open(mainPath.fileSystemRepresentation, O_RDWR | O_CLOEXEC | O_NOFOLLOW);
+    if (fd < 0) return;
+    int protection = fcntl(fd, F_GETPROTECTIONCLASS);
+    close(fd);
+    if (protection <= 0) return;
+    NSString *pattern = [mainPath stringByAppendingString:@".bank.XXXXXX"];
+    if (![pattern getFileSystemRepresentation:madeira_swap_bank_template
+                                   maxLength:sizeof(madeira_swap_bank_template)]) return;
+    __atomic_store_n(&madeira_swap_bank_protection, protection, __ATOMIC_RELEASE);
+}
+
+/* Each successful call transfers one independent unlinked sparse file.
+ * No guest data may be published until all setup steps have succeeded. */
+__attribute__((visibility("default"), noinline))
+int madeira_swap_open_bank(uint64_t bytes)
+{
+    int protection = __atomic_load_n(&madeira_swap_bank_protection, __ATOMIC_ACQUIRE);
+    if (!protection || !bytes || bytes > (384ull << 20)) { errno = EINVAL; return -1; }
+    char path[PATH_MAX];
+    memcpy(path, madeira_swap_bank_template, sizeof(path));
+    int fd = mkstemp(path);
+    if (fd < 0) return -1;
+    int error = 0;
+    if (fcntl(fd, F_SETFD, FD_CLOEXEC) < 0 ||
+        fcntl(fd, F_SETPROTECTIONCLASS, protection) < 0) error = errno;
+    if (!error && fcntl(fd, F_GETPROTECTIONCLASS) != protection) error = EACCES;
+    if (unlink(path) < 0 && !error) error = errno;
+    if (!error && ftruncate(fd, (off_t)bytes) < 0) error = errno;
+    if (!error) return fd;
+    close(fd);
+    errno = error;
+    return -1;
+}
+
 // File-based logging (from server_ios.c)
 extern void wine_log_set_file(const char *path);
 
@@ -1808,6 +1851,7 @@ static void *wine_process_thread(void *arg) {
                     NSString *swapPath = [NSTemporaryDirectory() stringByAppendingPathComponent:@"madeira-swap.bin"];
                     [[NSFileManager defaultManager] removeItemAtPath:swapPath error:nil];
                     if ([[NSFileManager defaultManager] createFileAtPath:swapPath contents:nil attributes:@{NSFileProtectionKey: NSFileProtectionNone}]) {
+                        madeira_swap_prepare_banks(swapPath);
                         setenv("MADEIRA_SWAP_FILE", swapPath.UTF8String, 1);
                         setenv("MADEIRA_SWAP_MB", [NSString stringWithFormat:@"%ld", capMB].UTF8String, 1);
                         /* madeira-bcd: swap-min-kb (madeira.cfg or the game's config) lowers
