@@ -56,6 +56,17 @@ static void start(void)
     if(lead)assert(!munmap(p,lead));
     if(P>lead)assert(!munmap((void*)(base+region_bytes),P-lead));
     region=(char*)base;
+    /* Darwin ASan can place this owned mapping on either fixed JIT address
+     * of check-swap-coverage's synthetic address space. Model those exclusions
+     * relative to the fixture instead, away from the tested private interior. */
+    ios_jit_pool_size_global=32*M;
+    ios_jit_rx_base_global=region+896*M;
+    ios_jit_rw_base_global=region+928*M;
+    ios_fex_arena_base_unix=base+960*M;
+    ios_fex_arena_end_unix=base+region_bytes;
+    assert(!ios_swap_is_fexjit(base,128*M));
+    assert(ios_swap_is_fexjit(base+896*M,P) && ios_swap_is_fexjit(base+928*M,P));
+    assert(ios_swap_is_fexjit(base+960*M,P));
     coverage_cs2=1;
     owner_view=(struct file_view){region,region_bytes,3,coverage_owner,42,0,NULL,NULL};
     coverage_view=&owner_view;
@@ -71,6 +82,8 @@ static void routes(void)
 {
     off_t local=-1;
     assert(ios_swap_bank_count==24);
+    for(unsigned at=896;at<=960;at+=32)
+        assert(ios_swap_why(region+at*M,8*P,3,&owner_view)==IOS_SW_FEXJIT);
     for(unsigned i=0;i<24;i++){
         uint64_t raw=i*WIDTH, ref=ios_swap_route(region,8*P,raw);
         assert(ref==TAG(i+1)+raw && ios_swap_raw(ref)==raw);
