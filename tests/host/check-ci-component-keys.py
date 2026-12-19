@@ -145,6 +145,7 @@ cases = {
     'cs2-window-allowlist': ('build/ntdll-unix/cs2_observation.h', {'ipa'}),
     'cs2-exact-stall-scope': ('build/ntdll-unix/cs2_stall_watch.h', {'ipa'}),
     'cs2-churn-backing': ('build/ntdll-unix/cs2_churn_backing.h', {'ipa'}),
+    'churn-backfill-code': ('tools/check-churn-backfill-code.py', {'ipa'}),
     'wow-common-child-header': ('build/ntdll-unix/ios_wow.h', {'ipa'}),
     'fex-lookup-package': ('tools/check-fex-lookup-package.py', {'fex-pe', 'ipa'}),
     'fex-lookup-policy': ('build/fex-compat/lookup-demand-zero.patch', {'fex-pe', 'ipa'}),

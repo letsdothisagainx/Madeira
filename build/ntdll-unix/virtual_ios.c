@@ -24759,6 +24759,9 @@ void ios_swap_stats_line( void )
         (unsigned long long)MD_CHURN_GROWING_LIMIT,(unsigned long long)MD_CHURN_SEED,
         (unsigned long long)MD_CHURN_GET(growing_candidates),(unsigned long long)MD_CHURN_GET(growing_full),
         (unsigned long long)MD_CHURN_GET(growing_bytes));
+    dprintf(2,"[swap-backfill-v1] policy=cs2-mixed-backfill-v1 small-held=%llu bulk-held=%llu small-bytes=%llu bulk-bytes=%llu scope=ordinary-subset\n",
+        (unsigned long long)MD_CHURN_GET(backfill_small_held),(unsigned long long)MD_CHURN_GET(backfill_bulk_held),
+        (unsigned long long)MD_CHURN_GET(backfill_small_bytes),(unsigned long long)MD_CHURN_GET(backfill_bulk_bytes));
     ios_swap_fresh_stats_line();
     /* ml1221: the census (bytes by reason) with every stats line, ~10 s, not only
      * after its own 30 s: Ori and the Will of the Wisps was jetsammed at 26 s and never printed one. */
@@ -25023,11 +25026,20 @@ static int __attribute__((noinline)) ios_churn_reservation_commit(void *base,siz
     }
     uint64_t room=md_churn_adaptive_room(owner,lease,view->ios_evidence_id,2,budget->available,budget->floor);
     count=md_churn_large_ready_plan(owner,lease,view->ios_evidence_id,(uintptr_t)base,size,plan);
-    int growing=0;
+    int growing=0,backfill=0;
     if(!count) {
         growing=md_churn_growth_hint(owner,lease,view->ios_evidence_id,(uintptr_t)view->base,view->size,size);
         room=md_churn_growth_offer(owner,lease,view->ios_evidence_id,size,room,growing);
         count=md_churn_large_plan((uintptr_t)view->base,view->size,(uintptr_t)base,size,room,plan);
+        if (!count && growing) {
+            uint64_t extra=md_churn_backfill_room(owner,lease,view->ios_evidence_id,
+                (uintptr_t)view->base,view->size,size);
+            if (extra) {
+                uintptr_t offset=((size-extra)/2)&~(uintptr_t)(MD_CHURN_PAGE-1);
+                plan[0]=(struct md_churn_large_range){(uintptr_t)base+offset,extra};
+                count=1;backfill=1;growing=0;
+            }
+        }
     }
     if(!count)return 0;
     MD_CHURN_ADD(reservation_plans,1);
@@ -25047,7 +25059,7 @@ static int __attribute__((noinline)) ios_churn_reservation_commit(void *base,siz
             }
             continue;
         }
-        if(plan[i].bytes>md_churn_adaptive_room(owner,lease,view->ios_evidence_id,2,budget->available,budget->floor))continue;
+        if(plan[i].bytes>md_churn_adaptive_room(owner,lease,view->ios_evidence_id,backfill?1:2,budget->available,budget->floor))continue;
         uintptr_t cursor=plan[i].base;uint64_t remaining=plan[i].bytes;
         while(remaining && records<MD_CHURN_LARGE_RECORDS) {
             uint64_t bytes=remaining>MD_CHURN_MAX ? MD_CHURN_MAX:remaining;
@@ -25058,7 +25070,7 @@ static int __attribute__((noinline)) ios_churn_reservation_commit(void *base,siz
             /* Unpublished group members cannot be evicted as old learning
              * observations while the remaining rows are being prepared. */
             v->growing=growing && plan[i].bytes==size;
-            v->adaptive=2;v->bulk=1;v->prepared=1;rows[records++]=v;cursor+=bytes;remaining-=bytes;
+            v->adaptive=backfill?1:2;v->backfill=backfill;v->bulk=1;v->prepared=1;rows[records++]=v;cursor+=bytes;remaining-=bytes;
         }
         if(!remaining) {
             if(ios_churn_private_map(rows,records,(void*)plan[i].base,plan[i].bytes,vprot,budget->available,budget->floor)) {
@@ -25173,12 +25185,17 @@ static int __attribute__((noinline)) ios_churn_adaptive_commit(void *base,size_t
         md_churn_growth_hint(owner,lease,view->ios_evidence_id,(uintptr_t)view->base,view->size,size);
     uint64_t selected=md_churn_adaptive_size(size),available,floor;
     struct md_churn_view *v,*receipt;
-    int done=0,retained;
+    int done=0,retained,backfill=0;
     if(!selected)return 0;
     receipt=md_churn_retained_zero(owner,lease,view->ios_evidence_id,(uintptr_t)base,selected);
     if(receipt && !receipt->adaptive)return 0; /* Existing receipt uses its original single attempt. */
     retained=!!receipt;
-    if(!retained && md_churn_ordinary_offer(view->size,size,selected)<selected)return 0;
+    if(!retained && md_churn_ordinary_offer(view->size,size,selected)<selected) {
+        if(view->size<MD_CHURN_LARGE_VIEW || size!=selected ||
+           md_churn_backfill_room(owner,lease,view->ios_evidence_id,(uintptr_t)view->base,view->size,size)<selected)
+            return 0;
+        backfill=1;
+    }
     if(!retained && (MD_CHURN_GET(adaptive_held)>MD_CHURN_ADAPTIVE_CAP ||
        selected>MD_CHURN_ADAPTIVE_CAP-MD_CHURN_GET(adaptive_held))) {
         MD_CHURN_ADD(adaptive_cap_denied,1);return 0;
@@ -25194,7 +25211,7 @@ static int __attribute__((noinline)) ios_churn_adaptive_commit(void *base,size_t
         }
         v=md_churn_begin(owner,lease,view->ios_evidence_id,(uintptr_t)base,selected,ios_swap_now_ns(),1);
         if(!v)return 0;
-        v->adaptive=1;v->bulk=size>=MD_CHURN_ADAPTIVE_BULK_MIN;
+        v->adaptive=1;v->backfill=backfill;v->bulk=size>=MD_CHURN_ADAPTIVE_BULK_MIN;
         if(md_churn_can_admit(v,available,floor)) {
             done=ios_churn_private_map(&v,1,base,selected,vprot,available,floor);
 

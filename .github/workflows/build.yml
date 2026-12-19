@@ -505,6 +505,7 @@ jobs:
           python3 tools/check-fex-lookup-package.py --root scm-ipa/Payload/Madeira.app --ipa scm-ipa/Madeira.ipa
           python3 tools/check-small-buffer-code.py scm-ipa/Payload/Madeira.app/Madeira.debug.dylib
           python3 tools/check-private-commit-code.py --ipa scm-ipa/Madeira.ipa
+          python3 tools/check-churn-backfill-code.py --ipa scm-ipa/Madeira.ipa
           unzip -oq scm-ipa/Madeira.ipa 'Payload/Madeira.app/*-windows/ntdll.dll' 'Payload/Madeira.app/arm64ec-windows/madeira-wait-address.json' 'Payload/Madeira.app/arm64ec-windows/madeira-loader-cleanup.json' 'Payload/Madeira.app/aarch64-windows/wow64.dll' -d scm-ipa
           python3 tools/check-wait-address-package.py --root scm-ipa/Payload/Madeira.app --repo-root "$GITHUB_WORKSPACE" --ipa scm-ipa/Madeira.ipa
           python3 tools/check-loader-cleanup-package.py --root scm-ipa/Payload/Madeira.app --repo-root "$GITHUB_WORKSPACE" --ipa scm-ipa/Madeira.ipa

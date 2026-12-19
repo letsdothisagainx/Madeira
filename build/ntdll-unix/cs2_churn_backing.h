@@ -69,7 +69,7 @@ struct md_churn_view {
     uint64_t bytes, generation, born, pages[4];
     uintptr_t owner;
     uint64_t lease, zero_ready[4], private_token;
-    unsigned class_index, charged, learned, direct, streaming, bulk, adaptive, prepared, growing;
+    unsigned class_index, charged, learned, direct, streaming, bulk, adaptive, prepared, growing, backfill;
     uint64_t band;
 };
 static struct md_churn_class md_churn_classes[MD_CHURN_CLASSES];
@@ -89,6 +89,7 @@ struct md_churn_counters {
              reservation_reuses, reservation_reuse_bytes, reservation_view_denied,
              reservation_lane_denied, reservation_physical_denied,
              growing_candidates, growing_full, growing_bytes,
+             backfill_small_held, backfill_bulk_held, backfill_small_bytes, backfill_bulk_bytes,
              sparse_maps, sparse_retired_bytes, sparse_failures, sparse_restores, sparse_restored_bytes,
              private_attempts, private_denied, private_grants, private_map_failures;
 };
@@ -150,6 +151,7 @@ struct md_churn_growth {
     uint64_t demand;
     unsigned small, bulk;
 };
+static struct md_churn_growth md_churn_history[64];
 
 /* The old mixed-history test alone promoted the first two startup views
  * into both 32 MiB tranches before later reservations even existed. Release
@@ -181,12 +183,11 @@ static unsigned __attribute__((noinline)) md_churn_growth_ready(const struct md_
 static int __attribute__((noinline)) md_churn_growth_hint(uintptr_t owner, uint64_t lease,
     uint64_t generation, uintptr_t base, uint64_t size, uint64_t bytes)
 {
-    static struct md_churn_growth history[64];
     static const volatile char policy[]="cs2-growing-reservation-v1";
     (void)policy[0];
     if (!owner || !lease || !generation || size < MD_CHURN_LARGE_VIEW ||
         bytes < MD_CHURN_MIN || bytes >= size || !md_churn_private_receipts()) return 0;
-    struct md_churn_growth *h = &history[generation % 64];
+    struct md_churn_growth *h = &md_churn_history[generation % 64];
     if (h->generation != generation || h->owner != owner || h->lease != lease ||
         h->base != base || h->size != size)
         *h = (struct md_churn_growth){owner,base,lease,generation,size,0,0,0};
@@ -198,6 +199,41 @@ static int __attribute__((noinline)) md_churn_growth_hint(uintptr_t owner, uint6
     if (bytes <= MD_CHURN_MAX && h->small < MD_CHURN_SMALL_HISTORY) ++h->small;
     if (bytes >= MD_CHURN_LARGE_MIN) h->bulk = 1;
     return growing;
+}
+
+/* A mixed allocator can outgrow its staged placement while there is still
+ * room in the ordinary working set. Only open this path once the growing
+ * lane cannot fit another minimum body. Require sustained mixed demand and
+ * competition before spending general capacity. History is a priority hint,
+ * never a receipt. New ordinary pages still require both the normal room
+ * check and the serialized native reservation against graphics.
+ *
+ * Split the ordinary growth tranche between a central contiguous interval
+ * (one replacement, at most two file gaps), small repeated commits, and
+ * ordinary heaps. Neither class can consume the other's share. Live subsets
+ * of ordinary_held are updated at the same publication/retirement boundaries.
+ * virtual_mutex covers selection through publication, including all rows. */
+static uint64_t __attribute__((noinline)) md_churn_backfill_room(uintptr_t owner,
+    uint64_t lease, uint64_t generation, uintptr_t base, uint64_t size, uint64_t bytes)
+{
+    const struct md_churn_growth *h=&md_churn_history[generation % 64];
+    uint64_t ordinary=MD_CHURN_GET(ordinary_held), growing=MD_CHURN_GET(reservation_held);
+    int bulk=bytes>=MD_CHURN_LARGE_MIN;
+    if (!md_churn_private_receipts() || !owner || !lease || !generation ||
+        size<MD_CHURN_LARGE_VIEW || bytes<MD_CHURN_MIN || bytes>MD_CHURN_REQUEST_CAP ||
+        (!bulk && bytes>MD_CHURN_ADAPTIVE_MIN) || (bytes & (MD_CHURN_PAGE-1)) ||
+        growing<=MD_CHURN_GROWING_LIMIT-MD_CHURN_LARGE_MIN || growing>MD_CHURN_GROWING_LIMIT ||
+        ordinary>=MD_CHURN_WORKING_LIMIT || h->owner!=owner || h->lease!=lease ||
+        h->generation!=generation || h->base!=base || h->size!=size ||
+        !h->bulk || h->small<MD_CHURN_SMALL_HISTORY || h->demand<size/4) return 0;
+    uint64_t limit=bulk ? MD_CHURN_REQUEST_CAP/2 : MD_CHURN_REQUEST_CAP/4;
+    uint64_t used=bulk ? MD_CHURN_GET(backfill_bulk_held) : MD_CHURN_GET(backfill_small_held);
+    if (used>=limit) return 0;
+    uint64_t room=MD_CHURN_WORKING_LIMIT-ordinary;
+    if (room>limit-used) room=limit-used;
+    if (room>bytes) room=bytes;
+    if (room<(bulk ? MD_CHURN_LARGE_MIN : bytes) || !md_churn_growth_ready(h)) return 0;
+    return room;
 }
 
 /* Compute live pages, including partially retired rows. There is no second
@@ -605,7 +641,17 @@ static void md_churn_publish_admission(struct md_churn_view *v)
         uint64_t adaptive=MD_CHURN_ADD(adaptive_held,v->bytes);
         MD_CHURN_ADD(adaptive_bytes,v->bytes);MD_CHURN_ADD(adaptive_grants,1);
         if(v->adaptive==2)MD_CHURN_ADD(reservation_held,v->bytes);
-        else {MD_CHURN_ADD(ordinary_held,v->bytes);if(v->bulk)MD_CHURN_ADD(adaptive_prefix,1);else MD_CHURN_ADD(adaptive_small,1);}
+        else {
+            MD_CHURN_ADD(ordinary_held,v->bytes);
+            if (v->backfill && v->bulk) {
+                MD_CHURN_ADD(backfill_bulk_held,v->bytes);
+                MD_CHURN_ADD(backfill_bulk_bytes,v->bytes);
+            } else if (v->backfill) {
+                MD_CHURN_ADD(backfill_small_held,v->bytes);
+                MD_CHURN_ADD(backfill_small_bytes,v->bytes);
+            } else if(v->bulk)MD_CHURN_ADD(adaptive_prefix,1);
+            else MD_CHURN_ADD(adaptive_small,1);
+        }
         if(adaptive>MD_CHURN_GET(adaptive_peak))__atomic_store_n(&md_churn_stats.adaptive_peak,adaptive,__ATOMIC_RELAXED);
         return;
     }
@@ -656,7 +702,13 @@ static void md_churn_removed(uintptr_t base, uint64_t bytes, uint64_t now, int c
             if(v->adaptive) {
                 __atomic_sub_fetch(&md_churn_stats.adaptive_held,removed,__ATOMIC_RELAXED);
                 if(v->adaptive==2)__atomic_sub_fetch(&md_churn_stats.reservation_held,removed,__ATOMIC_RELAXED);
-                else __atomic_sub_fetch(&md_churn_stats.ordinary_held,removed,__ATOMIC_RELAXED);
+                else {
+                    __atomic_sub_fetch(&md_churn_stats.ordinary_held,removed,__ATOMIC_RELAXED);
+                    if (v->backfill) {
+                        uint64_t *subset=v->bulk ? &md_churn_stats.backfill_bulk_held : &md_churn_stats.backfill_small_held;
+                        __atomic_sub_fetch(subset,removed,__ATOMIC_RELAXED);
+                    }
+                }
             }
             else __atomic_sub_fetch(&md_churn_stats.held,removed,__ATOMIC_RELAXED);
             if(v->direct && !v->adaptive) {
@@ -767,7 +819,7 @@ static unsigned __attribute__((noinline)) md_churn_coverage(uintptr_t owner, uin
             if (!owner) { owner = v->owner; lease = v->lease; }
             if (!owner || !lease || v->owner != owner || v->lease != lease || v->generation != generation ||
                 (ready && !(v->zero_ready[p / 64] & bit))) return 0;
-            if(ready==2 && v->adaptive!=2)return 0;
+            if(ready==2 && v->adaptive!=2 && !v->backfill)return 0;
             if(ready==3 && v->adaptive!=1)return 0;
             unsigned page = (unsigned)((v->base + (uint64_t)p * MD_CHURN_PAGE - base) / MD_CHURN_PAGE);
             uint64_t selected = UINT64_C(1) << (page % 64);
@@ -789,14 +841,17 @@ static struct md_churn_view *md_churn_retained_zero(uintptr_t owner, uint64_t le
     return md_churn_coverage(owner,lease,generation,base,bytes,1,&first) ? first : NULL;
 }
 
-/* Large-range reuse is exclusively for the new reservation-owned rows. It
+/* Large-range reuse covers reservation rows, including ordinary backfill. It
  * never widens an old whole-view/legacy receipt based on an address alone. */
 static struct md_churn_view *md_churn_reservation_zero(uintptr_t owner,uint64_t lease,
     uint64_t generation,uintptr_t base,uint64_t bytes)
 {
     struct md_churn_view *v=NULL;
-    if(!owner || !lease || !generation || bytes<MD_CHURN_ADAPTIVE_MIN || bytes>MD_CHURN_LARGE_CAP)return NULL;
-    return md_churn_coverage(owner,lease,generation,base,bytes,2,&v) ? v:NULL;
+    /* A larger fresh request may include a single retained fragment. Keep
+     * its original minimum and require full, ready, reservation coverage. */
+    if(!owner || !lease || !generation || bytes<MD_CHURN_MIN || bytes>MD_CHURN_LARGE_CAP)return NULL;
+    if(!md_churn_coverage(owner,lease,generation,base,bytes,2,&v))return NULL;
+    return bytes>=MD_CHURN_ADAPTIVE_MIN || v->backfill ? v:NULL;
 }
 
 static struct md_churn_view *md_churn_ordinary_zero(uintptr_t owner,uint64_t lease,
@@ -819,7 +874,7 @@ static unsigned __attribute__((noinline)) md_churn_large_ready_plan(uintptr_t ow
        (base&(MD_CHURN_PAGE-1)) || (bytes&(MD_CHURN_PAGE-1)))return 0;
     for(unsigned i=0;i<MD_CHURN_VIEWS;i++) {
         const struct md_churn_view *v=&md_churn_views[i];
-        if(!v->charged || v->adaptive!=2 || v->owner!=owner || v->lease!=lease || v->generation!=generation)continue;
+        if(!v->charged || (v->adaptive!=2 && !v->backfill) || v->owner!=owner || v->lease!=lease || v->generation!=generation)continue;
         if(v->bytes>MD_CHURN_MAX || v->base>UINTPTR_MAX-v->bytes)return 0;
         if(base>=v->base+v->bytes || v->base>=base+bytes)continue;
         unsigned first=(unsigned)(((base>v->base?base:v->base)-v->base)/MD_CHURN_PAGE);

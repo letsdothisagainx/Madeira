@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
   push:
     branches: [codex/cs2-live-memory-upload-reuse-20261116]
-    paths: [tests/host/check-cs2-inferno-pager.py, tests/host/check-cs2-inferno-growth.py, tests/host/fixtures/inferno-growth.c, .github/workflows/private-pager-pressure.yml, tests/host/check-private-pager-pressure.py, tests/host/check-cs2-late-reservation.py, tests/host/check-cs2-large-coverage.py, tests/host/check-cs2-successive-coverage.py, tests/fixtures/cs2-successive-access-workloads.json, tests/host/check-cs2-private-receipts.py, tests/host/fixtures/private-budget-provider.cpp]
+    paths: [tests/host/check-cs2-dust-pressure.py, tests/host/fixtures/dust-pressure.c, tests/host/check-cs2-dust-backfill.py, tests/host/fixtures/dust-backfill.c, tests/host/check-cs2-inferno-pager.py, tests/host/check-cs2-inferno-growth.py, tests/host/fixtures/inferno-growth.c, .github/workflows/private-pager-pressure.yml, tests/host/check-private-pager-pressure.py, tests/host/check-cs2-late-reservation.py, tests/host/check-cs2-large-coverage.py, tests/host/check-cs2-successive-coverage.py, tests/fixtures/cs2-successive-access-workloads.json, tests/host/check-cs2-private-receipts.py, tests/host/fixtures/private-budget-provider.cpp]
 permissions:
   contents: read
 jobs:
@@ -14,6 +14,17 @@ jobs:
       - uses: actions/checkout@v4
       - name: Fetch pinned native-control ABI without building vendor binaries
         run: git submodule update --init --depth 1 dxmt
+      - name: Installed a5b3466c and mixed reservation growth under concurrent dirty turnover
+        run: |
+          git fetch --no-tags --depth=1 origin a5b3466c449c454c157157d0df1fc13ecc3da922
+          python3 tests/host/check-cs2-dust-backfill.py --require-darwin --output dust-pager
+          python3 tests/host/check-cs2-dust-pressure.py --require-darwin --repeats 3 --output dust-pager
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Dust-pager-measurements
+          path: dust-pager/
+          if-no-files-found: error
+          retention-days: 30
       - name: Paired d84e9a7c and candidate on Apple Silicon under dirty turnover
         run: |
           git fetch --no-tags --depth=1 origin d84e9a7cd7f4faf8bfeb0ff570d7f42adafc1d0a
