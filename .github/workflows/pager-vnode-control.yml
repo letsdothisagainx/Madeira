@@ -1,0 +1,28 @@
+name: Compare sparse file writeback under dirty turnover
+on:
+  push:
+    branches: [codex/cs2-live-memory-upload-reuse-20261116]
+    paths: [tests/host/fixtures/pager-vnode-control.c, .github/workflows/pager-vnode-control.yml]
+permissions:
+  contents: read
+jobs:
+  control:
+    runs-on: xcode-27
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: tests/host/fixtures
+          persist-credentials: false
+      - name: Compare single and independent sparse mappings
+        run: |
+          set -eo pipefail
+          test "$(uname -m)" = arm64
+          cc -std=c11 -Wall -Wextra -Werror -O2 -pthread tests/host/fixtures/pager-vnode-control.c -o "$RUNNER_TEMP/pager"
+          "$RUNNER_TEMP/pager" | tee measurements.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Sparse-vnode-control
+          path: measurements.txt
+          if-no-files-found: error
+          retention-days: 30
