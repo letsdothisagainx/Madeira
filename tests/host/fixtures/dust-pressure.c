@@ -217,7 +217,7 @@ static void clean(unsigned id) {
 int main(int argc,char **argv) {
     assert(argc==3);
 #ifdef __APPLE__
-    assert(getpagesize()==(int)P);
+    assert(sysconf(_SC_PAGESIZE)==(long)P);
 #endif
     setvbuf(stdout,NULL,_IOLBF,0);
     uint64_t raw=strtoull(argv[2],NULL,10);
