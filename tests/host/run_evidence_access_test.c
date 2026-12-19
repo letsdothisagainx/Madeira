@@ -53,6 +53,10 @@ int main(void) {
     CHECK(pages.w[1]==11 && pages.w[36]==1 && pages.w[16]==77 && pages.w[22]==KERN_SUCCESS);
     CHECK(captured.w[36]==KERN_SUCCESS && captured.w[43]==1 && (captured.w[28]&1));
     CHECK(pages.w[36]==1 && pages.w[20]==((uintptr_t)p & ~host_page_mask));
+    /* A file tag must not affect the logical offset used by the export. */
+    ios_swap_ext[0].off=(UINT64_C(6)<<56)+(UINT64_C(5)<<28)+16384;
+    ios_evidence_access(&r);
+    CHECK(captured.w[20]==99 && captured.w[21]==(UINT64_C(5)<<28)+16384+8);
     /* Query two ordinary owned pages as METADATA, without accessing their bytes. */
     r.w[12]=(((uintptr_t)p+2*host_page_size)&~host_page_mask)-4;r.w[13]=8;
     ios_evidence_access(&r);CHECK(captured.w[42]==1 && pages.w[36]==2 && pages.w[28]==pages.w[20]+host_page_size);

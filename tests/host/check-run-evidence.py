@@ -20,7 +20,8 @@ with tempfile.TemporaryDirectory() as d:
     assert 'pthread_mutex_trylock' in access and 'mach_vm_region_recurse' in access
     assert 'pthread_mutex_lock(' not in access and 'ios_ts_read' not in access and 'mprotect(' not in access
     assert access.index('pthread_mutex_unlock(&virtual_mutex)') < access.index('kr=mach_vm_region_recurse')
-    (t/'actual_evidence_access.h').write_text(access)
+    raw=source.index('static uint64_t ios_swap_raw(')
+    (t/'actual_evidence_access.h').write_text(source[raw:source.index('\n}',raw)+2]+'\n'+access)
     subprocess.run([os.getenv('CC','cc'),'-std=c11','-O2','-Wall','-Wextra','-Werror','-pthread','-I'+str(r/'build/ntdll-unix'),'-I'+str(t),str(r/'tests/host/run_evidence_access_test.c'),'-o',str(t/'access')],check=True)
     subprocess.run([str(t/'access')],check=True)
     server=(r/'build/ntdll-unix/server_ios.c').read_text()
