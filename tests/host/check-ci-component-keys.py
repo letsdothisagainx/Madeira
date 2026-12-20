@@ -148,6 +148,7 @@ cases = {
     'churn-backfill-code': ('tools/check-churn-backfill-code.py', {'ipa'}),
     'wow-common-child-header': ('build/ntdll-unix/ios_wow.h', {'ipa'}),
     'fex-lookup-package': ('tools/check-fex-lookup-package.py', {'fex-pe', 'ipa'}),
+    'wow-callback-return': ('build/fex-compat/wow-callback-return.patch', {'fex-pe', 'ipa'}),
     'fex-lookup-policy': ('build/fex-compat/lookup-demand-zero.patch', {'fex-pe', 'ipa'}),
     'fex-callret-package': ('tools/check-fex-callret-package.py', {'fex-pe', 'ipa'}),
     'fex-callret-zero': ('build/fex-compat/callret-demand-zero.patch', {'fex-pe', 'ipa'}),

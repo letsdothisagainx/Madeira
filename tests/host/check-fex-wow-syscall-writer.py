@@ -32,7 +32,14 @@ def main():
         selected = 'MadeiraFEXNativeWriter(MadeiraFEXSyscallWriteContract, MadeiraFEXSyscallDeclined)'
         original_declaration = '  static std::atomic<uint32_t> Redirects {0}, Declined {0};'
         replacement_declaration = '  static std::atomic<uint32_t> Redirects {0};'
-        restored = new.replace(selected, 'Declined').replace(replacement_declaration, original_declaration)
+        # Check the private writer patch in isolation, then run the fully
+        # staged handler (including callback returns) in the alias fixture.
+        stager.PATCHES = tuple(p for p in stager.PATCHES if p != 'wow-callback-return.patch')
+        stager.stage(work / 'writer', ROOT / 'FEX', 'wow64')
+        writer = body((work / 'writer' / relative).read_text(), signature)
+        assert new.count(selected) == 1
+        new = body(new_source, 'extern "C" __attribute__((noinline)) IosSyscallResume MadeiraWowDispatchReturn(') + '\n' + new
+        restored = writer.replace(selected, 'Declined').replace(replacement_declaration, original_declaration)
         assert restored == old, 'syscall execution, parking, counters, ordering, and logs must remain intact'
         assert 'alignas(8) std::atomic<uint32_t> MadeiraFEXSyscallDeclined {0};' in new_source
         assert 'MadeiraFEXSyscallTag, sizeof(MadeiraFEXSyscallDeclined), alignof(decltype(MadeiraFEXSyscallDeclined))' in new_source
@@ -75,6 +82,7 @@ static std::atomic<uint32_t> *syscall_canonical;
 #define MadeiraFEXSyscallWriteContract (*syscall_contract)
 #define MadeiraFEXSyscallDeclined (*syscall_canonical)
 struct FrontendData {
+  uint64_t IosSimEntrySerial = 0;
   uint32_t IosSyscallDepth = 0;
   bool IosSyscallArmed = false, IosSweepRegistered = true;
   uint32_t IosMigrated = 0;

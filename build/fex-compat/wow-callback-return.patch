@@ -1,0 +1,136 @@
+--- a/Source/Windows/WOW64/Module.cpp
++++ b/Source/Windows/WOW64/Module.cpp
+@@ -284,6 +284,9 @@
+   bool IosSyscallArmed {};
+   bool IosSweepRegistered {};
+   uint32_t IosSyscallDepth {};
++  // Owner-only. A callback may leave by NtCallbackReturn without unwinding
++  // the inner syscall. Never decrement this sequence on the way out.
++  uint64_t IosSimEntrySerial {};
+ };
+ 
+ class WowSyscallHandler;
+@@ -427,7 +430,8 @@
+  * Only the outermost syscall of a simulation is ever parked: a callback that re-enters
+  * simulation from inside a syscall sets IosInSim=1 again (BTCpuSimulateImpl), and nested
+  * syscalls are never parked, so no emitted frame other than the one being redirected can
+- * be below a moved thread. MADEIRA_WOW_SYSCALL_SWEEP=0 disables all of it. */
++ * be below a remotely moved thread. MADEIRA_WOW_SYSCALL_SWEEP=0 disables
++ * parking only. A callback can also replace its own code buffer. */
+ extern "C" void IosSweepRegisterThreadEx(FEXCore::Core::InternalThreadState* Thread, volatile uint8_t* InSimPtr,
+                                          volatile uint8_t* MigratedPtr);
+ extern "C" void IosSweepUnregisterThread(FEXCore::Core::InternalThreadState* Thread);
+@@ -440,7 +444,7 @@
+     const char* E = getenv("MADEIRA_WOW_SYSCALL_SWEEP");
+     V = (E && E[0] == '0') ? 0 : 1;
+     Cached.store(V, std::memory_order_relaxed);
+-    LogMan::Msg::EFmt("[wow-sweep] ml1430 syscall parking {} (MADEIRA_WOW_SYSCALL_SWEEP=0 disables)", V ? "on" : "off");
++    LogMan::Msg::EFmt("[wow-sweep] ml1430 syscall parking {} callback-return=dispatcher-v1", V ? "on" : "off");
+   }
+   return V != 0;
+ }
+@@ -1035,6 +1039,17 @@
+   &MadeiraFEXSyscallDeclined, 0};
+ }
+ 
++// Both a remote sweep and a nested simulation can invalidate a suspended
++// block. The OS_GENERIC syscall ends the block. Its handler already wrote
++// guest RIP, ESP and the result. Resume in permanent code, which refills
++// registers from that state, without returning to the old block first.
++extern "C" __attribute__((noinline)) IosSyscallResume MadeiraWowDispatchReturn(
++  FEXCore::Core::CpuStateFrame* Frame, uint64_t DispatcherSP, uint64_t ResumeAt) {
++  Frame->ReturningStackLocation = DispatcherSP;
++  Frame->InSyscallInfo = 0;
++  return {DispatcherSP, ResumeAt};
++}
++
+ extern "C" IosSyscallResume IosWowSyscallC(FEXCore::HLE::SyscallHandler* Obj, FEXCore::Core::CpuStateFrame* Frame,
+                                            FEXCore::HLE::SyscallArguments* Args, uint64_t CallerSP) {
+   static std::atomic<uint32_t> Redirects {0};
+@@ -1042,9 +1057,9 @@
+   auto* TD = GetFrontendThreadData(TLS.ThreadState());
+   const uint32_t Depth = TD->IosSyscallDepth++;
+   const bool PrevArmed = TD->IosSyscallArmed;
+-  // The dispatcher's stack pointer, as its entry stored it. A callback that re-entered
+-  // simulation and was left by a long jump leaves a deeper (lower) value behind; the calling
+-  // block sits a few hundred bytes below the real one. Anything else is not trusted.
++  // BranchOps refreshed this activation's dispatcher SP before the call.
++  // Save it locally. A nested dispatcher writes to the same CpuStateFrame.
++  const uint64_t EntrySerial = TD->IosSimEntrySerial;
+   const uint64_t DispatcherSP = Frame->ReturningStackLocation;
+   const uint64_t ResumeAt = Frame->Pointers.DispatcherLoopTopFillSRA;
+   bool Arm = TD->IosSweepRegistered && Depth == 0 && ResumeAt != 0;
+@@ -1065,14 +1080,20 @@
+   TD->IosSyscallDepth = Depth;
+   if (Arm && TD->IosMigrated) {
+     TD->IosMigrated = 0;
+-    Frame->ReturningStackLocation = DispatcherSP;
+-    Frame->InSyscallInfo = 0;
+     const uint32_t N = Redirects.fetch_add(1, std::memory_order_relaxed) + 1;
+     if (N <= 8 || (N & 1023) == 0) {
+       LogMan::Msg::EFmt("[wow-sweep] ml1430 resumed #{} at the dispatcher after a move while blocked (rip {:#x})", N,
+                         Frame->State.rip);
+     }
+-    return {DispatcherSP, ResumeAt};
++    return MadeiraWowDispatchReturn(Frame, DispatcherSP, ResumeAt);
++  }
++
++  // Compiling in a callback can drop the owner's old generation even if
++  // the sweeper never ran. This applies at every depth. Only the armed
++  // caller above may consume a remote move. The parking distance limit
++  // does not constrain a compiler-derived dispatcher SP with large spills.
++  if (EntrySerial != TD->IosSimEntrySerial && ResumeAt && DispatcherSP >= CallerSP && !(DispatcherSP & 15)) {
++    return MadeiraWowDispatchReturn(Frame, DispatcherSP, ResumeAt);
+   }
+   return {0, 0};
+ }
+@@ -1631,11 +1652,10 @@
+ 
+ 
+ #ifdef FEX_IOS_HOST
+-  // MADEIRA ml1430: route this thread's syscalls through the parking entry and let the
+-  // code-buffer sweeper see it (see IosWowPark).
++  // Local re-entry protection is independent of optional remote parking.
++  Thread->CurrentFrame->Pointers.SyscallHandlerFunc = reinterpret_cast<uint64_t>(&IosWowSyscallEntry);
+   if (IosWowSweepEnabled()) {
+     auto* TD = GetFrontendThreadData(Thread);
+-    Thread->CurrentFrame->Pointers.SyscallHandlerFunc = reinterpret_cast<uint64_t>(&IosWowSyscallEntry);
+     IosSweepRegisterThreadEx(Thread, &TD->IosInSim, &TD->IosMigrated);
+     TD->IosSweepRegistered = true;
+   }
+@@ -1953,7 +1973,9 @@
+ #ifdef FEX_IOS_HOST
+   // MADEIRA ml1430: a callback can re-enter simulation from inside a parked syscall; it runs
+   // emitted code, so the sweeper must see it as in-simulation again (and any sweep finish).
+-  IosWowUnpark(GetFrontendThreadData(TLS.ThreadState()));
++  auto* TD = GetFrontendThreadData(TLS.ThreadState());
++  IosWowUnpark(TD);
++  ++TD->IosSimEntrySerial;
+ #endif
+   TLS.EntryContext() = entry_context;
+   TLS.CachedCallRetSp() = TLS.ThreadState()->CurrentFrame->State.callret_sp;
+--- a/FEXCore/Source/Interface/Core/JIT/BranchOps.cpp
++++ b/FEXCore/Source/Interface/Core/JIT/BranchOps.cpp
+@@ -486,6 +486,22 @@
+   // X1: ThreadState
+   // X2: Pointer to SyscallArguments
+ 
++#if defined(FEX_IOS_HOST) && !defined(ARCHITECTURE_arm64ec)
++  if (CTX->SyscallHandler->GetOSABI() == FEXCore::HLE::SyscallOSABI::OS_GENERIC) {
++    // A previous window callback can leave the nested dispatcher's SP in
++    // the shared frame. Recover this block's own entry SP just as ResetStack
++    // does, before pushing dynamic registers or reserving syscall arguments.
++    // TMP1 is scratch. Leave SP and all spill slots in place for normal returns.
++    const auto SpillBytes = SpillSlots * MaxSpillSlotSize;
++    if (ARMEmitter::IsImmAddSub(SpillBytes)) {
++      add(ARMEmitter::Size::i64Bit, ARMEmitter::Reg::r0, ARMEmitter::Reg::rsp, SpillBytes);
++    } else {
++      LoadConstant(ARMEmitter::Size::i64Bit, TMP1, SpillBytes);
++      add(ARMEmitter::Size::i64Bit, TMP1, ARMEmitter::XReg::rsp, TMP1, ARMEmitter::ExtendedType::LSL_64, 0);
++    }
++    str(TMP1, STATE, offsetof(FEXCore::Core::CpuStateFrame, ReturningStackLocation));
++  }
++#endif
+   PushDynamicRegs(TMP1);
+ 
+   uint32_t GPRSpillMask = ~0U;

@@ -85,6 +85,7 @@ jobs:
           python3 tests/host/check-fex-pressure-reuse.py
           python3 tests/host/check-fex-scratch-pressure.py
           python3 tests/host/check-fex-startup-failure.py
+          python3 tests/host/check-wow-callback-return.py
           python3 tests/host/check-dxmt-memory-pressure.py
           python3 tests/host/check-fex-alias-registration.py
           python3 tests/host/check-child-ntdll-alias.py

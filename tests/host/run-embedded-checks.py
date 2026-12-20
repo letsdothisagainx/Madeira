@@ -280,6 +280,7 @@ commands = [
     ['python3', 'tests/host/check-wow-guard.py'],
     ['python3', 'tests/host/check-wow-native-placement.py'],
     ['python3', 'tests/host/check-wow-sweep.py'],
+    ['python3', 'tests/host/check-wow-callback-return.py'],
     ['python3', 'tests/host/check-scm-rpc-loader.py'],
     ['python3', 'tests/host/check-scm-service-timeout.py'],
     ['python3', 'tests/host/check-scm-rpc-sync.py'],

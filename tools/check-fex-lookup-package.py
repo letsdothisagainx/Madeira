@@ -11,9 +11,10 @@ MANIFEST='arm64ec-windows/madeira-lookup-init.json'
 POLICY=b'[lookup-init-v1] policy=fresh-anon-no-scan-v1 mode=l1-only initializer-payload-read=0'
 CPP='FEXCore/Source/Interface/Core/LookupCache.cpp'
 HEADER='FEXCore/Source/Interface/Core/LookupCache.h'
-INPUTS=('build/fex-compat/lookup-demand-zero.patch','tools/build/stage-fex-compat.py','tools/build/build-fex-pe-compat.sh','tools/check-fex-lookup-package.py','FEX/Source/Windows/Common/WinAPI/Alloc.cpp','build/ntdll-unix/virtual_ios.c')
+SOURCES=(CPP,HEADER,'FEXCore/include/FEXCore/Utils/AllocatorHooks.h','Source/Windows/WOW64/Module.cpp','FEXCore/Source/Interface/Core/JIT/BranchOps.cpp')
+INPUTS=('build/fex-compat/wow-callback-return.patch','build/fex-compat/lookup-demand-zero.patch','tools/build/stage-fex-compat.py','tools/build/build-fex-pe-compat.sh','tools/check-fex-lookup-package.py','FEX/Source/Windows/Common/WinAPI/Alloc.cpp','build/ntdll-unix/virtual_ios.c')
 def digest(data):return hashlib.sha256(data).hexdigest()
-def pe_functions(data):
+def pe_functions(data, wanted=()):
     pe=struct.unpack_from('<I',data,60)[0];assert data[pe:pe+4]==b'PE\0\0'
     sections=struct.unpack_from('<H',data,pe+6)[0];sym,n=struct.unpack_from('<II',data,pe+12);opt=struct.unpack_from('<H',data,pe+20)[0]
     assert 0<n<1000000 and sym+18*n+4<=len(data),'COFF symbol bounds'
@@ -32,10 +33,16 @@ def pe_functions(data):
         i+=1+aux
     result={}
     for name,value,section in entries:
-        if b'LookupCacheC2E' not in name and b'MadeiraInitializeLookup' not in name:continue
+        if wanted:
+            if name not in wanted: continue
+            key=name
+            assert key not in result, 'ambiguous executable COFF function'
+        elif b'MadeiraInitializeLookup' in name:key='initializer'
+        elif b'LookupCacheC2E' in name:key='constructor'
+        else:continue
         rva,raw,size,flags=sec[section-1];assert flags&0x60000000==0x60000000 and not flags&0x80000000
         end=min([v for _,v,s in entries if s==section and v>value]+[size]);assert 4<=end-value<=32768 and end<=size and not (end-value)%4
-        result['initializer' if b'MadeiraInitializeLookup' in name else 'constructor']=(rva+value,data[raw+value:raw+end])
+        result[key]=(rva+value,data[raw+value:raw+end])
     return result
 
 def edges(code,known_bool=None):
@@ -91,11 +98,11 @@ def inspect(data):
 
 def source_inputs(transaction=None):
     if transaction:
-        state=json.loads((transaction/'manifest.json').read_text());staged={p:state['after'][p] for p in (CPP,HEADER,'FEXCore/include/FEXCore/Utils/AllocatorHooks.h')};original={p:digest((transaction/'originals'/p).read_bytes()) for p in staged}
+        state=json.loads((transaction/'manifest.json').read_text());staged={p:state['after'][p] for p in SOURCES};original={p:digest((transaction/'originals'/p).read_bytes()) for p in staged}
     else:
         spec=importlib.util.spec_from_file_location('lookup_stage',R/'tools/build/stage-fex-compat.py');s=importlib.util.module_from_spec(spec);spec.loader.exec_module(s)
         with tempfile.TemporaryDirectory() as tmp:
-            d=Path(tmp);s.stage(d,R/'FEX','both');staged={p:digest((d/p).read_bytes()) for p in (CPP,HEADER,'FEXCore/include/FEXCore/Utils/AllocatorHooks.h')};original={p:digest((R/'FEX'/p).read_bytes()) for p in staged}
+            d=Path(tmp);s.stage(d,R/'FEX','both');staged={p:digest((d/p).read_bytes()) for p in SOURCES};original={p:digest((R/'FEX'/p).read_bytes()) for p in staged}
     return dict(sourceRevision=subprocess.check_output(['git','-C',str(R),'rev-parse','HEAD'],text=True).strip(),FEX=subprocess.check_output(['git','-C',str(R),'rev-parse','HEAD:FEX'],text=True).strip(),inputs={p:digest((R/p).read_bytes()) for p in INPUTS},original=original,staged=staged)
 
 def check(root,ipa=None,write=False,transaction=None):

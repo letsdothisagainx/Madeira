@@ -36,7 +36,8 @@ PATCHES = ('thread-init.patch', 'guest-write.patch', 'compiler-startup.patch', '
            'arena-exports.patch', 'lookup-blocklist.patch', 'hold-release.patch', 'thread-retire.patch',
            'subfloor-domain.patch', 'native-diagnostics.patch', 'native-tracker-storage.patch',
            'code-buffer-guard.patch', 'transition-writer.patch', 'wow-syscall-writer.patch',
-           'shufps-broadcast.patch', 'code-sweep-retry.patch', 'cs2-tso-profile.patch', 'alias-registration.patch', 'scratch-pressure.patch', 'pressure-reuse.patch', 'callret-demand-zero.patch', 'lookup-demand-zero.patch')
+           'shufps-broadcast.patch', 'code-sweep-retry.patch', 'cs2-tso-profile.patch', 'alias-registration.patch', 'scratch-pressure.patch', 'pressure-reuse.patch', 'callret-demand-zero.patch', 'lookup-demand-zero.patch',
+           'wow-callback-return.patch')
 ARM64EC_FILES = ('Source/Windows/ARM64EC/Module.cpp', 'Source/Windows/ARM64EC/libarm64ecfex_ios.def',
                  'Source/Windows/ARM64EC/IosJitAlias.cpp', 'Source/Windows/ARM64EC/CMakeLists.txt',
                  'Source/Windows/ARM64EC/Module.S')
@@ -45,7 +46,7 @@ ARM64EC_FILES = ('Source/Windows/ARM64EC/Module.cpp', 'Source/Windows/ARM64EC/li
 def files_for(backend):
     if backend == 'arm64ec':
         return tuple(n for n in FILES if '/WOW64/' not in n) + ARM64EC_FILES
-    return FILES + (ARM64EC_FILES if backend == 'both' else ())
+    return FILES + ('FEXCore/Source/Interface/Core/JIT/BranchOps.cpp',) + (ARM64EC_FILES if backend == 'both' else ())
 
 
 def digest(path):
