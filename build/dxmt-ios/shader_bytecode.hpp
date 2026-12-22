@@ -45,17 +45,23 @@ class ShaderBytecode {
     return 256 - ((std::min<size_t>(produced, 65535) + 255) >> 8);
   }
 
-  // Bounded one-pass greedy LZ: 16 KiB dictionary, <=64 KiB lookbehind,
-  // 4..131-byte matches, 1..128-byte literals. Only internal cache data uses
-  // this format. Every decoder input/output boundary is checked regardless.
-  __attribute__((noinline)) static size_t packCompact(const uint8_t *input, size_t length, uint8_t *output,
+  // One-pass LZ, 16 KiB dictionary, <=64 KiB lookbehind. Only RAM owned
+  // by this object uses these tags. DXBC contains many short matches
+  // separated by changes to a single operand.
+  // 00..1f: literal run (1..31, or 32..287 with an extra length byte)
+  // 20..3f: copy one or two words from 1..16 words back, no distance byte
+  // 40..7f: 1..4 literals followed by a 4..19-byte match, one shared tag
+  // 80..ff: 4..131-byte match. Both 40..7f and 80..ff encode the distance
+  // at the match position, after consuming any preceding literals.
+  __attribute__((noinline)) static size_t packWords(const uint8_t *input, size_t length, uint8_t *output,
                      size_t capacity, uint32_t *history, size_t &short_matches) {
     size_t at = 0, literal = 0, used = 0;
     auto literals = [&](size_t end) {
       while (literal < end) {
-        const size_t count = std::min<size_t>(128, end - literal);
-        if (used >= capacity || count > capacity - used - 1) return false;
-        output[used++] = uint8_t(count - 1);
+        const size_t count = std::min<size_t>(287, end - literal);
+        if (capacity - used < count + (count < 32 ? 1u : 2u)) return false;
+        output[used++] = uint8_t(std::min<size_t>(count - 1, 31));
+        if (count >= 32) output[used++] = uint8_t(count - 32);
         std::memcpy(output + used, input + literal, count);
         used += count; literal += count;
       }
@@ -71,10 +77,26 @@ class ShaderBytecode {
           std::memcmp(input + previous - 1, input + at, 4)) { ++at; continue; }
       size_t count = 4, offset = at - (previous - 1);
       while (count < 131 && count < length - at && input[at + count] == input[at + count - offset]) ++count;
+      if (offset <= 64 && offset % 4 == 0 && (count == 4 || count == 8)) {
+        if (!literals(at) || used == capacity) return 0;
+        output[used++] = uint8_t(0x20 | (count == 8 ? 16 : 0) | (offset / 4 - 1));
+        ++short_matches;
+        at += count; literal = at;
+        continue;
+      }
       const size_t direct = shortDistanceCount(at);
       const bool nearby = offset <= direct;
-      if (!literals(at) || capacity - used < (nearby ? 2u : 3u)) return 0;
-      output[used++] = uint8_t(0x80 | (count - 4));
+      const size_t pending = at - literal;
+      const size_t match_bytes = nearby ? 2 : 3;
+      if (pending && pending <= 4 && count <= 19) {
+        if (capacity - used < match_bytes + pending) return 0;
+        output[used++] = uint8_t(0x40 | ((pending - 1) << 4) | (count - 4));
+        std::memcpy(output + used, input + literal, pending);
+        used += pending;
+      } else {
+        if (!literals(at) || capacity - used < match_bytes) return 0;
+        output[used++] = uint8_t(0x80 | (count - 4));
+      }
       if (nearby) {
         output[used++] = uint8_t(offset - 1);
         ++short_matches;
@@ -86,29 +108,47 @@ class ShaderBytecode {
     }
     return literals(length) ? used : 0;
   }
-  __attribute__((noinline)) static bool unpackCompact(const uint8_t *input, size_t size, uint8_t *output, size_t length) {
+  __attribute__((noinline)) static bool unpackWords(const uint8_t *input, size_t size, uint8_t *output, size_t length) {
     size_t in = 0, out = 0;
     while (in < size) {
       const unsigned tag = input[in++];
-      if (!(tag & 0x80)) {
-        const size_t count = tag + 1;
-        if (count > size - in || count > length - out) return false;
-        std::memcpy(output + out, input + in, count); in += count; out += count;
+      const bool fused = tag >= 0x40 && tag < 0x80;
+      if (tag < 0x20 || fused) {
+        size_t n = fused ? ((tag >> 4) & 3) + 1 : tag + 1;
+        if (tag == 0x1f) {
+          if (in == size) return false;
+          n += input[in++];
+        }
+        if (n > size - in || n > length - out) return false;
+        std::memcpy(output + out, input + in, n); in += n; out += n;
+        if (!fused) continue;
+      }
+      size_t offset, count;
+      if (tag < 0x40) {
+        offset = 4 * ((tag & 15) + 1);
+        count = (tag & 16) ? 8 : 4;
       } else {
         if (in == size) return false;
         const size_t direct = shortDistanceCount(out);
         const size_t lead = input[in++];
-        size_t offset = lead + 1;
+        offset = lead + 1;
         if (lead >= direct) {
           if (in == size) return false;
           offset = ((lead - direct) << 8) + size_t(input[in++]) + 1;
           if (offset <= direct || offset > 65535) return false;
         }
-        const size_t count = (tag & 0x7f) + 4;
-        if (offset > out || count > length - out) return false;
-        // Overlapping matches intentionally repeat earlier decoded bytes.
-        for (size_t n = 0; n < count; ++n) { output[out] = output[out - offset]; ++out; }
+        count = (tag & (fused ? 15 : 127)) + 4;
       }
+      if (offset > out || count > length - out) return false;
+      // Each word copy is disjoint even if the match as a whole overlaps.
+      // Shorter offsets and tails repeat earlier decoded bytes in order.
+      if (offset >= 4) {
+        while (count >= 4) {
+          std::memcpy(output + out, output + out - offset, 4);
+          out += 4; count -= 4;
+        }
+      }
+      for (size_t n = 0; n < count; ++n) { output[out] = output[out - offset]; ++out; }
     }
     return out == length;
   }
@@ -150,7 +190,7 @@ public:
         std::unique_ptr<uint32_t[]> history(new (std::nothrow) uint32_t[4096]{});
         if (scratch && history) {
           size_t short_matches = 0;
-          const size_t result = packCompact(begin, length, scratch.get(), capacity, history.get(), short_matches);
+          const size_t result = packWords(begin, length, scratch.get(), capacity, history.get(), short_matches);
           if (result && result <= capacity) {
             chosen.reset(new (std::nothrow) uint8_t[result]);
             if (chosen) {
@@ -177,7 +217,7 @@ public:
     View result;
     if (!packed_) { result.data = bytes_.get(); return result; }
     result.restored.reset(new uint8_t[length_]);
-    if (!unpackCompact(bytes_.get(), stored_, result.restored.get(), length_))
+    if (!unpackWords(bytes_.get(), stored_, result.restored.get(), length_))
       throw std::runtime_error("invalid owned shader bytecode encoding");
     result.data = result.restored.get();
     return result;

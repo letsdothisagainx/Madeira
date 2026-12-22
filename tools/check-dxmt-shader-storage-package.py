@@ -16,11 +16,12 @@ STAGED_HEADER = 'src/d3d11/madeira_shader_bytecode.hpp'
 PIPELINE = 'src/d3d11/d3d11_pipeline_cache.cpp'
 POLICY = 'lossless-lz-v1'
 DISTANCE = 'compact-v1'
+TOKENS = 'words-v1'
 
 # Itanium ABI names tolerate the x86 underscore and ARM64EC native alias.
 # Match the declared functions, excluding any nested lambda or local object.
-PACK = '_ZN4dxmt14ShaderBytecode11packCompactE'
-UNPACK = '_ZN4dxmt14ShaderBytecode13unpackCompactE'
+PACK = '_ZN4dxmt14ShaderBytecode9packWordsE'
+UNPACK = '_ZN4dxmt14ShaderBytecode11unpackWordsE'
 ASSIGN = '_ZN4dxmt14ShaderBytecode6assignE'
 VIEW = '_ZNK4dxmt14ShaderBytecode4viewE'
 CACHE = '13PipelineCache16CachedSM50Shader'
@@ -33,7 +34,7 @@ def inspect_producer(data):
     edges = ((CACHE + 'C', ASSIGN), (ASSIGN, PACK),
              (CACHE + '6handleE', VIEW), (VIEW, UNPACK))
     proof = inspect(data, names=[PACK, UNPACK, ASSIGN, VIEW],
-                    caller_tags=[caller for caller, _ in edges], policy=DISTANCE)
+                    caller_tags=[caller for caller, _ in edges], policy=TOKENS)
     for caller, target in edges:
         assert any(caller in f['symbol'] and '$' not in f['symbol'] and f['calls'][target]
                    for f in proof['callers']), 'missing compiled shader path %s -> %s' % (caller, target)
@@ -61,7 +62,7 @@ def verify(ipa):
             path = farm + '/d3d11.dll'
             data = read(path)
             for marker in (b'[shader-bytecode-v1]', ('policy=' + POLICY).encode(),
-                           ('distance=' + DISTANCE).encode()):
+                           ('distance=' + DISTANCE).encode(), ('tokens=' + TOKENS).encode()):
                 assert marker in data, 'missing %s in %s' % (marker.decode(), path)
             image = pe['inspect'](data, farm, required_export='D3D11CreateDevice')
             assert image == manifest['binaries'][path], 'different compiled module in ' + path
@@ -80,7 +81,7 @@ def verify(ipa):
     assert manifest['sources'] == sources, 'stale staged DXMT sources'
     assert sources[STAGED_HEADER] == {'original': None, 'staged': manifest['inputs'][HEADER]}, \
         'staged shader cache header differs from the implementation'
-    return dict(schema='madeira-dxmt-shader-storage-v1', policy=POLICY, distance=DISTANCE,
+    return dict(schema='madeira-dxmt-shader-storage-v1', policy=POLICY, distance=DISTANCE, tokens=TOKENS,
                 sourceRevision=revision, nativeUUID=identity['nativeImageUUID'],
                 nativeSHA256=hashlib.sha256(native).hexdigest(), stageRecipeSHA256=manifest['inputs'][STAGE],
                 shaderBytecodeSHA256=manifest['inputs'][HEADER],

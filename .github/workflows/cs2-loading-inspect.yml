@@ -118,6 +118,7 @@ jobs:
           python3 tests/host/check-input-queue.py
           python3 tests/host/check-controller-delivery.py ${{ runner.os == 'macOS' && '--require-swift' || '' }}
           if [ "$RUNNER_OS" = macOS ]; then
+            python3 tests/host/check-touch-gamepad.py
             python3 tests/host/check-frontend.py
             python3 tests/host/check-control-presets.py
           fi

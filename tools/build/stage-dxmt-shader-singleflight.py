@@ -71,7 +71,7 @@ def stage_file(name, source):
       WARN("[shader-ir]''', '''    if (n == 1 || (n & 1023) == 0) {
       const auto logical = ShaderBytecode::retainedLogical();
       const auto storage = ShaderBytecode::retainedStorage();
-      WARN("[shader-bytecode-v1] policy=lossless-lz-v1 distance=compact-v1 logical-retained=", logical,
+      WARN("[shader-bytecode-v1] policy=lossless-lz-v1 distance=compact-v1 tokens=words-v1 logical-retained=", logical,
            " storage-retained=", storage, " workspace=", ShaderBytecode::workspaceBytes(),
            " short-matches-cumulative=", ShaderBytecode::shortMatches(),
            " workspace-cap=4194304 snapshot=concurrent physical-saving=unmeasured");
