@@ -504,6 +504,7 @@ jobs:
           python3 tools/check-fex-callret-package.py --root scm-ipa/Payload/Madeira.app --ipa scm-ipa/Madeira.ipa
           python3 tools/check-fex-lookup-package.py --root scm-ipa/Payload/Madeira.app --ipa scm-ipa/Madeira.ipa
           python3 tools/check-dxmt-fifo-package.py --ipa scm-ipa/Madeira.ipa
+          python3 tools/check-dxmt-shader-storage-package.py --ipa scm-ipa/Madeira.ipa
           python3 tools/check-fex-wow-return-package.py --ipa scm-ipa/Madeira.ipa
           python3 tools/check-small-buffer-code.py scm-ipa/Payload/Madeira.app/Madeira.debug.dylib
           python3 tools/check-private-commit-code.py --ipa scm-ipa/Madeira.ipa

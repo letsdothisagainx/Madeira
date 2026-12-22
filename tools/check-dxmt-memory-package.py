@@ -26,7 +26,7 @@ COMMON_MEMORY_MARKERS = (b'[dynamic-memory-pressure-v1]', b'policy=bounded-hot-v
 # The native frontend compiles dxmt/ + d3d9/, not d3d11_pipeline_cache.cpp.
 # Require that changed producer in each real D3D11 PE DLL. Preserve every
 # previously required native marker without claiming native D3D9 uses it.
-SHADER_BYTECODE_MARKERS = (b'[shader-bytecode-v1]', b'policy=lossless-lz-v1')
+SHADER_BYTECODE_MARKERS = (b'[shader-bytecode-v1]', b'policy=lossless-lz-v1', b'distance=compact-v1')
 PE_MARKERS = (*COMMON_MEMORY_MARKERS, *SHADER_BYTECODE_MARKERS)
 NATIVE_MARKERS = (*COMMON_MEMORY_MARKERS, b'materialized-private-receipts-v1', b'[small-buffer-heap-v1] policy=placement-lease-v1', b'[madeira-memory-pressure-v1]', b'[native-heap-relief-v1]',
                   b'[metal-resource-batch-v1]', b'release-probe=opt-in',
