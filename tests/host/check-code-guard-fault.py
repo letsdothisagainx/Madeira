@@ -64,13 +64,18 @@ typedef uintptr_t mach_vm_address_t;
 typedef uintptr_t vm_offset_t;
 typedef size_t mach_vm_size_t;
 typedef unsigned mach_msg_type_number_t;
+/* Apple's pthread header supplies the platform port type. */
+#ifdef __APPLE__
+#include <pthread.h>
+#else
 typedef int mach_port_t;
+#endif
 typedef int *vm_region_info_t;
 typedef int kern_return_t;
 typedef struct { int protection; } vm_region_basic_info_data_64_t;
 static int mach_task_self(void) { return 0; }
 static int mach_vm_region(int task, uintptr_t *address, size_t *size, int flavor,
-                          int *info, unsigned *count, int *object)
+                          int *info, unsigned *count, mach_port_t *object)
 { (void)task; (void)address; (void)size; (void)flavor; (void)info; (void)count; (void)object; return 1; }
 static int mach_port_deallocate(int task, int object) { (void)task; (void)object; return 0; }
 static int mach_vm_write(int task, uintptr_t address, vm_offset_t data, unsigned count)
