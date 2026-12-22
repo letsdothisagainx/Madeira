@@ -1231,6 +1231,9 @@ static int ios_pressure_boundary_allow_query(unsigned queries, const struct time
 }
 /* madeira-pressure-boundary end */
 
+#define IOS_POOL_WARM_BATCH_PAGES 32
+static size_t ios_pool_warm_span( volatile const char *, volatile const char *, size_t, size_t, int );
+
 static void *ios_pool_warmer_thread( void *arg )
 {
     unsigned cycle = 0;
@@ -1302,25 +1305,16 @@ static void *ios_pool_warmer_thread( void *arg )
             size_t head, tail;
             size_t o, touched = 0;
             volatile char sink = 0;
-            /* Fresh guarded publication owns this lock from reservation
-             * through both protection changes. Keep the snapshot and loads
-             * coherent with it: a bitmap test alone could race a new guard
-             * between the test and the dereference. Reused guards stay armed. */
+            /* Take a coherent high-water snapshot only. New allocations can
+             * extend it for the next pass. The range itself remains mapped. */
             if (ios_pool_code_guards) pthread_mutex_lock( &ios_pool_lock );
             head = jit_pool_offset;
             tail = ios_jit_tail_reserved;
+            if (ios_pool_code_guards) pthread_mutex_unlock( &ios_pool_lock );
             if (head > total) head = total;
             if (tail > total) tail = total;
-            /* madeira-bcd split pool: the hole is not pool memory (its RW side
-             * is PROT_NONE, its RX side the main thread's stack) -- skip it. */
-            for (o = 0; o < head; o += 0x4000) { if (IOS_POOL_IN_HOLE(o) || ios_jit_code_guard_contains( (uintptr_t)rw + o, 1 )) continue; sink += rw[o]; touched++; }
-            for (o = total - tail; o < total; o += 0x4000) { if (IOS_POOL_IN_HOLE(o) || ios_jit_code_guard_contains( (uintptr_t)rw + o, 1 )) continue; sink += rw[o]; touched++; }
-            if (rx)
-            {
-                for (o = 0; o < head; o += 0x4000) { if (IOS_POOL_IN_HOLE(o) || ios_jit_code_guard_contains( (uintptr_t)rx + o, 1 )) continue; sink += rx[o]; touched++; }
-                for (o = total - tail; o < total; o += 0x4000) { if (IOS_POOL_IN_HOLE(o) || ios_jit_code_guard_contains( (uintptr_t)rx + o, 1 )) continue; sink += rx[o]; touched++; }
-            }
-            if (ios_pool_code_guards) pthread_mutex_unlock( &ios_pool_lock );
+            touched += ios_pool_warm_span( rw, rx, 0, head, ios_pool_code_guards );
+            touched += ios_pool_warm_span( rw, rx, total - tail, total, ios_pool_code_guards );
             /* madeira-bcd pool-low: region C's carved part holds FEX code buffers
              * exactly like the tail -- warm both of its aliases too. */
             if (ios_jit_low_size_global)
@@ -1334,8 +1328,9 @@ static void *ios_pool_warmer_thread( void *arg )
             (void)sink;
             cycle++;
             if (cycle == 1 || (cycle % 30) == 0)
-                dprintf(2, "[pool-warmer] cycle=%u touched=%lu pages (head=0x%lx tail=0x%lx)\n",
-                        cycle, (unsigned long)touched, (unsigned long)head, (unsigned long)tail);
+                dprintf(2, "[pool-warmer] cycle=%u touched=%lu pages (head=0x%lx tail=0x%lx) policy=paired-batches-v1 batch-pages=%u\n",
+                        cycle, (unsigned long)touched, (unsigned long)head, (unsigned long)tail,
+                        (unsigned)IOS_POOL_WARM_BATCH_PAGES);
             /* task #35: report the three pool slots every ~30s on this existing
              * timer — see ios_slot_probe. Cheap (a few mach queries) and it is
              * the only signal that says whether the ceiling is doing its job. */
@@ -5242,6 +5237,43 @@ static int ios_native_high_jit_intersects( const void *base, size_t size )
             address + size > ios_native_fex_hold_base);
 }
 #include "fex_code_guards.h"
+
+/* madeira-pool-warm begin */
+/* Allocation and alias retirement can enter ios_pool_lock while holding
+ * virtual_mutex. Do not serialize those paths behind a whole residency pass.
+ * Pair the two reads while the shared page is hot. Guards can be published
+ * between batches, so check both addresses again under the publication lock
+ * for the batch that actually touches them. No guard result crosses an unlock.
+ * The native holes and pool bases are fixed before the worker starts. */
+static __attribute__((noinline)) size_t ios_pool_warm_span( volatile const char *rw,
+        volatile const char *rx, size_t first, size_t end, int guarded )
+{
+    const size_t page = 0x4000, batch = IOS_POOL_WARM_BATCH_PAGES * page;
+    size_t touched = 0;
+    while (first < end)
+    {
+        size_t o, stop = end - first > batch ? first + batch : end;
+        if (guarded) pthread_mutex_lock( &ios_guard_publication_lock );
+        for (o = first; o < stop; o += page)
+        {
+            if (IOS_POOL_IN_HOLE(o)) continue;
+            if (!ios_jit_code_guard_contains( (uintptr_t)rw + o, 1 ))
+            {
+                (void)rw[o];
+                touched++;
+            }
+            if (rx && !ios_jit_code_guard_contains( (uintptr_t)rx + o, 1 ))
+            {
+                (void)rx[o];
+                touched++;
+            }
+        }
+        if (guarded) pthread_mutex_unlock( &ios_guard_publication_lock );
+        first = stop;
+    }
+    return touched;
+}
+/* madeira-pool-warm end */
 
 /* The no-access confirmation is tied to the successful factory result and
  * current allocation identity, not merely to a bitmap bit. Quarantined partial

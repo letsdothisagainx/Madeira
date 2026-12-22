@@ -506,6 +506,7 @@ jobs:
           python3 tools/check-dxmt-fifo-package.py --ipa scm-ipa/Madeira.ipa
           python3 tools/check-dxmt-shader-storage-package.py --ipa scm-ipa/Madeira.ipa
           python3 tools/check-cs2-gamepad-package.py --ipa scm-ipa/Madeira.ipa --report "$RUNNER_TEMP/cs2-gamepad.json"
+          python3 tools/check-pool-warmer-package.py --ipa scm-ipa/Madeira.ipa --report "$RUNNER_TEMP/pool-warmer.json"
           python3 tools/check-fex-wow-return-package.py --ipa scm-ipa/Madeira.ipa
           python3 tools/check-small-buffer-code.py scm-ipa/Payload/Madeira.app/Madeira.debug.dylib
           python3 tools/check-private-commit-code.py --ipa scm-ipa/Madeira.ipa

@@ -56,7 +56,11 @@ int main( int argc, char **argv )
         if (c == 1 || (ios_warmer_sweep_cycles() == 5 ? (c % 15) == 0 : (c % ios_warmer_sweep_cycles()) == 0))
             inventories++;
     }
+#ifdef __APPLE__
+    pthread_setname_np( "probe-me" );
+#else
     pthread_setname_np( pthread_self(), "probe-me" );
+#endif
     ios_xp_name_native( pthread_self(), 981493 );
     ios_xp_name_native( pthread_self(), 981493 );
     ios_xp_name_native( pthread_self(), 981492 );
@@ -85,15 +89,19 @@ with tempfile.TemporaryDirectory() as tmp:
               f'{inventories} inventories in 300 cycles (~10 min)')
 
 # --- textual wiring -----------------------------------------------------------
-for alias in ('rw', 'rx'):
-    for first, last in (('0', 'head'), ('total - tail', 'total')):
-        loop = (f'for (o = {first}; o < {last}; o += 0x4000) {{ '
-                f'if (IOS_POOL_IN_HOLE(o) || ios_jit_code_guard_contains( (uintptr_t){alias} + o, 1 )) continue; '
-                f'sink += {alias}[o]; touched++; }}')
-        assert warmer.count(loop) == 1, f'{alias} {first}..{last} pages remain warm every cycle, except native holes and permanent guards'
+span = function(virt, 'static __attribute__((noinline)) size_t ios_pool_warm_span(')
+for first, last in (('0', 'head'), ('total - tail', 'total')):
+    call = f'touched += ios_pool_warm_span( rw, rx, {first}, {last}, ios_pool_code_guards );'
+    assert warmer.count(call) == 1 and warmer.index(call) < warmer.index('cycle++;')
 assert warmer.index('pthread_mutex_lock( &ios_pool_lock )') < warmer.index('head = jit_pool_offset;')
-assert warmer.index('pthread_mutex_unlock( &ios_pool_lock )') > warmer.rindex('sink += rx[o];')
-assert 'if (cycle == 2 || (cycle % ios_warmer_sweep_cycles()) == 0)' in warmer
+assert warmer.index('tail = ios_jit_tail_reserved;') < warmer.index('pthread_mutex_unlock( &ios_pool_lock )') < warmer.index('ios_pool_warm_span(')
+assert span.index('while (first < end)') < span.index('pthread_mutex_lock(') < span.index('for (o = first; o < stop; o += page)')
+assert span.index('pthread_mutex_unlock(') < span.index('first = stop;')
+for alias in ('rw', 'rx'):
+    query = f'!ios_jit_code_guard_contains( (uintptr_t){alias} + o, 1 )'
+    assert (span.index('if (IOS_POOL_IN_HOLE(o)) continue;') < span.index(query)
+            < span.index(f'(void){alias}[o];') < span.index('pthread_mutex_unlock('))
+assert 'if (pressure_sweep || cycle == 2 || (cycle % ios_warmer_sweep_cycles()) == 0)' in warmer
 assert 'if (cycle == 1 || (ios_warmer_sweep_cycles() == 5 ? (cycle % 15) == 0' in warmer
 assert 'if ((cycle % 5) == 0 && rx)' in warmer, 'the .text sweep keeps its cadence'
 assert '(walk %ld ms; next in %u ' in warmer

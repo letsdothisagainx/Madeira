@@ -5,6 +5,7 @@
 #define MADEIRA_FEX_CODE_GUARDS_H
 
 #include "fex_code_buffer_abi.h"
+#include <pthread.h>
 
 #define IOS_CODE_GUARD_MAX_POOL (UINT64_C(4) << 30)
 #define IOS_CODE_GUARD_WORDS 4096
@@ -66,6 +67,11 @@ int ios_jit_code_guard_contains( uintptr_t addr, size_t size )
 
 static uint64_t ios_code_guard_armed[IOS_CODE_GUARD_WORDS];
 
+/* Serialize the warmer's check-and-load only with guard publication.
+ * A publisher can hold the pool lock. The warmer never takes that lock
+ * while holding this one. The signal-path bitmap reader stays lock-free. */
+static pthread_mutex_t ios_guard_publication_lock = PTHREAD_MUTEX_INITIALIZER;
+
 /* The caller owns an unpublished, tracked carve. A partial protection failure
  * remains quarantined with these bits set; it is never returned or recycled. */
 static int ios_fex_code_guard_arm( size_t off, size_t size )
@@ -85,9 +91,14 @@ static int ios_fex_code_guard_arm( size_t off, size_t size )
     guard = off + size - MADEIRA_FEX_CODE_GUARD_BYTES;
     page = guard / MADEIRA_FEX_CODE_GUARD_BYTES;
     word = page / 64;
+    /* Drain any read that already passed its bitmap test. Once the permanent
+     * bits are visible, subsequent batches skip both aliases even if either
+     * protection change fails. Do not hold this lock over a Mach call. */
+    pthread_mutex_lock( &ios_guard_publication_lock );
     __atomic_fetch_or( ios_code_guard_pages + word, UINT64_C(1) << (page % 64), __ATOMIC_RELEASE );
     __atomic_fetch_or( ios_code_guard_summary + word / 64, UINT64_C(1) << (word % 64), __ATOMIC_RELEASE );
     __atomic_fetch_or( &ios_code_guard_root, UINT64_C(1) << (word / 64), __ATOMIC_RELEASE );
+    pthread_mutex_unlock( &ios_guard_publication_lock );
     if (mach_vm_protect( mach_task_self(), rx + guard, MADEIRA_FEX_CODE_GUARD_BYTES,
                          0, VM_PROT_NONE ) != KERN_SUCCESS) return 0;
     if (mach_vm_protect( mach_task_self(), rw + guard, MADEIRA_FEX_CODE_GUARD_BYTES,

@@ -43,6 +43,7 @@ static struct{uintptr_t user_va,user_va_end,jit_rw_alias,jit_rx_alias;} ios_jit_
 static int ios_jit_anon_alias_count=3,ios_jit_anon_alias_live;
 static pthread_mutex_t ios_pool_lock=PTHREAD_MUTEX_INITIALIZER;
 static unsigned mono_retired,invalidated,unmapped,deleted;
+static uint64_t ios_ev_vm_generation;
 static int ios_retire_trace_armed,expect_retired;
 static void ios_mono_alias_retire(uintptr_t b){(void)b;mono_retired++;}
 static int diagnostic(int fd,const char* f,...){(void)fd;(void)f;errno=ERANGE;return 0;}

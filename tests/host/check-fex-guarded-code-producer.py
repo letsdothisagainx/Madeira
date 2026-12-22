@@ -52,10 +52,14 @@ def run():
     confirm = function(native, 'static int ios_fex_code_guard_confirm(')
     warm_start = native.index('            size_t head, tail;', native.index('static void *ios_pool_warmer_thread('))
     warm_end = native.index('            /* madeira-bcd pool-low:', warm_start)
-    warm = native[warm_start:warm_end].replace('ios_jit_code_guard_contains(', 'warm_query(')
-    assert 'pthread_mutex_lock( &ios_pool_lock )' in warm
-    assert 'pthread_mutex_unlock( &ios_pool_lock )' in warm
-    assert warm.count('sink +=') == 4
+    warm = native[warm_start:warm_end]
+    span = native.split('/* madeira-pool-warm begin */', 1)[1].split('/* madeira-pool-warm end */', 1)[0]
+    span = next(line for line in native.splitlines() if line.startswith('#define IOS_POOL_WARM_BATCH_PAGES ')) + '\n' + span
+    assert warm.index('pthread_mutex_lock( &ios_pool_lock )') < warm.index('head = jit_pool_offset;')
+    assert warm.index('tail = ios_jit_tail_reserved;') < warm.index('pthread_mutex_unlock( &ios_pool_lock )') < warm.index('ios_pool_warm_span(')
+    assert warm.count('ios_pool_warm_span(') == 2
+    assert span.count('pthread_mutex_unlock(') == 1
+    span = span.replace('ios_jit_code_guard_contains(', 'warm_query(').replace('pthread_mutex_unlock(', 'warm_unlock(')
     abi = ROOT / 'build/ntdll-unix/fex_code_buffer_abi.h'
     guards = ROOT / 'build/ntdll-unix/fex_code_guards.h'
     with tempfile.TemporaryDirectory(prefix='madeira-guarded-producer-') as temporary:
@@ -247,6 +251,11 @@ static void payload(unsigned char* pointer) {
   std::memcpy(rw+off,words,sizeof(words));
   __builtin___clear_cache((char*)pointer,(char*)pointer+sizeof(words));
 }
+// JIT entries have no Clang function-type prefix. Probing entry-8 can itself
+// read a guard page before the fixture executes the generated code.
+#if defined(__clang__)
+__attribute__((no_sanitize("function")))
+#endif
 static int execute(unsigned char* pointer){using Fn=int(*)();return((Fn)pointer)();}
 static uintptr_t fault_lo,fault_hi;
 static void fault_handler(int signo,siginfo_t* info,void*){
@@ -369,9 +378,24 @@ static std::atomic<bool> warm_paused{false},warm_continue{false},factory_waiting
 static std::atomic<bool> pause_warm_once{true};
 static thread_local bool warmer_thread;
 static uintptr_t warm_target;
+static thread_local size_t pause_after_batch;
+static thread_local size_t queries, batches;
+static int warm_unlock(pthread_mutex_t* lock){
+  assert(lock==&ios_guard_publication_lock);
+  int status=pthread_mutex_unlock(lock);
+  assert(!status);
+  ++batches;
+  // Force the scheduler to run the publisher only after a real unlock.
+  if(batches==pause_after_batch){
+    warm_paused=true;
+    while(!warm_continue.load())std::this_thread::yield();
+  }
+  return status;
+}
 static size_t jit_pool_offset,ios_jit_tail_reserved;
 static int ios_pool_code_guards=1;
 static int warm_query(uintptr_t pointer,size_t size){
+  ++queries;
   int result=ios_jit_code_guard_contains(pointer,size);
   if(warmer_thread&&!result&&pointer==warm_target&&pause_warm_once.exchange(false)){
     warm_paused=true;while(!warm_continue.load())std::this_thread::yield();
@@ -387,12 +411,13 @@ static int warm_query(uintptr_t pointer,size_t size){
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wvolatile"
 #endif
+''' + span + r'''
 static size_t actual_warm_batch(){
   volatile const char* rx=(volatile const char*)ios_jit_rx_base_global;
   volatile const char* rw=(volatile const char*)ios_jit_rw_base_global;
   size_t total=ios_jit_pool_size_global;
 ''' + warm + r'''
-  (void)sink;return touched;
+  (void)o;(void)sink;return touched;
 }
 #if defined(__clang__)
 #pragma clang diagnostic pop
@@ -409,8 +434,11 @@ static void warmer_race(){
   size_t first_touched=0;
   std::thread warmer([&]{warmer_thread=true;first_touched=actual_warm_batch();});
   while(!warm_paused.load())std::this_thread::yield();
+  assert(!pthread_mutex_trylock(&ios_pool_lock));
+  assert(!pthread_mutex_unlock(&ios_pool_lock));
+  assert(pthread_mutex_trylock(&ios_guard_publication_lock)==EBUSY);
   std::thread factory([&]{
-    factory_waiting=true;assert(!pthread_mutex_lock(&ios_pool_lock));
+    assert(!pthread_mutex_lock(&ios_pool_lock));factory_waiting=true;
     assert(ios_fex_code_guard_arm(off,size));c.guarded=1;c.peb=current_owner;c.allocation_lease=current_lease;
     factory_done=true;assert(!pthread_mutex_unlock(&ios_pool_lock));
   });
@@ -423,13 +451,45 @@ static void warmer_race(){
   assert(execute(rx+off)==42);
   expect_fault(rx+ios_jit_pool_size_global-0x4000,0);
   expect_fault(rw+ios_jit_pool_size_global-0x4000,0);
-  puts("PASS actual four-loop warmer: forced query/read interleaving holds the publication lock; factory arms only after the read batch, then both guard pages are skipped");
+  puts("PASS actual paired warmer: forced query/read interleaving holds the publication lock; factory arms only after the read batch, then both guard pages are skipped");
+}
+// A fresh guard may be published between batches. Arm a guard exactly at
+// the end of the final batch, before its RW and RX reads. A stale
+// guard decision would touch one of the two inaccessible aliases.
+static void warmer_boundary(){
+  initialize();
+  constexpr size_t page=MADEIRA_FEX_CODE_GUARD_BYTES, size=16*MB;
+  constexpr size_t batch_bytes=page*IOS_POOL_WARM_BATCH_PAGES;
+  static_assert(batch_bytes<size&&size%batch_bytes==0);
+  size_t off=ios_jit_pool_size_global-size;
+  assert(!mprotect(rx+off,size,PROT_READ|PROT_EXEC));
+  assert(!mprotect(rw+off,size,PROT_READ|PROT_WRITE));
+  payload(rx+off);jit_pool_offset=0;ios_jit_tail_reserved=size;
+  auto& c=ios_tail_carves[ios_tail_carve_n++];c={};c.off=off;c.size=size;c.guarded=2;
+  size_t touched=0;
+  std::thread warmer([&]{
+    pause_after_batch=size/batch_bytes-1;
+    touched=actual_warm_batch();
+    assert(batches==size/batch_bytes&&queries==2*size/page);
+  });
+  while(!warm_paused.load())std::this_thread::yield();
+  assert(!pthread_mutex_trylock(&ios_pool_lock));
+  assert(ios_fex_code_guard_arm(off,size));
+  c.guarded=1;c.peb=current_owner;c.allocation_lease=current_lease;
+  assert(!pthread_mutex_unlock(&ios_pool_lock));
+  warm_continue=true;warmer.join();
+  assert(touched==2*size/page-2);
+  assert(actual_warm_batch()==touched);
+  assert(execute(rx+off)==42);
+  expect_fault(rx+ios_jit_pool_size_global-page,0);
+  expect_fault(rw+ios_jit_pool_size_global-page,0);
+  puts("PASS real guard publication between consecutive batches; each alias rechecked before access and new guards skipped");
 }
 static void case_run(void(*fn)()){
   pid_t p=fork();assert(p>=0);if(!p){fn();finish();fflush(stdout);_Exit(0);}
   int status;assert(waitpid(p,&status,0)==p&&WIFEXITED(status)&&WEXITSTATUS(status)==0);
 }
-int main(){case_run(guarded_growth);case_run(larger_reuse);case_run(legacy_mode);case_run(partial_failure);case_run(warmer_race);}
+int main(){case_run(guarded_growth);case_run(larger_reuse);case_run(legacy_mode);case_run(partial_failure);case_run(warmer_race);case_run(warmer_boundary);}
 '''
         source = directory / 'producer.cpp'
         source.write_text(code)
@@ -438,7 +498,7 @@ int main(){case_run(guarded_growth);case_run(larger_reuse);case_run(legacy_mode)
         subprocess.run([*compiler, '-std=c++20', '-Wall', '-Wextra', '-Werror', '-pthread',
                         '-fsanitize=address,undefined', '-fno-sanitize-recover=all',
                         '-fno-omit-frame-pointer', str(source), '-o', str(binary)], check=True)
-        subprocess.run([str(binary)], check=True)
+        subprocess.run([str(binary)], check=True, timeout=90)
 
 
 if __name__ == '__main__':

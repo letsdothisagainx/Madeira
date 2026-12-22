@@ -53,9 +53,17 @@ assert ('#define IOS_POOL_IN_HOLE(o) ((size_t)(o) - ios_jit_hole_off < ios_jit_h
         '                             (size_t)(o) - ios_jit_hole2_off < ios_jit_hole2_end - ios_jit_hole2_off)') in source, \
     'the warmer skips the native holes (pool-mid adds a second), never the slot'
 warmer = function('static void *ios_pool_warmer_thread(')
-assert warmer.count('if (IOS_POOL_IN_HOLE(o) || ios_jit_code_guard_contains(') == 4, 'all four warmer loops skip native holes and permanent guards, while the image slot remains warm'
-assert warmer.index('pthread_mutex_lock( &ios_pool_lock )') < warmer.index('head = jit_pool_offset;'), 'guard-mode warming snapshots allocation bounds under the publication lock'
-assert warmer.index('pthread_mutex_unlock( &ios_pool_lock )') > warmer.rindex('sink += rx[o];'), 'both aliases stay synchronized with guard creation through the final read'
+span = function('static __attribute__((noinline)) size_t ios_pool_warm_span(')
+assert 'ios_pool_warm_span( rw, rx, 0, head, ios_pool_code_guards )' in warmer
+assert 'ios_pool_warm_span( rw, rx, total - tail, total, ios_pool_code_guards )' in warmer
+assert warmer.index('pthread_mutex_lock( &ios_pool_lock )') < warmer.index('head = jit_pool_offset;')
+assert warmer.index('tail = ios_jit_tail_reserved;') < warmer.index('pthread_mutex_unlock( &ios_pool_lock )') < warmer.index('ios_pool_warm_span(')
+assert span.index('pthread_mutex_lock( &ios_guard_publication_lock )') < span.index('if (IOS_POOL_IN_HOLE(o)) continue;')
+assert 'rx && !ios_jit_code_guard_contains(' in span
+for alias in ('rw', 'rx'):
+    query = f'!ios_jit_code_guard_contains( (uintptr_t){alias} + o, 1 )'
+    assert (span.index('if (IOS_POOL_IN_HOLE(o)) continue;') < span.index(query)
+            < span.index(f'(void){alias}[o];') < span.index('pthread_mutex_unlock( &ios_guard_publication_lock )'))
 
 harness = r'''
 #include <stdint.h>
