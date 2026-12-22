@@ -13,7 +13,7 @@ permissions:
   contents: write
 
 concurrency:
-  group: publish-ipa-a8657bad
+  group: publish-ipa-a973c438
   cancel-in-progress: false
 
 jobs:
@@ -22,32 +22,32 @@ jobs:
     timeout-minutes: 10
     env:
       GH_TOKEN: ${{ github.token }}
-      SOURCE_REVISION: a8657bade2815a209695b57c52d676db66722c3d
-      BROWSER_RUN: '50674829901'
-      SOURCE_RUN: '50674864220'
-      CHECKS_RUN: '50674793944'
-      UDP_RUN: '50674841757'
-      UDP_REFERENCE_RUN: '50674853543'
-      SOURCE_UUID: 28E633DD-0E20-35C6-9E8A-B12C767BC66F
-      SOURCE_ARCHIVE_SHA256: 952f77a97ea954536069048cd00bdd9cf012d328299c60c0f43d7d64872912fa
-      SOURCE_ARTIFACT_ID: '17387111929'
-      SYMBOL_ARTIFACT_ID: '17386503434'
-      SYMBOL_ARCHIVE_SHA256: 6529636868e9a6defac3656b24c85cb65f78ebeb0943a4e4f565fd632269f828
-      METAL_RUN: '50675359545'
-      METAL_ARTIFACT_ID: '17385394964'
-      METAL_ARCHIVE_SHA256: 39d05c4e074517dec18802e30418e231a6eda78b4bd591e13a73e502e1977568
-      PAGER_RUN: '50674805568'
-      PAGER_ARTIFACT_ID: '17386701404'
-      PAGER_ARCHIVE_SHA256: b7969ee2602f5f9336a0e1ac650b3ec19ac0690bac069e4a0922e5455eff4878
-      LATE_ARTIFACT_ID: '17385094660'
-      LATE_ARCHIVE_SHA256: ee469266694b3e816d49e0ba8aeb0b0ae0c4269323c8cd84c3571be10e120045
-      INFERNO_ARTIFACT_ID: '17386205867'
-      INFERNO_ARCHIVE_SHA256: 8660ac772697e5a0931e2cb30dded7073751e9a1a41fa92c69f830f31fd2efc4
-      DUST_ARTIFACT_ID: '17386066164'
-      DUST_ARCHIVE_SHA256: 87f61179db252c3568d3907ad1aa8d80b24c0dacc79f2edab607f52b45383db1
-      MIRAGE_ARTIFACT_ID: '17385817210'
-      MIRAGE_ARCHIVE_SHA256: f2b951d3a0a8cc1bffdf5c2a8373a4f1765a776c434e201fa0f118878316a038
-      RELEASE_TAG: ipa-a8657bad
+      SOURCE_REVISION: a973c4388d3499190d67c700fb8311457c155ddc
+      BROWSER_RUN: '50932408489'
+      SOURCE_RUN: '50934306720'
+      CHECKS_RUN: '50932210182'
+      UDP_RUN: '50932425663'
+      UDP_REFERENCE_RUN: '50932442406'
+      SOURCE_UUID: 3BB22914-04A7-3865-BA86-2243FA9D342B
+      SOURCE_ARCHIVE_SHA256: 4d7261f087787e4d46b5d9f121364999a2f6c9b9c3982acfc9eaf9102ef9fa68
+      SOURCE_ARTIFACT_ID: '17499257042'
+      SYMBOL_ARTIFACT_ID: '17499027679'
+      SYMBOL_ARCHIVE_SHA256: 77713a058729f020f80bec941c3c231a054a016f0b3fb9f2b4262e2075c5801f
+      METAL_RUN: '50932390710'
+      METAL_ARTIFACT_ID: '17493079957'
+      METAL_ARCHIVE_SHA256: 571d4abd171012d2775048d6b6a1cf3d8589531fd9622ef5bae5a461db06dbc2
+      PAGER_RUN: '50932361594'
+      PAGER_ARTIFACT_ID: '17493954551'
+      PAGER_ARCHIVE_SHA256: 80441a3d38dab7d3e8597506cefad344b2ab1cd0949e5d4409ca4937b082cfaa
+      LATE_ARTIFACT_ID: '17494782716'
+      LATE_ARCHIVE_SHA256: 6f5f216457ed2e0cc1f910c2746ebe5551c8a0779383f51a15e3450b4d79f947
+      INFERNO_ARTIFACT_ID: '17493369451'
+      INFERNO_ARCHIVE_SHA256: 772ea5d949de24c4664c107aeb9d4fcb939866af41413e9b1186b83b725a4dcd
+      DUST_ARTIFACT_ID: '17493532666'
+      DUST_ARCHIVE_SHA256: 86e3354009b056f0211b13670911934f35b947b5d5259bb3262bbc39525abb66
+      MIRAGE_ARTIFACT_ID: '17493982167'
+      MIRAGE_ARCHIVE_SHA256: d8e1dca9e39e31ac05b5503554e75e8aa6cc730ac164fd20e4524d08ed02ba25
+      RELEASE_TAG: ipa-a973c438
     steps:
       - name: Require the exact successful build and artifact
         run: |
@@ -91,7 +91,7 @@ jobs:
                   and j['labels'] and set(j['labels'])<={'ubuntu-latest','ubuntu-24.04','xcode-27','windows-latest'} for j in jobs)
               assert any('xcode-27' in j['labels'] and j['conclusion']=='success' for j in jobs)
               if field=='SOURCE_RUN':
-                  assert any(j['name']=='scm-rpc-abi' and j['conclusion']=='success' and j['id']==156376044448 for j in jobs)
+                  assert any(j['name']=='scm-rpc-abi' and j['conclusion']=='success' and j['id']==157264502130 for j in jobs)
           artifacts = api('/actions/runs/' + os.environ['SOURCE_RUN'] + '/artifacts?name=Madeira-ipa')['artifacts']
           assert len(artifacts) == 1
           artifact = artifacts[0]
@@ -144,7 +144,7 @@ jobs:
           PY
       - uses: actions/checkout@v4
         with:
-          ref: a8657bade2815a209695b57c52d676db66722c3d
+          ref: a973c4388d3499190d67c700fb8311457c155ddc
           persist-credentials: false
       - uses: actions/checkout@v4
         with:
@@ -163,7 +163,9 @@ jobs:
           SOURCE_IPA_SHA256="$(sha256sum release-output/Madeira.ipa | cut -d ' ' -f 1)"
           echo "SOURCE_IPA_SHA256=$SOURCE_IPA_SHA256" >> "$GITHUB_ENV"
           printf '::notice title=Built IPA SHA256::%s\n' "$SOURCE_IPA_SHA256"
-          git submodule update --init --depth 1 wine
+          git submodule update --init --depth 1 wine dxmt
+          python3 tools/check-dxmt-fifo-package.py --ipa release-output/Madeira.ipa --report release-output/dxmt-fifo-package.json
+          printf '%s  %s\n' "a3c945f7bcac5deb128138a43ae5f548c7126d0ca42ece79a864bedd471a6bad" "release-output/dxmt-fifo-package.json" | sha256sum --check --strict
           python3 tools/build/native-provenance.py check --root "$GITHUB_WORKSPACE" --revision "$SOURCE_REVISION" --ipa release-output/Madeira.ipa
           python3 - <<'PY_STEAM_BROWSER'
           """Inspect the signed app's Swift constants and the source-built bridge's PE bytes without loading it."""
@@ -469,7 +471,18 @@ jobs:
               assert b'cs2-interior-borrow-v1' in native and b'[swap-interior-v1]' in native and b'growth=second-half' in native
               assert b'_madeira_evidence_graphics_snapshot' in native and b'graphics-export-tail.jsonl' in native and b'final-owned-native-graphics-v1' in native
               manifest=json.loads(archive.read(prefix+dxmt['MANIFEST']))
+              fifo=json.loads(Path('release-output/dxmt-fifo-package.json').read_bytes())
+              assert fifo['schema']=='madeira-dxmt-inline-rename-v1' and fifo['policy']=='inline-rename-v1'
+              assert fifo['sourceRevision']==os.environ['SOURCE_REVISION'] and fifo['nativeUUID']==os.environ['SOURCE_UUID']
+              assert fifo['nativeSHA256']==hashlib.sha256(native).hexdigest()
+              assert fifo['stageRecipeSHA256']==manifest['inputs']['tools/build/stage-dxmt-dynamic-memory.py']
+              assert all(fifo['sources'][p]==manifest['sources'][p] for p in ('src/dxmt/dxmt_dynamic.hpp','src/dxmt/dxmt_dynamic.cpp'))
               assert manifest['inputs']==dxmt['recipe_inputs'](Path.cwd())
+              assert manifest['sources']['src/dxmt/dxmt_dynamic.hpp']=={'original': '35b524068ccef7295c31e788ccdb3a18f44a754482c9ee28a59c39aad3e0b3de', 'staged': '5b65d05f0bb806d327738fe695554005ff979103860c3ebe4389e806adecb221'}
+              assert manifest['native']['sha256']!='9bc34c28fb9e66be32088620658830c0c30f01de83e883c44a0fc31d29238afe', 'stale native DXMT archive from a8657bad'
+              previous_d3d11={'aarch64-windows/d3d11.dll': 'd6f02e860b0a63005bba83e0fd7236f3100681d4d75cfc18549a70986abb15e6', 'arm64ec-windows/d3d11.dll': '25d284159e70564dbcfe0b92448d2b043af1de872571657ee3e9a2e65a4d65cb', 'i386-windows/d3d11.dll': '15916ea1c22383322a7fecc2e0e6a5d8189c6c5b720f2da495ed63e58cad778c'}
+              assert hashlib.sha256(json.dumps(manifest['sources'],sort_keys=True,separators=(',',':')).encode()).hexdigest()=='50b13ca8c02deae2134f11e73b4a52c7229d16c810ea9c3da61af5ef17484def'
+              assert manifest['pins']=={'wine': 'df1c5ea51e194937ac204bc3120922dc56a61bec', 'dxmt': '05876bb6738b879f1da92a1f7f7e118ef2158d96'}
               assert manifest['inputs']['build/dxmt-ios/memory_pressure.hpp']=='43b7bde65c9725478409b98600d1443a2d697d3cea3eb32b252b2ac816e9e228'
               assert manifest['inputs']['build/dxmt-ios/memory_pressure_native.h']=='dde2001edaf2231e181c14cf7491b847ecd21e808650f1685976dcb64068e1a0'
               assert manifest['sources']['src/dxmt/memory_pressure.hpp']=={'original':None,'staged':'43b7bde65c9725478409b98600d1443a2d697d3cea3eb32b252b2ac816e9e228'}
@@ -478,8 +491,8 @@ jobs:
               assert manifest['sources']['src/dxmt/dxmt_ring_bump_allocator.hpp']=={'original': 'f683199ffdae03341dd77eb162e3c16e0d6c6deb6ce0e0d5b29df239beeee16a', 'staged': '851130977e35a6dfb72022bfb58e4380e8935e20f569ada726e6bb5776d6f6c1'}
               assert manifest['sources']['src/dxmt/dxmt_resource_initializer.cpp']=={'original': 'a5065ece4f4374fd7bff10cb2392fddcd5e5634ceb9814c0ac211bc18cfc76c3', 'staged': 'db4a3fd2a8d495cdb878960690e8d73c8615b79984503cfba76baecfb2789ff4'}
               assert manifest['sources']['src/dxmt/dxmt_resource_initializer.hpp']=={'original': '32146c37ca85c31280258be3dbe5c0b8ac01e144ae7da3deb43b35510d5492f8', 'staged': '45c1b7047d3771cb8c653ea2d579820a72c10c2355674519ba2b092f2ca28d57'}
-              assert manifest['inputs']['tools/build/stage-dxmt-dynamic-memory.py']=='aecda9e4649515d56845ee27b0b03235d367bbf38a39227adac98ced630f13d3'
-              assert manifest['sources']['src/dxmt/dxmt_dynamic.cpp']=={'original': 'b2e7de050467a28412c14fdcc3e3d2d19c4603ae18f8b442e45e8d9c16986683', 'staged': 'f4bb9a2985545a5f4987a4e029bdea48b3e3a9e36f005ed7be9b49d97b82c410'}
+              assert manifest['inputs']['tools/build/stage-dxmt-dynamic-memory.py']=='94871a403b31db222d2435703143ec5dbf5466c5b56077dde457323bddd8adcb'
+              assert manifest['sources']['src/dxmt/dxmt_dynamic.cpp']=={'original': 'b2e7de050467a28412c14fdcc3e3d2d19c4603ae18f8b442e45e8d9c16986683', 'staged': 'b56d7c5667a09590b0d8823a082d87898db71697b3474d43a01fc5cfa22beabe'}
               for farm in ('aarch64-windows','arm64ec-windows','i386-windows'):
                   path=farm+'/d3d11.dll'; data=archive.read(prefix+path)
                   assert b'feedback=post-release-batch-v1' in data
@@ -487,6 +500,8 @@ jobs:
                       assert marker in data, (path, marker)
                   actual=pe['inspect'](data,farm,required_export='D3D11CreateDevice')
                   assert actual==manifest['binaries'][path]
+                  assert actual['sha256']!=previous_d3d11[path], (path,'stale D3D11 module from a8657bad')
+                  assert fifo['modules'][path]['imageSHA256']==actual['sha256']
                   assert actual['sha256']!=old_hashes[farm], 'old 22276c4e DXMT payload'
                   print('Inspecting compiled texture recovery',path,flush=True)
                   incomplete=runpy.run_path('tools/check-dxmt-incomplete-code.py')['inspect'](data)
@@ -506,6 +521,7 @@ jobs:
                   nativeBudgetSHA256=manifest['inputs']['build/dxmt-ios/memory_pressure_native.h'],
                   previousTextureFactories=previous_debt_inputs,
                   nativeDXMT=manifest['native'],nativeImageSHA256=hashlib.sha256(native).hexdigest(),components=components)
+              receipt.update(nativeUUID=os.environ['SOURCE_UUID'],dynamicHeader=manifest['sources']['src/dxmt/dxmt_dynamic.hpp'],previousD3D11=previous_d3d11)
               Path('release-output/dxmt-cache-credit-package.json').write_text(json.dumps(receipt,sort_keys=True)+'\n')
               upload_receipt=dict(source=os.environ['SOURCE_REVISION'],build=os.environ['SOURCE_RUN'],nativeUUID=os.environ['SOURCE_UUID'],policy='completed-tail-v1',native=upload_native,components={p:v['uploadBatchCode'] for p,v in components.items()},sources={p:manifest['sources'][p] for p in ('src/dxmt/dxmt_ring_bump_allocator.hpp','src/dxmt/dxmt_resource_initializer.cpp','src/dxmt/dxmt_resource_initializer.hpp')})
               Path('release-output/upload-batch-package.json').write_text(json.dumps(upload_receipt,sort_keys=True)+'\n')
@@ -551,11 +567,11 @@ jobs:
           assert report['sourceRevision']==os.environ['SOURCE_REVISION']
           assert report['FEX']==lookup['sources']['FEX']
           assert report['module']['imageSHA256']==lookup['modules']['wow64']['imageSHA256']
-          assert report['module']['imageSHA256']=='33e913fc63806e79c773d14b5e944d7db5a5e28fa680f6de52df520d838dd8ea'
+          assert report['module']['imageSHA256']=='26e5ab1417744526df9eb316b1df78b50c20c51a31450ed1921fdb9612d42803'
           assert report['module']['imageSHA256']!='41af7ff7295b9394dd70918c87a429965764ed6df3ef8b319fec5ac1647ffbc6'
           assert report['module']['dispatchCalls'] and report['module']['functions']['MadeiraWowDispatchReturn']['codeSHA256']
           report.update(buildRun=os.environ['SOURCE_RUN'], nativeUUID=os.environ['SOURCE_UUID'],
-                        implementation='a8657bade2815a209695b57c52d676db66722c3d', inspectionJob=156376044448)
+                        implementation='b7aedfbea40073896318ec0bbe218f1601fabc55', inspectionJob=157264502130)
           target.write_text(json.dumps(report,sort_keys=True,indent=2)+'\n')
           print('PASS installed WOW64 translator matches independent inspection and callback return implementation')
           PY_WOW_CALLBACK
@@ -700,7 +716,7 @@ jobs:
           python3 - <<'PY_PRIVATE_COMMIT'
           import hashlib,json,os,plistlib,runpy,zipfile
           from pathlib import Path
-          expected_sources={'.github/workflows/build.yml': '648119b3a0caca59dbe1dd991553b041453cc28b75fa3b68f6e857df3cddaace', '.github/workflows/cs2-loading-inspect.yml': 'ba84ed4ba41fd4d52f73a0b35077fbb0c1f6810db408ac2b627df535b932a49b', '.github/workflows/private-pager-pressure.yml': 'fb2cb1680851d281885e118805780c2c0c0e3e168b7c998f0d2cc504d7463601', '.github/workflows/steam-browser-cache.yml': 'd543ef68bb33ac6d9f1fc1b2c49661782c75f04a7210696a226bb2bf1f0333b2', '.github/workflows/steam-browser-update-inspect.yml': '0ba9d658e211b6f1aae79afe1d7aa6ce4a6bdad8466791e22282d37a96d51d3b', '.github/workflows/steam-integrity-runtime.yml': '83124faa0acd08340c5164d6d0459d9e5521a93fef2869e0f13bf395f9a1da04', 'app/Madeira/RunEvidence.swift': '9582571ea602119d5efca23127762bba2d6af79bd8ffa12ac5dfefd00a77ffb1', 'app/Madeira/SteamBrowserRuntime.swift': 'd976f6064f09fe5830261b4cdd15578b19f6bab4ff2d4b37932dafa48dc56f78', 'app/Madeira/SteamClientUpdate.swift': '487ca02cddb4ac52620eba74d75c7c4ad3892de0bc1995fc5f02242a8451d26a', 'app/Madeira/SteamNativeBrowserLaunch.swift': '2ea6e9faebdb3dc19cbdf0eb3669904b2edce7a532ce4f0d78195176e18511dd', 'app/Madeira/WineProcessBridge.m': '45e27f52b1d7ce69ae352ba1056ec94bac3e8bc3c5e5a462f414632ae3fb8459', 'build/dxmt-ios/memory_pressure.hpp': '43b7bde65c9725478409b98600d1443a2d697d3cea3eb32b252b2ac816e9e228', 'build/dxmt-ios/memory_pressure_native.h': 'dde2001edaf2231e181c14cf7491b847ecd21e808650f1685976dcb64068e1a0', 'build/dxmt-ios/private_commit_native.h': '157f5129b25ec3d400b27f267bfc264de1799f3b53f1ce9440906e5e88e5fbb3', 'build/fex-compat/wow-callback-return.patch': 'f06813fb43644a4ba72f0037c344af5b572d3e96c3762d317cdc1f324feb3cad', 'build/htmlipc/build.py': '9e0c5195002dd6e5056efcf67922e92d3f8b496cefd0ac4a70046f05431a432d', 'build/htmlipc/domain-routing/domain_registry.cpp': '9bc93496fed61eb936b8c1a40e870971e8b267a43099ee85a7ee05786b290d09', 'build/htmlipc/domain-routing/domain_registry.h': '840933e716ae8d9a6b0a879d38850b8da61c8b028863c50f3303d22c30a1ced5', 'build/htmlipc/runtime/proven-map-manifest.json': 'f2c3a6894ab94818931f427b6de587f59a4284633f0b25a5609708b265ea8864', 'build/htmlipc/runtime/proven_map.cpp': '948f53d68c7b55ebeef6c9db2d21e968ca97411c5b8aca12e0a4409f3fa69e37', 'build/htmlipc/runtime/runtime_provider.cpp': '4c972e72112e66f6473cefbe764459a5b0422cf2d6db17ded9753ac807d23f2d', 'build/htmlipc/runtime/runtime_provider.h': 'f9a56bdebe669c37bd3e65b472f49a38dbcceab54ad35918bf5703f089f2071f', 'build/htmlipc/source-provenance.json': '14909d85e65bedb57426789346ee15d3dcb041067cc790cb7998e24842357589', 'build/htmlipc/stream-install/installer.cpp': '8990318d49d0a8d3c481275ea5ea146415f3ad26e69aff53d94597d72cbcea88', 'build/htmlipc/stream-install/installer.h': '5355922853f4a960ffa6bcdc9d971e3b177803f38ecfcb84d7003a6f267d5438', 'build/htmlipc/wire-codec/wire_codec.h': '58a9945a55d9d8f6ee8b55dfb3f23e0df4a0798456840301865bce621114c8f7', 'build/ntdll-unix/cs2_churn_backing.h': '5f5af94496cb633a610172ee275540db0212ababccb29d64f9b81258ebfdbe56', 'build/ntdll-unix/private_commit_protocol.h': '4fc10a92ecbeda35a4993e28d1f4e1d556588aecf8160b6b03a43028fff2e987', 'build/ntdll-unix/virtual_ios.c': 'a0e6c2086b89a81118e831a42baafff038b5cbac5ec60490248f3e0b091d732d', 'docs/forensics/STEAM_BROWSER_CORE_20261216_COMPAT.md': '60d6504aa836ea9a1f5517b26f2af119f9211cd58b91389a60393b1725c698d6', 'docs/forensics/STEAM_CORE_20261216_ABI.json': '7087145aa0288b682b4ba9bdbdbae604a33f85e37b85413eb22d0085cee3f913', 'docs/forensics/STEAM_CORE_20261216_AUTHENTICODE.json': 'c2a5b4b7118d796bf50b5c87348065ab2f87f16dba8d13ab3d0a3ddb4c6dd243', 'docs/wow-callback-return.md': '8c4e227238e2eb50a00f9369fcdb7a7b8e90f4b8486c5c769dec0b55cdd27541', 'tests/host/check-app-link-inputs.py': 'd84269e0a33cd5d43b70e11879e004517f259bfc67a21d983bcdf106fae558a0', 'tests/host/check-ci-component-keys.py': '7c91c8f96ad3c2ac8f237a55f97d7f80dc76524d8a68ca721bf2548473df775a', 'tests/host/check-cs2-churn-backing.py': '405377794bc642516aad14dd7a65652ef969f76b854775dfb9b795c685412782', 'tests/host/check-cs2-dust-backfill.py': '53f4f7e49d1316671d07e05d6ca5d601f6b8d6507e2e9e932f12c639949b2b03', 'tests/host/check-cs2-dust-pressure.py': '2efc6e0cf3ebe062826a2f33e505df102b73bdbd8b52d96b3cd59328006c96f4', 'tests/host/check-cs2-fresh-subcommit.py': 'c62e2fdde022915cd93318095ea38a899a98f0659c94099d3131dd2f06435c74', 'tests/host/check-cs2-inferno-growth.py': '00078a8819f01e47e3d14725e663f020ff5503223c6d69b84d327ba1fd867fdf', 'tests/host/check-cs2-inferno-pager.py': 'ee4b1ddcb87d820e60902c550f55d5fa9e6489b225330033424ed66e4eb97a52', 'tests/host/check-cs2-late-reservation.py': 'fe35f12c31554ee986bff05cf1eff61a167d71b734c755b2003a0705f9e1bb61', 'tests/host/check-cs2-private-pager.py': 'ec51fe4578169c5a4d499e7cb44b83ed853c964f65a1e9e74b1eb0683026bab9', 'tests/host/check-cs2-private-receipts.py': 'a6893e30374ceddc6581c64142c1336d91751635976093b1432012d6dd91da1c', 'tests/host/check-cs2-retained-recommit.py': '79e6d964f9d1ee1b25d2036b237fcaf30f90ef37fd19c8af04a7507557c9e476', 'tests/host/check-fex-wow-syscall-writer.py': '03799aee1380cb2be4ed2345b89a3e040f0045e1a819cbed1d2e1d13f9bd0195', 'tests/host/check-frontend.py': 'c426e323b8e5785bad91cc860412155966ecd9cec6246013047b986bac5cbab2', 'tests/host/check-graphics-headroom.py': 'b5dacbc563a2a581932f52197bdb7dbaebdee93ad12c342424cd5c5e0cdbd6ab', 'tests/host/check-htmlipc-codecs.py': '7f19f230d3ce858718a8ebb0edc0a6a7517e6694a3f03d5f48c680685798cec9', 'tests/host/check-onboarding.py': '9ec19109e53d619491b6261fea80fb9f4f98e6e4c7968218a95bc3d9ba23aa6f', 'tests/host/check-pager-banks.py': '80560cdb5ac1c66ec4d7049e255bea7e8b2cae6a86c2ec1e272e76f185fcc93b', 'tests/host/check-place-proof.py': 'eab09b0279524c852760ac823ab20d7080c4c533df0e67fbc02e37b9c108234e', 'tests/host/check-private-commit-budget.py': '8362ea7c94999f25a5a7208f742daeaed0af3c87715eabf868e5a072703c6881', 'tests/host/check-private-commit-code.py': '312376643e19cc44fda398517ed5fb8d79510d857a9cfcbf8ee0935a3e9f1401', 'tests/host/check-private-debt-replay.py': 'a4b05fd51f4990e8324fc293ac7165e0780109e5cd6aa31a6a2b528be15f1968', 'tests/host/check-private-decommit.py': 'aa50fca718a3b7bb40c8d49422d8fc92dd70e91cc5cd89eabb7168e1c8ace0ce', 'tests/host/check-private-pager-pressure.py': '209c1d01b15982e4f7855ee3bfc3c03140ba434f952d1b4d16e0634e11db2614', 'tests/host/check-run-evidence.py': '5e7e3249cd1163712271eabf71d27d63bafa460f2673225976c3e34608703570', 'tests/host/check-steam-browser-bridge.py': '44692fbb8808b2f5cbc72c79e3e41b7463dcf446d7dc11b5ff57f833fb498d9f', 'tests/host/check-steam-browser-cache.py': '883837d28601de82ecff18c2b973f3d461dc6d2caa4d8aad3158ce335eb62c10', 'tests/host/check-store-recovery-package-inspector.py': 'b35e44b320560a4cee7fa7e4a7deeb5eda778fb8311584724cfe2e230455f310', 'tests/host/check-swap-bank-safety.py': 'fe063a9e74c7371f51dbf603c37201b2c5a968fd087fa4e8d679bfee3fbfcf21', 'tests/host/check-swap-coverage.py': '26d97361e80f8f7004fcca5a74554abdddd8b8159a35daf52aecf47cfc78f403', 'tests/host/check-swap-external-retire.py': '569355b7ab4ab1301373e029c2e488df8a67c655a3532e3be78600d7756d2c1f', 'tests/host/check-swap-images.py': '9b61247947ed1ae2fe0a2664ae5f7b1e4b49ff21eda7df16712f473ae0789200', 'tests/host/check-wow-callback-return.py': '7a38a977c14dc5ade7b909ee36b247c84e73d2022c1d86a6a4b1784773791b5e', 'tests/host/check-wow-sweep.py': '95f967bfbcfe4aeddf01acca210ebe1262ef09f585d331e9b8a5f2e20aa59ec6', 'tests/host/fixtures/dust-backfill.c': '38e2e165682e1409d36638bc7eb0046cf303b99bcc17eab1300feafa51ed77b4', 'tests/host/fixtures/dust-pressure.c': '8d1a0d9facfa3ff2a24bca6097d5e1cafebedae2a103057806ab5a13a0499a11', 'tests/host/fixtures/graphics-headroom.cpp': '7b5f6902f9ae5b49caec652dac798732d47077d7c93e25c43e4ff04272808919', 'tests/host/fixtures/inferno-growth.c': '4304ce8695185bd8e96257e5f25b245990a201b3758054d915fc565b216bff82', 'tests/host/fixtures/lookup-demand-zero.cpp': '79cde63104025328c26a874f25b4743578925a9df76b721b782663dd332bdb02', 'tests/host/fixtures/pager-vnode-control.c': '6cf15891830d9394a5e260dac38726de247a6c95519a9dbbc0c12e139ebf9112', 'tests/host/fixtures/private-budget-provider.cpp': '9d5086b7b33e63830704d9de9acdfc5f6821fd54882cbec54b4b58825723cfa9', 'tests/host/fixtures/private-debt-replay.cpp': '72da8286d57c6a1641f8342d770c597cafc6f953c38d6710f9c465ec9002bd76', 'tests/host/fixtures/private-decommit.c': '3c1ad3c144f2331f962bedb3698e757ea6f294ffe0df6b88cbc0ec8380e8574a', 'tests/host/htmlipc/test_stream_codec.cpp': '2ec01e05b1a362a00fcce20b06e7b247e5e1cc82dfc7b1c5173f3d30ae910788', 'tests/host/private_debt_abi.py': '14c9bded535ca4283006d2812e237bd16995772eeba4737d6b9d3f18c1883793', 'tests/host/private_receipt_link.py': '10b84348d33cdc2f12355ebaee27ae4c67d79b47be082f9026fd105b11abc3c8', 'tests/host/run-embedded-checks.py': '5faa422ef52ddac7f09531172a6ae7b179b07bb001f66c84b615a09ce3949d17', 'tests/host/run_evidence_access_test.c': '0df554818897e01395e741dccb6e81276a7000f15ac8e31ae41985b94ffd3252', 'tests/host/run_evidence_frame_test.c': 'ebe14796a70ebd24b289a100a48e7bf6a5297f7207128ca5f0057bb9bd231c35', 'tests/integration/check-official-steam-browser-upgrade.py': '281ebe2716d424928e28468d53b66696db95a6af5a2f7a1a0cf9d9582cf5a467', 'tests/integration/check-provided-steam-bridge-profile.py': 'dc96cbc8edffaf7c9c574b4e733f0b7a351cb93539a563f452045d4c289b47c5', 'tests/integration/check-steam-core-signature.py': '2d6faf94166244be3c919ea8dda627a87b84333f2e92c890212033c5adf862f9', 'tests/integration/check-steam-wire-evidence.py': 'e36db1ffe74975fdc00be16a5e37aa0378cfc59b13b5fa923cd4e1d6a95bb37c', 'tests/integration/htmlipc/bridge_profile_fixture.cpp': 'bcac53e306684f41ceeba0ce84823d96a51c11d55a631e10ee3ddda22b19a134', 'tools/build/build-fex-pe-compat.sh': '052792318c83e5e7325393e3849f14b91721ecb00c9901802a01563a24bf0093', 'tools/build/native-provenance.py': '139be6d3ab04a20af12200db1424070cb2af145dfc37345360e2b7680e96a90a', 'tools/build/stage-dxmt-memory-pressure.py': 'afb2d2d2c8f4848070715c5702733b379ffabcc9a89e5bc60bb0fedfb6ca48ae', 'tools/build/stage-fex-compat.py': '7023afea4df8dc82221dfeb32312f0598a716eef8a6bcfc46e710e8ef75f223e', 'tools/check-churn-backfill-code.py': 'a6e39e44d4be1ee4c88e82a2aa5a9166b7c56d375f77d542f69afae5c03d98fb', 'tools/check-dxmt-memory-package.py': '9af0e8c7eb74b1ac5e2ff8f26e9cd931e330ed65a5be6acd573e20a77d5d1619', 'tools/check-fex-lookup-package.py': 'ab6b5a5cee916bd1b3f2033ad1ffb6f55473358c27f2e8d5281ae9fd56207673', 'tools/check-fex-wow-return-package.py': 'f04e57553937919ef6370a84f5ad9e5d03314e90debd1a0791c0d05e8ac79a83', 'tools/check-htmlipc-image.py': '844474d60c459f7d677cda94a9906029edd0c5b6f589c3e45d270497505d30c7', 'tools/check-private-commit-code.py': '494b76114c903648fde16a08e3bbd1bb1d8e631a3997c0b6ec48bbc98454736f', 'tools/check-run-evidence-package.py': '018598c9b3dc69bc024cae9157f43ccb60fa22da32798e0eda76d7e113e40446', 'tools/check-store-recovery-package.py': '4ecc4bcb2799fa87d82dee33884347e3fe744a0cbc8a75782f25b4718a248d10', 'tools/check-swap-bank-code.py': 'a87bd5ec83a1644dde2e6ca7d7d97c2b809a08d585b20c83b41f2a3a57ee1eae', 'tools/inspect-steam-browser-update.py': 'd83636277f07f11feb45c135c7babf3b8fa0c1103c626fec26473d1f3b6ea2aa', 'tools/steam-htmlipc-command-proof.py': '63550eb62520a2721ed6326ee0f9af4f05b5cf100d7c700973e3a4070cb9aa34', 'tools/steam-htmlipc-layout.py': '306959e3361cb9cefabd306d2120803ce57980bdcbf25316fc93ad7ebcccb0da', 'tools/verify-steam-core-signature.py': '511eebfbd9eb0f579f3596879c73c9916538475f6004d8a45aeb0cb5b055edfd'}
+          expected_sources={'.github/workflows/build.yml': 'a1ea90490c2349725dc3feedbda1b54001e4676979fe8842f8fc3abc4af278a5', '.github/workflows/cs2-loading-inspect.yml': 'c65dbbe8b1aca78d02c93c6331e3338e7478645d6c0f472ba275ce0802b4e9d3', '.github/workflows/private-pager-pressure.yml': 'fb2cb1680851d281885e118805780c2c0c0e3e168b7c998f0d2cc504d7463601', '.github/workflows/steam-browser-cache.yml': 'd543ef68bb33ac6d9f1fc1b2c49661782c75f04a7210696a226bb2bf1f0333b2', '.github/workflows/steam-browser-update-inspect.yml': '0ba9d658e211b6f1aae79afe1d7aa6ce4a6bdad8466791e22282d37a96d51d3b', '.github/workflows/steam-integrity-runtime.yml': '83124faa0acd08340c5164d6d0459d9e5521a93fef2869e0f13bf395f9a1da04', 'app/Madeira/RunEvidence.swift': '9582571ea602119d5efca23127762bba2d6af79bd8ffa12ac5dfefd00a77ffb1', 'app/Madeira/SteamBrowserRuntime.swift': 'd976f6064f09fe5830261b4cdd15578b19f6bab4ff2d4b37932dafa48dc56f78', 'app/Madeira/SteamClientUpdate.swift': '487ca02cddb4ac52620eba74d75c7c4ad3892de0bc1995fc5f02242a8451d26a', 'app/Madeira/SteamNativeBrowserLaunch.swift': '2ea6e9faebdb3dc19cbdf0eb3669904b2edce7a532ce4f0d78195176e18511dd', 'app/Madeira/WineProcessBridge.m': '45e27f52b1d7ce69ae352ba1056ec94bac3e8bc3c5e5a462f414632ae3fb8459', 'build/dxmt-ios/memory_pressure.hpp': '43b7bde65c9725478409b98600d1443a2d697d3cea3eb32b252b2ac816e9e228', 'build/dxmt-ios/memory_pressure_native.h': 'dde2001edaf2231e181c14cf7491b847ecd21e808650f1685976dcb64068e1a0', 'build/dxmt-ios/private_commit_native.h': '157f5129b25ec3d400b27f267bfc264de1799f3b53f1ce9440906e5e88e5fbb3', 'build/fex-compat/wow-callback-return.patch': 'f06813fb43644a4ba72f0037c344af5b572d3e96c3762d317cdc1f324feb3cad', 'build/htmlipc/build.py': '9e0c5195002dd6e5056efcf67922e92d3f8b496cefd0ac4a70046f05431a432d', 'build/htmlipc/domain-routing/domain_registry.cpp': '9bc93496fed61eb936b8c1a40e870971e8b267a43099ee85a7ee05786b290d09', 'build/htmlipc/domain-routing/domain_registry.h': '840933e716ae8d9a6b0a879d38850b8da61c8b028863c50f3303d22c30a1ced5', 'build/htmlipc/runtime/proven-map-manifest.json': 'f2c3a6894ab94818931f427b6de587f59a4284633f0b25a5609708b265ea8864', 'build/htmlipc/runtime/proven_map.cpp': '948f53d68c7b55ebeef6c9db2d21e968ca97411c5b8aca12e0a4409f3fa69e37', 'build/htmlipc/runtime/runtime_provider.cpp': '4c972e72112e66f6473cefbe764459a5b0422cf2d6db17ded9753ac807d23f2d', 'build/htmlipc/runtime/runtime_provider.h': 'f9a56bdebe669c37bd3e65b472f49a38dbcceab54ad35918bf5703f089f2071f', 'build/htmlipc/source-provenance.json': '14909d85e65bedb57426789346ee15d3dcb041067cc790cb7998e24842357589', 'build/htmlipc/stream-install/installer.cpp': '8990318d49d0a8d3c481275ea5ea146415f3ad26e69aff53d94597d72cbcea88', 'build/htmlipc/stream-install/installer.h': '5355922853f4a960ffa6bcdc9d971e3b177803f38ecfcb84d7003a6f267d5438', 'build/htmlipc/wire-codec/wire_codec.h': '58a9945a55d9d8f6ee8b55dfb3f23e0df4a0798456840301865bce621114c8f7', 'build/ntdll-unix/cs2_churn_backing.h': '5f5af94496cb633a610172ee275540db0212ababccb29d64f9b81258ebfdbe56', 'build/ntdll-unix/private_commit_protocol.h': '4fc10a92ecbeda35a4993e28d1f4e1d556588aecf8160b6b03a43028fff2e987', 'build/ntdll-unix/virtual_ios.c': 'a0e6c2086b89a81118e831a42baafff038b5cbac5ec60490248f3e0b091d732d', 'docs/forensics/STEAM_BROWSER_CORE_20261216_COMPAT.md': '60d6504aa836ea9a1f5517b26f2af119f9211cd58b91389a60393b1725c698d6', 'docs/forensics/STEAM_CORE_20261216_ABI.json': '7087145aa0288b682b4ba9bdbdbae604a33f85e37b85413eb22d0085cee3f913', 'docs/forensics/STEAM_CORE_20261216_AUTHENTICODE.json': 'c2a5b4b7118d796bf50b5c87348065ab2f87f16dba8d13ab3d0a3ddb4c6dd243', 'docs/wow-callback-return.md': '8c4e227238e2eb50a00f9369fcdb7a7b8e90f4b8486c5c769dec0b55cdd27541', 'tests/host/check-app-link-inputs.py': 'd84269e0a33cd5d43b70e11879e004517f259bfc67a21d983bcdf106fae558a0', 'tests/host/check-ci-component-keys.py': '7c91c8f96ad3c2ac8f237a55f97d7f80dc76524d8a68ca721bf2548473df775a', 'tests/host/check-cs2-churn-backing.py': '405377794bc642516aad14dd7a65652ef969f76b854775dfb9b795c685412782', 'tests/host/check-cs2-dust-backfill.py': '53f4f7e49d1316671d07e05d6ca5d601f6b8d6507e2e9e932f12c639949b2b03', 'tests/host/check-cs2-dust-pressure.py': '2efc6e0cf3ebe062826a2f33e505df102b73bdbd8b52d96b3cd59328006c96f4', 'tests/host/check-cs2-fresh-subcommit.py': 'c62e2fdde022915cd93318095ea38a899a98f0659c94099d3131dd2f06435c74', 'tests/host/check-cs2-inferno-growth.py': '00078a8819f01e47e3d14725e663f020ff5503223c6d69b84d327ba1fd867fdf', 'tests/host/check-cs2-inferno-pager.py': 'ee4b1ddcb87d820e60902c550f55d5fa9e6489b225330033424ed66e4eb97a52', 'tests/host/check-cs2-late-reservation.py': 'fe35f12c31554ee986bff05cf1eff61a167d71b734c755b2003a0705f9e1bb61', 'tests/host/check-cs2-private-pager.py': 'ec51fe4578169c5a4d499e7cb44b83ed853c964f65a1e9e74b1eb0683026bab9', 'tests/host/check-cs2-private-receipts.py': 'a6893e30374ceddc6581c64142c1336d91751635976093b1432012d6dd91da1c', 'tests/host/check-cs2-retained-recommit.py': '79e6d964f9d1ee1b25d2036b237fcaf30f90ef37fd19c8af04a7507557c9e476', 'tests/host/check-dxmt-memory-build.py': 'b4eadd8fd7b96396353b4e9008cff55c735d37510e2272496e0636416bea305b', 'tests/host/check-dxmt-rename-queue.py': 'e2d06d2c764ea37279e1f8064fcd73f5c171120a2567a7544032791bd2051869', 'tests/host/check-fex-wow-syscall-writer.py': '03799aee1380cb2be4ed2345b89a3e040f0045e1a819cbed1d2e1d13f9bd0195', 'tests/host/check-frontend.py': 'c426e323b8e5785bad91cc860412155966ecd9cec6246013047b986bac5cbab2', 'tests/host/check-graphics-headroom.py': 'b5dacbc563a2a581932f52197bdb7dbaebdee93ad12c342424cd5c5e0cdbd6ab', 'tests/host/check-htmlipc-codecs.py': '7f19f230d3ce858718a8ebb0edc0a6a7517e6694a3f03d5f48c680685798cec9', 'tests/host/check-onboarding.py': '9ec19109e53d619491b6261fea80fb9f4f98e6e4c7968218a95bc3d9ba23aa6f', 'tests/host/check-pager-banks.py': '80560cdb5ac1c66ec4d7049e255bea7e8b2cae6a86c2ec1e272e76f185fcc93b', 'tests/host/check-place-proof.py': 'eab09b0279524c852760ac823ab20d7080c4c533df0e67fbc02e37b9c108234e', 'tests/host/check-private-commit-budget.py': '8362ea7c94999f25a5a7208f742daeaed0af3c87715eabf868e5a072703c6881', 'tests/host/check-private-commit-code.py': '312376643e19cc44fda398517ed5fb8d79510d857a9cfcbf8ee0935a3e9f1401', 'tests/host/check-private-debt-replay.py': 'a4b05fd51f4990e8324fc293ac7165e0780109e5cd6aa31a6a2b528be15f1968', 'tests/host/check-private-decommit.py': 'aa50fca718a3b7bb40c8d49422d8fc92dd70e91cc5cd89eabb7168e1c8ace0ce', 'tests/host/check-private-pager-pressure.py': '209c1d01b15982e4f7855ee3bfc3c03140ba434f952d1b4d16e0634e11db2614', 'tests/host/check-run-evidence.py': '5e7e3249cd1163712271eabf71d27d63bafa460f2673225976c3e34608703570', 'tests/host/check-steam-browser-bridge.py': '44692fbb8808b2f5cbc72c79e3e41b7463dcf446d7dc11b5ff57f833fb498d9f', 'tests/host/check-steam-browser-cache.py': '883837d28601de82ecff18c2b973f3d461dc6d2caa4d8aad3158ce335eb62c10', 'tests/host/check-store-recovery-package-inspector.py': 'b35e44b320560a4cee7fa7e4a7deeb5eda778fb8311584724cfe2e230455f310', 'tests/host/check-swap-bank-safety.py': 'fe063a9e74c7371f51dbf603c37201b2c5a968fd087fa4e8d679bfee3fbfcf21', 'tests/host/check-swap-coverage.py': '26d97361e80f8f7004fcca5a74554abdddd8b8159a35daf52aecf47cfc78f403', 'tests/host/check-swap-external-retire.py': '569355b7ab4ab1301373e029c2e488df8a67c655a3532e3be78600d7756d2c1f', 'tests/host/check-swap-images.py': '9b61247947ed1ae2fe0a2664ae5f7b1e4b49ff21eda7df16712f473ae0789200', 'tests/host/check-wow-callback-return.py': '7a38a977c14dc5ade7b909ee36b247c84e73d2022c1d86a6a4b1784773791b5e', 'tests/host/check-wow-sweep.py': '95f967bfbcfe4aeddf01acca210ebe1262ef09f585d331e9b8a5f2e20aa59ec6', 'tests/host/fixtures/dust-backfill.c': '38e2e165682e1409d36638bc7eb0046cf303b99bcc17eab1300feafa51ed77b4', 'tests/host/fixtures/dust-pressure.c': '8d1a0d9facfa3ff2a24bca6097d5e1cafebedae2a103057806ab5a13a0499a11', 'tests/host/fixtures/graphics-headroom.cpp': '7b5f6902f9ae5b49caec652dac798732d47077d7c93e25c43e4ff04272808919', 'tests/host/fixtures/inferno-growth.c': '4304ce8695185bd8e96257e5f25b245990a201b3758054d915fc565b216bff82', 'tests/host/fixtures/lookup-demand-zero.cpp': '79cde63104025328c26a874f25b4743578925a9df76b721b782663dd332bdb02', 'tests/host/fixtures/pager-vnode-control.c': '6cf15891830d9394a5e260dac38726de247a6c95519a9dbbc0c12e139ebf9112', 'tests/host/fixtures/private-budget-provider.cpp': '9d5086b7b33e63830704d9de9acdfc5f6821fd54882cbec54b4b58825723cfa9', 'tests/host/fixtures/private-debt-replay.cpp': '72da8286d57c6a1641f8342d770c597cafc6f953c38d6710f9c465ec9002bd76', 'tests/host/fixtures/private-decommit.c': '3c1ad3c144f2331f962bedb3698e757ea6f294ffe0df6b88cbc0ec8380e8574a', 'tests/host/htmlipc/test_stream_codec.cpp': '2ec01e05b1a362a00fcce20b06e7b247e5e1cc82dfc7b1c5173f3d30ae910788', 'tests/host/private_debt_abi.py': '14c9bded535ca4283006d2812e237bd16995772eeba4737d6b9d3f18c1883793', 'tests/host/private_receipt_link.py': '10b84348d33cdc2f12355ebaee27ae4c67d79b47be082f9026fd105b11abc3c8', 'tests/host/run-embedded-checks.py': '5faa422ef52ddac7f09531172a6ae7b179b07bb001f66c84b615a09ce3949d17', 'tests/host/run_evidence_access_test.c': '0df554818897e01395e741dccb6e81276a7000f15ac8e31ae41985b94ffd3252', 'tests/host/run_evidence_frame_test.c': 'ebe14796a70ebd24b289a100a48e7bf6a5297f7207128ca5f0057bb9bd231c35', 'tests/integration/check-official-steam-browser-upgrade.py': '281ebe2716d424928e28468d53b66696db95a6af5a2f7a1a0cf9d9582cf5a467', 'tests/integration/check-provided-steam-bridge-profile.py': 'dc96cbc8edffaf7c9c574b4e733f0b7a351cb93539a563f452045d4c289b47c5', 'tests/integration/check-steam-core-signature.py': '2d6faf94166244be3c919ea8dda627a87b84333f2e92c890212033c5adf862f9', 'tests/integration/check-steam-wire-evidence.py': 'e36db1ffe74975fdc00be16a5e37aa0378cfc59b13b5fa923cd4e1d6a95bb37c', 'tests/integration/htmlipc/bridge_profile_fixture.cpp': 'bcac53e306684f41ceeba0ce84823d96a51c11d55a631e10ee3ddda22b19a134', 'tools/build/build-fex-pe-compat.sh': '052792318c83e5e7325393e3849f14b91721ecb00c9901802a01563a24bf0093', 'tools/build/native-provenance.py': '139be6d3ab04a20af12200db1424070cb2af145dfc37345360e2b7680e96a90a', 'tools/build/stage-dxmt-dynamic-memory.py': '94871a403b31db222d2435703143ec5dbf5466c5b56077dde457323bddd8adcb', 'tools/build/stage-dxmt-memory-pressure.py': 'afb2d2d2c8f4848070715c5702733b379ffabcc9a89e5bc60bb0fedfb6ca48ae', 'tools/build/stage-fex-compat.py': '7023afea4df8dc82221dfeb32312f0598a716eef8a6bcfc46e710e8ef75f223e', 'tools/check-churn-backfill-code.py': 'a6e39e44d4be1ee4c88e82a2aa5a9166b7c56d375f77d542f69afae5c03d98fb', 'tools/check-dxmt-fifo-package.py': 'fc2e95ba6909a5298569490c7cb0c82f90273e457af8f6d82175fb5d552bcc3e', 'tools/check-dxmt-memory-package.py': '4e8eee5b87d273327f606bc7920d12d8159026b4272e81e30bd1ed7c6c146bc3', 'tools/check-fex-lookup-package.py': 'ab6b5a5cee916bd1b3f2033ad1ffb6f55473358c27f2e8d5281ae9fd56207673', 'tools/check-fex-wow-return-package.py': 'f04e57553937919ef6370a84f5ad9e5d03314e90debd1a0791c0d05e8ac79a83', 'tools/check-htmlipc-image.py': '844474d60c459f7d677cda94a9906029edd0c5b6f589c3e45d270497505d30c7', 'tools/check-private-commit-code.py': '494b76114c903648fde16a08e3bbd1bb1d8e631a3997c0b6ec48bbc98454736f', 'tools/check-run-evidence-package.py': '018598c9b3dc69bc024cae9157f43ccb60fa22da32798e0eda76d7e113e40446', 'tools/check-store-recovery-package.py': '4ecc4bcb2799fa87d82dee33884347e3fe744a0cbc8a75782f25b4718a248d10', 'tools/check-swap-bank-code.py': 'a87bd5ec83a1644dde2e6ca7d7d97c2b809a08d585b20c83b41f2a3a57ee1eae', 'tools/inspect-steam-browser-update.py': 'd83636277f07f11feb45c135c7babf3b8fa0c1103c626fec26473d1f3b6ea2aa', 'tools/steam-htmlipc-command-proof.py': '63550eb62520a2721ed6326ee0f9af4f05b5cf100d7c700973e3a4070cb9aa34', 'tools/steam-htmlipc-layout.py': '306959e3361cb9cefabd306d2120803ce57980bdcbf25316fc93ad7ebcccb0da', 'tools/verify-steam-core-signature.py': '511eebfbd9eb0f579f3596879c73c9916538475f6004d8a45aeb0cb5b055edfd'}
           for name,digest in expected_sources.items():
               assert hashlib.sha256(Path(name).read_bytes()).hexdigest()==digest,(name,'not exact built input')
           with zipfile.ZipFile('release-output/Madeira.ipa') as archive:
@@ -714,7 +730,7 @@ jobs:
               assert {'_md_churn_growth_hint','_md_churn_ordinary_offer','_md_churn_growth_offer',
                   '_md_churn_reservation_room','_md_churn_large_plan','_ios_churn_reservation_commit'}<=set(proof['growthPlacement'])
               assert b'cs2-growing-reservation-v1' in native and b'[swap-growth-v1]' in native
-              assert provenance['image_uuid'](native)!='E8E4D69B-E182-349F-827E-B16203000844'
+              assert provenance['image_uuid'](native)!='28E633DD-0E20-35C6-9E8A-B12C767BC66F'
               assert proof['privateDecommit'] and b'sparse-decommit-v1' in native
               assert proof['growthPlacement']['_md_churn_growth_ready']
               assert b'selection=staged-growth-v2' in native
@@ -737,7 +753,8 @@ jobs:
               assert all(banks['callSites'][key]['_ios_swap_bank_location'] for key in ('_ios_ev_swap_map','_ios_swap_punch_timed'))
               proof['swapBank']=banks
               assert linked['virtualBuildRevision']==os.environ['SOURCE_REVISION']
-              assert proof['imageSHA256']==hashlib.sha256(native).hexdigest() and proof['imageSHA256']!='1233c5720ddaf9040f1c20d00b52296b79b3cc4d15d38851f4d2b8cdec550c7b'
+              assert proof['imageSHA256']==hashlib.sha256(native).hexdigest() and proof['imageSHA256']!='c020724d71e26a447a0196c35b221c95928b9d1c462a700d78028741b9251283'
+              assert proof['imageSHA256']=='a2c8ca8235f0474219561d4f8ad8ee0914502d89d57cd346540ee80c36221fba', 'native build differs from the independent package inspection'
               assert proof['totalCapBytes']==301989888 and proof['adaptiveCapBytes']==268435456 and proof['legacyCapBytes']==33554432
               assert proof['materializeLoop'] and proof['materializeFenceOffsets'] and proof['settlementBeforeMeasurement']
               assert {'decommit','reset','protection','provider'}<=set(proof['rearmPaths'])
@@ -746,8 +763,8 @@ jobs:
               assert b'credit=constrained-fifo-v1' in native and b'feedback=post-release-batch-v1' in native
               assert b'cs2-reservation-fair-v1' in native and b'cs2-retained-zero-recommit-v1' in native
           receipt=dict(schema='madeira-materialized-private-receipts-v1',source=os.environ['SOURCE_REVISION'],build=os.environ['SOURCE_RUN'],
-              implementation='a8657bade2815a209695b57c52d676db66722c3d',growthPolicy='cs2-growing-reservation-v1',decommitPolicy='sparse-decommit-v1',nativeUUID=os.environ['SOURCE_UUID'],policy=proof['policy'],nativeImageSHA256=proof['imageSHA256'],
-              sourceSHA256=expected_sources,compiled=proof,provenance=linked,oldNativeSHA256='1233c5720ddaf9040f1c20d00b52296b79b3cc4d15d38851f4d2b8cdec550c7b',
+              implementation='b7aedfbea40073896318ec0bbe218f1601fabc55',growthPolicy='cs2-growing-reservation-v1',decommitPolicy='sparse-decommit-v1',nativeUUID=os.environ['SOURCE_UUID'],policy=proof['policy'],nativeImageSHA256=proof['imageSHA256'],
+              sourceSHA256=expected_sources,compiled=proof,provenance=linked,oldNativeSHA256='c020724d71e26a447a0196c35b221c95928b9d1c462a700d78028741b9251283',
               accounting='logical lifetime caps separate from prospective charge; sparse writes only to freshly zero-mapped eligible private data; completed charge transfers before a new physical measurement; native charge-dropping operations rearm first; caller lifetime/lease/generation and real failure preserved')
           Path('release-output/private-commit-package.json').write_text(json.dumps(receipt,sort_keys=True)+'\n')
           print('PASS actual compiled growing reservations, sparse decommit and private budget acquire/materialize/settle/rearm/retire, GPU consumer, source and native UUID; preserved JIT768+384 and prior policies')
@@ -1337,25 +1354,25 @@ jobs:
       - name: Publish the same IPA as a stable prerelease asset
         run: |
           cat > "$RUNNER_TEMP/ipa-release-notes.txt" <<'NOTES'
-          Madeira a8657bad · Steam browser callback returns
+          Madeira a973c438 · Smaller dynamic buffer queues
 
-          Steam’s 32-bit browser can call back into translated code while a Windows system call is still running. That callback can replace code holding the suspended return address. Madeira now saves the matching dispatcher stack and resumes through the dispatcher after re-entry, including nested callbacks. Calls without re-entry or a code-buffer move retain their direct return.
+          DXMT now stores the first three entries of a dynamic buffer queue directly in the buffer object. Queues that stay at three entries or fewer avoid a separate allocation. Deeper queues allocate extra storage on demand and release it when they drain.
 
-          The regression exercises re-entry with the prior code buffer recycled. Independent inspection checks the callback return path in the packaged ARM64 translator. Existing Steam profile checks, game files, Wine prefix, graphics settings and JIT allocation remain unchanged.
+          This changes the memory used to track buffers. The buffers keep their contents and references, and reuse still requires GPU completion. The graphics memory reserve, texture quality, Steam browser support and JIT settings stay unchanged.
 
           Install over your existing Madeira app using the same signing identity. Do not uninstall or reset data. Use the normal Steam launch and CS2 join/play flow, then Export Run.
 
-          Validated implementation `a8657bade2815a209695b57c52d676db66722c3d`
-          Built source `a8657bade2815a209695b57c52d676db66722c3d`
+          Validated implementation `b7aedfbea40073896318ec0bbe218f1601fabc55`
+          Built source `a973c4388d3499190d67c700fb8311457c155ddc`
           Publication revision `__PUBLICATION_REVISION__`
-          Native UUID `28E633DD-0E20-35C6-9E8A-B12C767BC66F`
+          Native UUID `3BB22914-04A7-3865-BA86-2243FA9D342B`
           IPA SHA-256 `__BUILT_IPA_SHA256__`
 
-          [Official browser profiles and cache](https://github.com/letsdothisagainx/Madeira/actions/runs/50674829901) · [Build and matching native symbols](https://github.com/letsdothisagainx/Madeira/actions/runs/50674864220) · [Independent package inspection](https://github.com/letsdothisagainx/Madeira/actions/runs/50674864220/job/156376044448) · [Regressions and iPhone SDK](https://github.com/letsdothisagainx/Madeira/actions/runs/50674793944) · [Darwin pressure](https://github.com/letsdothisagainx/Madeira/actions/runs/50674805568) · [Real Metal](https://github.com/letsdothisagainx/Madeira/actions/runs/50675359545) · [UDP](https://github.com/letsdothisagainx/Madeira/actions/runs/50674841757) · [Windows and Darwin references](https://github.com/letsdothisagainx/Madeira/actions/runs/50674853543)
+          [Official browser profiles and cache](https://github.com/letsdothisagainx/Madeira/actions/runs/50932408489) · [Build and matching native symbols](https://github.com/letsdothisagainx/Madeira/actions/runs/50934306720) · [Independent package inspection](https://github.com/letsdothisagainx/Madeira/actions/runs/50934306720/job/157264502130) · [Regressions and iPhone SDK](https://github.com/letsdothisagainx/Madeira/actions/runs/50932210182) · [Darwin pressure](https://github.com/letsdothisagainx/Madeira/actions/runs/50932361594) · [Real Metal](https://github.com/letsdothisagainx/Madeira/actions/runs/50932390710) · [UDP](https://github.com/letsdothisagainx/Madeira/actions/runs/50932425663) · [Windows and Darwin references](https://github.com/letsdothisagainx/Madeira/actions/runs/50932442406)
 
-          The `fex-wow-return-package.json` asset records the packaged translator’s hash, compiled functions and matching source. The private memory, graphics, browser and networking checks accompany it.
+          The `dxmt-fifo-package.json` asset ties the updated queue implementation to the source, native build and three packaged D3D11 modules. The release also includes the Steam browser, translator, memory and networking checks.
 
-          The latest phone run stopped in Steam before CS2 launched. The browser response, actual game startup and sustained gameplay still need verification on the phone.
+          The previous iPhone run reached Mirage and later recorded texture refusals and a renderer fault. The logs do not establish which resource triggered the fault. Memory headroom, correct textures, responsive input and sustained play still need verification on the phone.
 
           NOTES
           python3 - <<'PY_NOTES'
@@ -1365,7 +1382,7 @@ jobs:
           p.write_text(p.read_text().replace('__BUILT_IPA_SHA256__', os.environ['SOURCE_IPA_SHA256']).replace('__PUBLICATION_REVISION__', os.environ['GITHUB_SHA']))
           PY_NOTES
           if gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            gh release edit "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --title 'Madeira a8657bad - Steam browser callback returns' --notes-file "$RUNNER_TEMP/ipa-release-notes.txt"
+            gh release edit "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --title 'Madeira a973c438 - Smaller dynamic buffer queues' --notes-file "$RUNNER_TEMP/ipa-release-notes.txt"
           else
             python3 - <<'PY_RELEASE_REF'
           import json,os,subprocess
@@ -1379,9 +1396,9 @@ jobs:
           else:tag=matches[0]
           assert tag['object']['type']=='commit' and tag['object']['sha']==publication
           PY_RELEASE_REF
-          gh release create "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --title 'Madeira a8657bad - Steam browser callback returns' --notes-file "$RUNNER_TEMP/ipa-release-notes.txt" --draft --prerelease
+          gh release create "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --title 'Madeira a973c438 - Smaller dynamic buffer queues' --notes-file "$RUNNER_TEMP/ipa-release-notes.txt" --draft --prerelease
           fi
-          gh release upload "$RELEASE_TAG" release-output/Madeira.ipa release-output/SHA256SUMS release-output/steam-browser-package.json release-output/recovery-package.json release-output/run-evidence-package.json release-output/native-symbols.json release-output/dxmt-cache-credit-package.json release-output/upload-batch-package.json release-output/retained-union-package.json release-output/reservation-distribution-package.json release-output/interior-backing-package.json release-output/adaptive-private-package.json release-output/private-commit-package.json release-output/private-pager-results.json release-output/late-reservation-results.json release-output/fex-callret-package.json release-output/fex-lookup-package.json release-output/fex-wow-return-package.json release-output/udp-destination-package.json release-output/small-buffer-package.json release-output/small-buffer-metal-results.json --repo "$GITHUB_REPOSITORY" release-output/inferno-pager-results.json release-output/dust-pager-results.json release-output/mirage-pager-results.json --clobber
+          gh release upload "$RELEASE_TAG" release-output/Madeira.ipa release-output/SHA256SUMS release-output/steam-browser-package.json release-output/recovery-package.json release-output/run-evidence-package.json release-output/native-symbols.json release-output/dxmt-cache-credit-package.json release-output/upload-batch-package.json release-output/dxmt-fifo-package.json release-output/retained-union-package.json release-output/reservation-distribution-package.json release-output/interior-backing-package.json release-output/adaptive-private-package.json release-output/private-commit-package.json release-output/private-pager-results.json release-output/late-reservation-results.json release-output/fex-callret-package.json release-output/fex-lookup-package.json release-output/fex-wow-return-package.json release-output/udp-destination-package.json release-output/small-buffer-package.json release-output/small-buffer-metal-results.json --repo "$GITHUB_REPOSITORY" release-output/inferno-pager-results.json release-output/dust-pager-results.json release-output/mirage-pager-results.json --clobber
           gh release edit "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --draft=false --prerelease --latest=false
       - name: Verify the public download without authentication
         run: |
