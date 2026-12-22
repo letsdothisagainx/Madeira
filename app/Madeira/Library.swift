@@ -99,6 +99,7 @@ final class LibraryController: ObservableObject, @unchecked Sendable {
     private var enabled = false
     private var owns = false
     private var last: UInt16 = 0
+    private var menuChord = false
     private var announced = false
     private let allowed = MadeiraConfig.flag("MADEIRA_FRONTEND_CONTROLLER")
     var ownsInput: Bool { lock.lock(); defer { lock.unlock() }; return enabled && owns }
@@ -107,9 +108,10 @@ final class LibraryController: ObservableObject, @unchecked Sendable {
         winios_input_context(2,blocks ? 1 : 0)
     }
     /// One sample of player 1's pad, in XInput button bits and stick units.
-    func sample(buttons raw: UInt16, lx: Int16, ly: Int16) {
+    @discardableResult
+    func sample(buttons raw: UInt16, lx: Int16, ly: Int16) -> UInt16 {
         lock.lock()
-        guard enabled else { lock.unlock(); return }
+        guard enabled else { lock.unlock(); return raw }
         var buttons = raw
         if owns {
             if lx < -16000 { buttons |= 4 }; if lx > 16000 { buttons |= 8 }
@@ -117,6 +119,10 @@ final class LibraryController: ObservableObject, @unchecked Sendable {
         }
         let pressed = buttons & ~last; last = buttons
         let own = owns, announce = !announced; announced = true
+        // Do not send Escape/Tab to the game while the session menu opens.
+        if raw & 0x30 == 0 { menuChord = false }
+        if !own && raw & 0x30 == 0x30 { menuChord = true }
+        let gameButtons = menuChord ? raw & ~0x30 : raw
         lock.unlock()
         if announce { DispatchQueue.main.async { self.connected = true; fputs("[frontend-controller] navigation active\n", stderr) } }
         var command: String?
@@ -128,6 +134,7 @@ final class LibraryController: ObservableObject, @unchecked Sendable {
             }
         }
         if let command { DispatchQueue.main.async { self.commands.send(command) } }
+        return gameButtons
     }
 }
 
@@ -612,8 +619,8 @@ struct LibraryEntry: Codable, Identifiable {
     /// which Steam-style launchers need) before the program, from a generated
     /// C:\madeira-games\<id>.bat (servicesScript).
     var startServices: Bool?
-    /// How a physical controller reaches this game: nil, the game's own support
-    /// (XInput, as before); "dinput", XInput and a DirectInput joystick of the same
+    /// nil follows the game's default, "native" explicitly opts into XInput,
+    /// "dinput" uses XInput and a DirectInput joystick of the same
     /// pad (for games older than XInput; a game reading both APIs sees two
     /// controllers); "keys", keyboard and mouse (PadKeyboardMouse: the pad
     /// presses keys and moves the mouse, the game sees no controller). For games
@@ -1138,7 +1145,9 @@ final class LibraryModel: ObservableObject {
     @Published var performance = false
     @Published var liveLogs = false
     @Published var fpsMode = 1
-    /// The session's controller mode (LibraryEntry.controllerMode): "keys" or nil.
+    /// Save only the user's choice. An automatic session must stay automatic.
+    private(set) var cs2ControllerDefault = false
+    var padProfile: PadProfile { PadProfile.resolve(mode: controllerMode, cs2: cs2ControllerDefault) }
     @Published var controllerMode: String? {
         didSet { if oldValue != controllerMode { applyControllerMode() } }
     }
@@ -1739,6 +1748,8 @@ final class LibraryModel: ObservableObject {
         controls.sizeScale = min(max(entry.controlSize ?? 1, 0.5), 2)
         controllerBinds = GamepadInput.keyboardMouseAvailable ? (entry.controllerBinds ?? [:]) : [:]
         padMouseVertical = GamepadInput.keyboardMouseAvailable ? (entry.padMouseVertical ?? 1) : 1
+        cs2ControllerDefault = PadProfile.targetsCS2(nativeSteamAppID: nativeSteamAppID,
+                                                      entryAppID: entry.steamAppID, dockID: dock?.id)
         controllerMode = GamepadInput.keyboardMouseAvailable ? entry.controllerMode : nil
         applyControllerMode()
         MetalHostView.shared.isHidden = false
@@ -1887,18 +1898,22 @@ final class LibraryModel: ObservableObject {
     /// controls change (TouchControlsModel.controls, observed below).
     func applyControllerMode() {
         guard GamepadInput.keyboardMouseAvailable else { return }
-        if current != nil, controllerMode == "keys" {
-            GamepadInput.shared.setKeyboardMouse(PadBindings.build(controls: TouchControlsModel.shared.controls, binds: controllerBinds, mouseVertical: padMouseVertical))
+        if current != nil, padProfile != .native {
+            updatePadBindings(TouchControlsModel.shared.controls)
             if controlsSink == nil {
-                controlsSink = TouchControlsModel.shared.$controls.sink { [weak self] controls in
-                    guard let self, self.controllerMode == "keys", self.current != nil else { return }
-                    GamepadInput.shared.setKeyboardMouse(PadBindings.build(controls: controls, binds: self.controllerBinds, mouseVertical: self.padMouseVertical))
+                controlsSink = TouchControlsModel.shared.$controls.dropFirst().sink { [weak self] controls in
+                    guard let self, self.current != nil, self.padProfile != .native else { return }
+                    self.updatePadBindings(controls)
                 }
             }
         } else {
             controlsSink = nil
             GamepadInput.shared.setKeyboardMouse(nil)
         }
+    }
+    private func updatePadBindings(_ controls: [TouchControl]) {
+        GamepadInput.shared.setKeyboardMouse(PadBindings.build(controls: controls, binds: controllerBinds,
+                                                              mouseVertical: padMouseVertical, profile: padProfile))
     }
     private var controlsSink: AnyCancellable?
 
@@ -1957,7 +1972,9 @@ final class LibraryModel: ObservableObject {
         if steamLaunch != nil {winios_window_census_enable(0)}
         steamLaunch=nil;steamViewRevealed=false;steamRevealResult=nil
         saveCurrentProfile()
+        cs2ControllerDefault = false
         controllerMode = nil
+        applyControllerMode()
         controllerBinds = [:]
         padMouseVertical = 1
         let controls = TouchControlsModel.shared
@@ -4000,7 +4017,9 @@ struct LibraryDetail: View {
         case .display:
             let size = entry.effectiveResolution + (entry.inheritResolution == true ? " · app default" : "")
             return entry.metalFXUpscale.map { "\(size) · MetalFX \($0 == 2 ? "2" : "1.5")×" } ?? size
-        case .controls: return entry.controllerMode == "keys" ? "Keyboard and mouse" : entry.controllerMode == "dinput" ? "XInput and DirectInput" : nil
+        case .controls:
+            if entry.steamAppID == 730 && entry.controllerMode == nil { return "CS2 controls" }
+            return entry.controllerMode == "keys" ? "Keyboard and mouse" : entry.controllerMode == "dinput" ? "XInput and DirectInput" : nil
         case .launch: return entry.usesLaunchOptions ? (entry.runsInDesktop ? "Wine desktop" : "Directly") : nil
         case .steam: return entry.startsSteamGameDirectly ? "The game" : (entry.steamStart == NativeSteamPlay.mode ? "Steam client" : "Madeira Dock")
         case .advanced: return Self.configSummary(bcd.configText)   // madeira-bcd: the game's own config file
@@ -4079,14 +4098,15 @@ struct LibraryDetail: View {
     @ViewBuilder private var controlsPage: some View {
         Section("On screen") {
             if GamepadInput.keyboardMouseAvailable {
-                ControllerModeChoice(mode: $entry.controllerMode)
+                let profile = PadProfile.resolve(mode: entry.controllerMode, cs2: entry.steamAppID == 730)
+                ControllerModeChoice(mode: $entry.controllerMode, cs2: entry.steamAppID == 730)
                 if entry.controllerMode == "dinput" {
                     Text("For older games that read the pad through DirectInput.").font(.caption).foregroundStyle(.secondary)
                 }
-                if entry.controllerMode == "keys" {
+                if profile != .native {
                     Text("The pad acts as keyboard and mouse. Change keys in Controller binds.").font(.caption).foregroundStyle(.secondary)
                     NavigationLink("Controller binds") {
-                        Form { ControllerBindsPage(binds: $entry.controllerBinds, mouseVertical: $entry.padMouseVertical) }
+                        Form { ControllerBindsPage(binds: $entry.controllerBinds, mouseVertical: $entry.padMouseVertical, profile: profile) }
                             .navigationTitle("Controller binds")
                             .toolbar {
                                 Button("Reset") { entry.controllerBinds = nil; entry.padMouseVertical = nil }
@@ -4513,6 +4533,7 @@ struct ControllerBindsPage: View {
     /// The active layout's own bindings, so an unchanged row shows what really
     /// happens in this session; Game details passes none.
     var controls: [TouchControl] = []
+    var profile: PadProfile = .keys
 
     private static let groups: [(String, [String])] = [
         ("Sticks", ["LS", "RS"]),
@@ -4543,7 +4564,9 @@ struct ControllerBindsPage: View {
         Section {
             Button("Reset all to defaults", role: .destructive) { reset() }
                 .disabled(!changed)
-            Text("Defaults: left stick WASD, right stick mouse, RT and LT click, D-pad arrows, A Space, B Ctrl, X E, Y R, LB Q, RB F, L3 Shift, R3 C, Start Esc, Select Tab. A touch control's own controller binding (control editor) applies when a row is at its default.")
+            Text(profile == .cs2
+                 ? "Use the right stick and RT to select a team. Move with the left stick. RT fires and LT uses secondary fire. A jumps, B crouches, X reloads, Y swaps weapons, LB interacts and RB selects grenades. D-pad up buys, left selects primary, right selects pistol and down selects knife. L3 walks, R3 inspects, Menu pauses and View shows the scoreboard. Custom bindings take priority."
+                 : "Defaults: left stick WASD, right stick mouse, RT and LT click, D-pad arrows, A Space, B Ctrl, X E, Y R, LB Q, RB F, L3 Shift, R3 C, Start Esc, Select Tab. A touch control's own controller binding (control editor) applies when a row is at its default.")
                 .font(.caption).foregroundStyle(.secondary)
         }
     }
@@ -4554,7 +4577,7 @@ struct ControllerBindsPage: View {
 
     /// What the input does in this session: the table's entry, else the layout's, else the template's.
     private func effective(_ name: String) -> ControlAction {
-        let fromLayout = PadBindings.build(controls: controls)
+        let fromLayout = PadBindings.build(controls: controls, profile: profile)
         return binds?[name] ?? (name == "LS" ? fromLayout.leftStick : name == "RS" ? fromLayout.rightStick : fromLayout.buttons[name] ?? .none)
     }
 
@@ -4715,10 +4738,16 @@ struct DockOfflineMark: View {
 /// Game details and the Session menu: how a physical controller reaches the game.
 struct ControllerModeChoice: View {
     @Binding var mode: String?
+    var cs2: Bool
     var body: some View {
         LabeledContent("Controller") {
             Picker("Controller", selection: Binding(get: { mode ?? "" }, set: { mode = $0.isEmpty ? nil : $0 })) {
-                Text("Game's own support").tag("")
+                if cs2 {
+                    Text("CS2 controls").tag("")
+                    Text("Game's own support").tag("native")
+                } else {
+                    Text("Game's own support").tag("")
+                }
                 Text("XInput and DirectInput").tag("dinput")
                 Text("Keyboard and mouse").tag("keys")
             }.pickerStyle(.menu).labelsHidden()
@@ -5603,7 +5632,7 @@ struct LibraryHUD: View {
                                                    set: { model.controllerBinds = $0 ?? [:]; model.saveCurrentProfile() }),
                                     mouseVertical: Binding(get: { model.padMouseVertical == 1 ? nil : model.padMouseVertical },
                                                            set: { model.padMouseVertical = $0 ?? 1; model.saveCurrentProfile() }),
-                                    controls: controls.controls)
+                                    controls: controls.controls, profile: model.padProfile)
             }.scrollContentBackground(.hidden)
         }
     }
@@ -5627,8 +5656,8 @@ struct LibraryHUD: View {
                 LabeledContent("Size") { Slider(value: $controls.sizeScale, in: 0.5...2) }
                 Button("Edit controls", systemImage: "slider.horizontal.3") { controls.visible = true; controls.editing = true; model.menu = false }
                 if GamepadInput.keyboardMouseAvailable {
-                    ControllerModeChoice(mode: Binding(get: { model.controllerMode }, set: { model.controllerMode = $0; model.saveCurrentProfile() }))
-                    if model.controllerMode == "keys" {
+                    ControllerModeChoice(mode: Binding(get: { model.controllerMode }, set: { model.controllerMode = $0; model.saveCurrentProfile() }), cs2: model.cs2ControllerDefault)
+                    if model.padProfile != .native {
                         Button("Controller binds", systemImage: "gamecontroller") { bindsPage = true }
                     } else if model.controllerMode == "dinput" {
                         // ml1240: the DirectInput device exists only from the launch on.

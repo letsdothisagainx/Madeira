@@ -1030,6 +1030,117 @@ def constrained_credit_checks(directory,header,source):
     print('CANDIDATE:\n'+after.stdout.strip())
 
 
+SMALL_HOT_MAIN = r'''
+int main() {
+  using namespace dxmt;
+  constexpr uint64_t MiB=uint64_t{1}<<20, cap=4*MiB;
+  auto &registry=dynamicRegistryState();
+  auto exercise=[&](bool reverse, unsigned nsmall, uint64_t domain) {
+    // Match the observed mix of small and medium buffers, not an inferred
+    // per-owner trace. 64 existing 64 KiB leases fill a 4 MiB budget. Rotate
+    // half each epoch alongside a wave of 192 (or 320) hot small owners.
+    constexpr unsigned medium=64;
+    std::vector<std::unique_ptr<Buffer>> buffers(medium+nsmall);
+    std::vector<Rc<DynamicBuffer>> owners(medium+nsmall);
+    for(unsigned k=0;k<owners.size();k++) {
+      const unsigned i=reverse?owners.size()-1-k:k;
+      buffers[i]=std::make_unique<Buffer>(i<medium?65536:4096);
+      buffers[i]->current()->data[0]=uint8_t(i+1);
+      owners[i]=new DynamicBuffer(buffers[i].get(),{},domain);
+    }
+    g_pressure.valid=true;
+    g_pressure.available=420*MiB;
+    g_pressure.reserve=768*MiB;
+    g_pressure.limit=6ull<<30;
+    g_pressure.footprint=g_pressure.limit-g_pressure.available;
+    uint64_t seq=0;
+    auto rename=[&](unsigned i) {
+      bool fresh=false;
+      auto allocation=owners[i]->allocate(seq,&fresh);
+      if(!fresh) require(allocation->data[0]==uint8_t(i+1),"wrong owner or data on reuse");
+      allocation->data[0]=uint8_t(i+1);
+      owners[i]->updateImmediateName(seq+1,std::move(allocation),0,false);
+      auto old=buffers[i]->rename(owners[i]->immediateName());
+      return fresh;
+    };
+    auto finish=[&]() {
+      ++g_pressure.sampled_ns;
+      DynamicBuffer::TrimCompletedForQueue(domain,++seq,false);
+      require(registry.pressure_decision.warm_cache_budget==cap,"wrong constrained budget");
+      uint64_t credit=0, small=0, cached=0;
+      for(unsigned i=0;i<owners.size();i++) {
+        require(buffers[i]->current()->data[0]==uint8_t(i+1),"current backing changed");
+        credit+=owners[i]->cache_credit_bytes_;
+        if(i>=medium) small+=owners[i]->cache_credit_bytes_;
+        for(const auto &entry:owners[i]->fifo) {
+          require(entry.will_free_at<=seq,"counted pending as completed");
+          cached+=entry.allocation->census_bytes_;
+        }
+      }
+      require(cached<=cap && credit==registry.warm_cache_credit && credit<=cap,"exceeded warm allowance");
+#ifndef PRIORITY_BASELINE
+      require(registry.small_credit==small,"small owner accounting unbalanced");
+#endif
+    };
+    ++g_pressure.sampled_ns;
+    for(unsigned frame=0;frame<4;frame++) {
+      for(unsigned i=0;i<medium;i++)rename(i);
+      finish();
+    }
+    require(registry.warm_cache_credit==cap,"absent small demand stranded credit");
+    const uint64_t alloc0=backing.allocated, regrets0=g_trim_regret;
+    uint64_t small_misses=0,medium_misses=0;
+    for(unsigned frame=0;frame<48;frame++) {
+      for(unsigned i=frame%2;i<medium;i+=2)medium_misses+=rename(i);
+      for(unsigned i=medium;i<owners.size();i++)small_misses+=rename(i);
+      finish();
+    }
+    const uint64_t allocations=backing.allocated-alloc0, regrets=g_trim_regret-regrets0;
+    std::cout<<"order="<<(reverse?"reverse":"forward")<<" small="<<nsmall
+             <<" allocations="<<allocations<<" small-misses="<<small_misses
+             <<" medium-misses="<<medium_misses<<" regret="<<regrets
+             <<" warm-credit="<<registry.warm_cache_credit<<'\n';
+    require(allocations==small_misses+medium_misses,"inconsistent allocation totals");
+#ifdef PRIORITY_BASELINE
+    require(small_misses==48*nsmall && !medium_misses,"frozen producer no longer reproduces starvation");
+#else
+    require(allocations<24*nsmall && regrets<24*nsmall,"small hot owners still churn");
+    require(medium_misses<=16*24,"medium displacement exceeded a quarter of the budget");
+    require(registry.small_credit==std::min<uint64_t>(nsmall*4096,cap/4),"wrong small share");
+#endif
+    owners.resize(medium);
+    require(!registry.small_credit,"destroyed small owners stranded credit");
+    for(unsigned frame=0;frame<12;frame++) {
+      for(unsigned i=0;i<medium;i++)rename(i);
+      finish();
+    }
+    require(registry.warm_cache_credit==cap,"expired demand still suppresses medium reuse");
+    DynamicBuffer::TrimCompletedForQueue(domain,seq,true);
+    require(!registry.warm_cache_credit && !registry.small_credit,"explicit drain retained credit");
+  };
+  for(bool reverse:{false,true}) for(unsigned nsmall:{192u,320u}) {
+    exercise(reverse,nsmall,0xa000+nsmall+unsigned(reverse));
+    require(!backing.bytes && backing.destroyed==backing.allocated && !registry.warm_cache_credit,
+            "mixed hot owner teardown unbalanced");
+  }
+}
+'''
+
+
+def small_hot_checks(directory,header,source):
+    signature='void\nDynamicBuffer::updateLeaseLocked('
+    fixture=ROOT/'tests/host/fixtures/dxmt-small-hot-e8d1c993.cpp'
+    old=function_body(fixture.read_text(),signature)+'\n'
+    assert hashlib.sha256(old.encode()).hexdigest()=='7667f42f9723702d047c822d830b4a3c54d0874bb6a1e1fe5fc3c30fb26a41bd'
+    baseline=source.replace(function_body(source,signature),old.rstrip(),1)
+    for label,implementation,prefix in [('e8d1c993',baseline,'#define PRIORITY_BASELINE\n'),
+                                       ('candidate',source,'')]:
+        result=compile_and_run(directory,'small-hot-'+label,header,implementation,
+                               prefix+SMALL_HOT_MAIN,real_snapshot=True)
+        print('SMALL HOT '+label+':\n'+result.stdout.strip())
+        assert result.returncode==0,result.stderr
+
+
 def function_body(source, signature):
     start=source.index(signature)
     opening=source.index("{",start)
@@ -1498,6 +1609,7 @@ def main():
     with tempfile.TemporaryDirectory(prefix="dxmt-dynamic-memory-") as directory:
         directory = Path(directory)
         constrained_credit_checks(directory,new_h,new_c)
+        small_hot_checks(directory,new_h,new_c)
         if options.constrained_credit_only: return
         if sys.platform=="linux" and not options.normal_only:
             # Dedicated ELF sections isolate the real owner/credit storage from

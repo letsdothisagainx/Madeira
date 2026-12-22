@@ -116,7 +116,11 @@ jobs:
           python3 tests/host/check-cs2-texture-child-environment.py
           python3 tests/host/check-dxmt-credit-fence-snapshot.py
           python3 tests/host/check-input-queue.py
-          python3 tests/host/check-controller-delivery.py
+          python3 tests/host/check-controller-delivery.py ${{ runner.os == 'macOS' && '--require-swift' || '' }}
+          if [ "$RUNNER_OS" = macOS ]; then
+            python3 tests/host/check-frontend.py
+            python3 tests/host/check-control-presets.py
+          fi
           python3 tests/host/check-ci-component-keys.py
       - name: Select process-local CS2 features and emit actual ARM64 TSO instructions
         run: python3 tests/host/check-cs2-tso-profile.py

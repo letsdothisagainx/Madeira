@@ -1696,7 +1696,11 @@ final class HardwareInput: ObservableObject {
 
     private func renderCursor() {
         guard directCursorLive else { return }
-        let visible = mouseInUse && mouseFocused && cursorState.shown != 0
+        // A tap on Madeira's session menu can leave mouse hit-testing outside
+        // the game. Controller-only navigation follows game focus after return.
+        let stickFocus = baseFocused && !mouseConnected && GamepadInput.shared.keyboardMouseOn
+            && PadStickMouse.shared.controllerConnected
+        let visible = mouseInUse && (mouseFocused || stickFocus) && cursorState.shown != 0
         let pos = lastAbsolute ?? (x: cursorState.x, y: cursorState.y)
         DirectCursorOverlay.shared.render(visible: visible, x: pos.x, y: pos.y)
     }

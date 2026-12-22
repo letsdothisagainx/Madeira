@@ -1,6 +1,24 @@
 import Foundation
 import UIKit
 
+/// Resolve the session before any physical controller has to be present.
+/// Native Steam starts a launcher whose LibraryEntry has no game ID.
+enum PadProfile {
+    case native, keys, cs2
+
+    @inline(never)
+    static func targetsCS2(nativeSteamAppID: Int?, entryAppID: Int?, dockID: Int?) -> Bool {
+        (nativeSteamAppID ?? entryAppID ?? dockID) == 730
+    }
+
+    @inline(never)
+    static func resolve(mode: String?, cs2: Bool) -> PadProfile {
+        if mode == "keys" { return .keys }
+        if mode == nil && cs2 { return .cs2 }
+        return .native
+    }
+}
+
 /// A physical controller as keyboard and mouse, for games without controller
 /// support (or with it switched off).
 ///
@@ -23,8 +41,8 @@ import UIKit
 ///   buttons, the D-pad as the arrow keys, Start as Escape, Select as Tab.
 ///
 /// The mode is a per-game choice (LibraryEntry.controllerMode, Game details and
-/// the Session menu), off by default: a game with native controller support
-/// keeps XInput, as before. MADEIRA_PAD_KBM=0 removes the choice.
+/// the Session menu). Steam app 730 defaults to the CS2 layout. Other games
+/// keep XInput. MADEIRA_PAD_KBM=0 disables translation entirely.
 struct PadBindings: Equatable {
     static let buttonNames = ["A", "B", "X", "Y", "LB", "RB", "LT", "RT", "L3", "R3",
                               "Menu", "View", "D↑", "D↓", "D←", "D→"]
@@ -41,6 +59,7 @@ struct PadBindings: Equatable {
     /// (1 = the same). Games scale pitch and yaw differently from a mouse, and a
     /// stick cannot be compensated by hand the way a wrist does.
     var mouseVertical: Double = 1.0
+    var cs2Aim = false
 
     /// The built-in template: the keyboard-and-mouse layout most PC games use.
     static let template = PadBindings(
@@ -60,13 +79,32 @@ struct PadBindings: Equatable {
         leftStick: .joystickWASD,
         rightStick: .none)                    // .none on the right stick means: the mouse
 
+    /// Use the standard PC actions. Both the menu cursor and in-game aim use
+    /// Wine's relative mouse path. RT also clicks team and buy-menu items.
+    @inline(never)
+    static func cs2Template() -> PadBindings {
+        var b = template
+        b.buttons["X"] = .key(0x52)   // reload
+        b.buttons["Y"] = .key(0x51)   // last weapon
+        b.buttons["LB"] = .key(0x45)  // use
+        b.buttons["RB"] = .key(0x34)  // grenades
+        b.buttons["R3"] = .key(0x46)  // inspect
+        b.buttons["D↑"] = .key(0x42)  // buy
+        b.buttons["D←"] = .key(0x31)  // primary
+        b.buttons["D→"] = .key(0x32)  // pistol
+        b.buttons["D↓"] = .key(0x33)  // knife
+        b.cs2Aim = true
+        return b
+    }
+
     /// The template with the layout's own bindings on top, then the game's binds
     /// table on top of that. A binding replaces the template's entry for that
     /// input; a key stick bound to RS takes the right stick away from the mouse.
     /// In the table, `.none` on a button means "does nothing", on RS "the mouse",
     /// on LS "unused".
-    static func build(controls: [TouchControl], binds: [String: ControlAction]? = nil, mouseVertical: Double? = nil) -> PadBindings {
-        var b = template
+    static func build(controls: [TouchControl], binds: [String: ControlAction]? = nil, mouseVertical: Double? = nil,
+                      profile: PadProfile = .keys) -> PadBindings {
+        var b = profile == .cs2 ? cs2Template() : template
         if let v = mouseVertical, v.isFinite { b.mouseVertical = min(max(v, 0.25), 2.0) }
         for c in controls {
             guard let name = c.padBinding else { continue }
@@ -116,6 +154,7 @@ struct PadBindings: Equatable {
             }
         }
         var fields=["LS":action(leftStick),"RS":action(rightStick),"mouseVertical":String(mouseVertical),"source":"initialized-per-game-bindings"]
+        if cs2Aim { fields["source"] = "cs2-gamepad-v1" }
         for name in Self.buttonNames {fields[name]=action(buttons[name] ?? .none)}
         return fields
     }
@@ -184,18 +223,25 @@ final class PadKeyboardMouse {
 
         let l = Self.unit(lx, ly), r = Self.unit(rx, ry)
         let ls=Self.sector(l.x,l.y),rs=Self.sector(r.x,r.y)
-        if ls == -1 {leftNeutral=false};if rs == -1 {rightNeutral=false}
+        if ls == -1 {leftNeutral=false}
         if let keys = bindings.leftStick.stickKeys {
             leftDir = Self.applyStick(from: leftDir, to: leftNeutral ? -1 : ls, keys: keys, heldKeys: &leftKeys)
         }
         if let keys = bindings.rightStick.stickKeys {
+            if rs == -1 {rightNeutral=false}
             rightDir = Self.applyStick(from: rightDir, to: rightNeutral ? -1 : rs, keys: keys, heldKeys: &rightKeys)
-        } else if !rightNeutral {
+        } else {
             // Motion by the time since the last sample, unfloored: samples come from
             // the 4 ms timer and from every controller change, so StickVelocity.frame's
             // 1/240 s floor would make the cursor faster the more often the pad reports.
             let v = StickVelocity.deflect(r.x, r.y)
-            let k = InputSettings.shared.sensRel * StickVelocity.fullRate * min(dt, 1.0 / 15.0)
+            // The mouse deflects below the key stick threshold. A held partial
+            // deflection on reconnect must return to the actual mouse deadzone.
+            if v.x == 0 && v.y == 0 { rightNeutral = false }
+            guard !rightNeutral else { return }
+            // Keep fine motion near centre and accelerate turns towards the rim.
+            let gain = bindings.cs2Aim ? 1 + 3 * (v.x * v.x + v.y * v.y) : 1
+            let k = InputSettings.shared.sensRel * StickVelocity.fullRate * gain * min(dt, 1.0 / 15.0)
             let f = (dx: v.x * k, dy: -v.y * k)
             if f.dx != 0 || f.dy != 0 {
                 let d = carry.add(f.dx, f.dy * bindings.mouseVertical, gain: 1)
@@ -216,6 +262,10 @@ final class PadKeyboardMouse {
 
     /// Whether a key or mouse button is down, or the mouse is moving.
     var holding: Bool { !pressedWith.isEmpty || !leftKeys.isEmpty || !rightKeys.isEmpty || mouseMoving }
+
+    func suspendForMenu() {
+        if !awaitingNeutral { releaseAll("library menu") }
+    }
 
     /// Release everything this driver holds: the mode went off, the app
     /// resigned active, the session ended, the library took the pad, or the

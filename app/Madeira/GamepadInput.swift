@@ -205,7 +205,8 @@ final class GamepadInput: @unchecked Sendable {
         keyboardMouseOn = bindings != nil
         queue.async { [self] in
             let was = keyboardMouse != nil
-            if keyboardMouse != nil && bindings == nil { PadKeyboardMouse.shared.releaseAll("mode off") }
+            guard keyboardMouse != bindings else { return }
+            if was { PadKeyboardMouse.shared.releaseAll("controller bindings changed") }
             keyboardMouse = bindings
             if let bindings {
                 RunEvidenceRecorder.inputBindings(bindings.evidence)
@@ -297,6 +298,12 @@ final class GamepadInput: @unchecked Sendable {
                 winios_gamepad_set_vibration(Int32(i), 0, 0)
                 clearBattery(i)
                 fputs("[xinput] ml1920 slot=\(i) disconnected\n", stderr)
+            }
+            // A replacement can take slot zero in this same enumeration.
+            // Release the old player's keys even if no nil sample will occur.
+            if slot0Freed {
+                if keyboardMouse != nil { PadKeyboardMouse.shared.releaseAll("player one left") }
+                LibraryController.shared.sample(buttons: 0, lx: 0, ly: 0)
             }
             for (controller, profile) in live {
                 guard !controllers.contains(where: { $0 === controller }),
@@ -441,7 +448,7 @@ final class GamepadInput: @unchecked Sendable {
                 // sees a connected pad at rest.
                 if i == 0 {
                     let library = LibraryController.shared
-                    library.sample(buttons: state.buttons, lx: state.lx, ly: state.ly)
+                    let gameButtons = library.sample(buttons: state.buttons, lx: state.lx, ly: state.ly)
                     let rawLive = state.buttons != 0 || state.left_trigger != 0 || state.right_trigger != 0 || abs(Int(state.lx))>7849 || abs(Int(state.ly))>7849 || abs(Int(state.rx))>8689 || abs(Int(state.ry))>8689
                     let flags: UInt64 = (Self.enabled ? 1 : 0) | (keyboardMouse != nil ? 2 : 0) | 4 | (active ? 8 : 0) | (library.ownsInput ? 16 : 0) | (winios_input_accepting() != 0 ? 32 : 0) | (rawLive ? 64 : 0)
                     winios_input_source(2,flags)
@@ -449,25 +456,27 @@ final class GamepadInput: @unchecked Sendable {
                         state = winios_gamepad()
                         state.connected = 1
                         hidLive = nil
-                        if keyboardMouse != nil { PadKeyboardMouse.shared.releaseAll("library menu") }
+                        if keyboardMouse != nil { PadKeyboardMouse.shared.suspendForMenu() }
                     } else if let kbm = keyboardMouse {
                         // Keyboard-and-mouse mode: the pad becomes keys and mouse
                         // motion; XInput sees no physical player 1 (touch may still
                         // connect it below). The HID controller, when on, likewise
                         // stays but gets none of the physical pad's input.
-                        PadKeyboardMouse.shared.feed(buttons: state.buttons, lt: state.left_trigger, rt: state.right_trigger,
+                        PadKeyboardMouse.shared.feed(buttons: gameButtons, lt: state.left_trigger, rt: state.right_trigger,
                                                      lx: state.lx, ly: state.ly, rx: state.rx, ry: state.ry,
                                                      bindings: kbm, focused: winios_input_accepting() != 0)
                         hidLive = nil
-                        guard touchConnected else {
-                            winios_gamepad_set_state(Int32(i), nil)
-                            if hid { winios_hidpad_set_state(nil) }
-                            continue
-                        }
                         state = winios_gamepad()
                         state.connected = 1
                     }
                 }
+            }
+            // Keep the translated pad out of XInput even while the library
+            // owns focus or the app resigns active. Touch remains independent.
+            if i == 0, keyboardMouse != nil, !touchConnected {
+                winios_gamepad_set_state(Int32(i), nil)
+                if hid { winios_hidpad_set_state(nil) }
+                continue
             }
             if active && touchConnected {
                 let physical = GamepadSample(buttons: state.buttons,

@@ -51,6 +51,35 @@ int main(void){uintptr_t o=99;unsigned long long l=99;errno=EDOM;
   print('Swift translation fixtures unavailable locally');raise SystemExit(0)
  pad=(r/'app/Madeira/PadKeyboardMouse.swift').read_text().replace('import UIKit','')
  hw=(r/'app/Madeira/HardwareInput.swift').read_text()
+ gamepad=(r/'app/Madeira/GamepadInput.swift').read_text()
+ touch=(r/'app/Madeira/TouchGamepad.swift').read_text()
+ content=(r/'app/Madeira/ContentView.swift').read_text()
+ library=(r/'app/Madeira/Library.swift').read_text()
+ # The launcher intentionally has no Steam game ID. Check that the original
+ # profile ID actually reaches the session and both initial and edited binds.
+ launch=body(content,'private func launchNativeSteam(')
+ start=body(content,'private func startLibraryEntry(')
+ begin=body(library,'func begin(_ entry: LibraryEntry')
+ assert 'launch.steamAppID = nil' in launch and 'preferences: entry, nativeSteamClient: true' in launch
+ assert 'let effectiveProfile = preferences ?? entry' in start
+ assert 'nativeSteamAppID:nativeSteamClient ? effectiveProfile.steamAppID : nil' in start
+ assert 'cs2ControllerDefault = PadProfile.targetsCS2(nativeSteamAppID: nativeSteamAppID,' in begin
+ assert begin.index('cs2ControllerDefault =') < begin.index('applyControllerMode()')
+ assert 'PadProfile.resolve(mode: controllerMode, cs2: cs2ControllerDefault)' in library
+ apply=body(library,'func applyControllerMode()')
+ assert 'padProfile != .native' in apply and 'updatePadBindings(TouchControlsModel.shared.controls)' in apply
+ assert 'self.updatePadBindings(controls)' in apply and 'profile: padProfile' in body(library,'private func updatePadBindings(')
+ assert 'entry.controllerMode = controllerMode' in body(library,'func saveCurrentProfile()')
+ assert '.GCControllerDidConnect' in gamepad and 'refreshControllers(reason:"controller-notification")' in gamepad
+ # Inject actual serial producer methods into synchronous GameController and
+ # native-sink adapters. No device, timing or game-consumption claim.
+ fixture=(r/'tests/host/fixtures/cs2-controller.swift').read_text()
+ producer='\n'.join(body(gamepad,s) for s in [
+  'func setKeyboardMouse(', 'private func refreshControllers(', 'private func setActive(',
+  'static func axis(', 'static func trigger(', 'private func sample()'])
+ fixture=fixture.replace('// PRODUCTION_SAMPLER',producer).replace('// PRODUCTION_CURSOR',body(hw,'private func renderCursor()'))
+ fixture+='\n'+body(touch,'struct GamepadSample:')+'\n'+body(touch,'struct TouchGamepadState {')
+ (t/'CS2.swift').write_text(fixture)
  helpers='\n'.join(body(hw,s) for s in ['struct MotionCarry {','enum StickVelocity {'])
  baseline=(r/'tests/fixtures/pad-kbm-482ac26f.swift').read_bytes()
  assert hashlib.sha256(baseline).hexdigest()=='ca04bb0d6500da38a2e1b9169f26814cd07c471d87784bfc15b491581f2cf883'
@@ -95,7 +124,8 @@ class CS2VACMarkers{enum Kind{case controller};static let shared=CS2VACMarkers()
  let configured=PadBindings.build(controls:[],binds:["A":.key(0x46)],mouseVertical:1.25);assert(configured.evidence["A"]=="vk:46"&&configured.evidence["mouseVertical"]=="1.25")
  assert(motions.allSatisfy{abs($0.0)<=24&&abs($0.1)<=24})
  print("actual pad translator: all-output focus gate, neutral return, release through original custom binding, epoch resync, disconnect/app/library lifecycle, bounded motion PASS")
+ checkCS2Controller()
 }}
 ''')
- subprocess.run([swift,'-swift-version','5',str(t/'Pad.swift'),str(t/'Stubs.swift'),str(t/'Check.swift'),'-o',str(t/'check')],check=True)
+ subprocess.run([swift,'-swift-version','5',str(t/'Pad.swift'),str(t/'Stubs.swift'),str(t/'CS2.swift'),str(t/'Check.swift'),'-o',str(t/'check')],check=True)
  subprocess.run([str(t/'check')],check=True,timeout=10)

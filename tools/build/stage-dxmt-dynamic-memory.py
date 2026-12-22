@@ -100,6 +100,8 @@ struct DynamicRegistryState {
   DynamicBuffer *head = nullptr;
   SweepCursor *sweeps = nullptr;
   uint64_t warm_cache_credit = 0;
+  // Subset of warm_cache_credit, never an additional allocation allowance.
+  uint64_t small_credit = 0, small_domain = 0, small_epoch = 0, small_target = 0;
   std::array<SweepStamp, 4> completed_sweeps{};
   uint64_t sweep_victim = 0, sweep_ticket = 0;
   // Non-owning retry links are protected by this same registry mutex and
@@ -244,6 +246,34 @@ DynamicBuffer::desiredCacheBytesLocked() const {
   return std::min(names, resource_cap / cost) * cost;
 }
 
+uint64_t
+DynamicBuffer::smallHotCreditLocked(uint64_t coherent_seq_id, uint64_t budget, uint64_t cost,
+                                    uint64_t desired, uint64_t capacity) {
+  // Under sustained pressure, a set of older medium names can own the entire
+  // budget indefinitely. A hot small FIFO that actually misses credit asks
+  // for room on the next ordinary pass. Protect only demonstrated demand,
+  // capped at a quarter of the same budget. Do not walk or evict other owners.
+  auto &registry = dynamicRegistryState();
+  const bool same = registry.small_domain == queue_domain_;
+  if (same && coherent_seq_id < registry.small_epoch) return capacity;
+  const bool recent = same && coherent_seq_id - registry.small_epoch <= 8;
+  if (cost <= 4096) {
+    if (desired > capacity) {
+      const uint64_t own = small_credit_owner_ ? cache_credit_bytes_ : 0;
+      const uint64_t target = std::min(budget / 4, registry.small_credit - own + desired);
+      registry.small_target = recent ? std::max(registry.small_target, target) : target;
+      registry.small_domain = queue_domain_;
+      registry.small_epoch = coherent_seq_id;
+    }
+  } else if (recent && cost <= budget / 4 && registry.small_target > registry.small_credit) {
+    // Only medium owners in this queue yield. Never evict a multi-MiB name
+    // for a few KiB. Free space and existing small grants count first.
+    const uint64_t gap = registry.small_target - registry.small_credit;
+    return capacity > gap ? capacity - gap : 0;
+  }
+  return capacity;
+}
+
 void
 DynamicBuffer::updateLeaseLocked(uint64_t coherent_seq_id, uint64_t budget, bool critical, bool allow_new) {
   const bool hot = hotAtLocked(coherent_seq_id);
@@ -252,15 +282,20 @@ DynamicBuffer::updateLeaseLocked(uint64_t coherent_seq_id, uint64_t budget, bool
   uint64_t desired = hot && budget && (!critical || budget <= (uint64_t{4} << 20))
       ? desiredCacheBytesLocked() : 0;
   const uint64_t others = dynamicRegistryState().warm_cache_credit - cache_credit_bytes_;
-  const uint64_t capacity = budget > others ? budget - others : 0;
+  uint64_t capacity = budget > others ? budget - others : 0;
   const uint64_t cost = allocationCostLocked();
   // A small effective budget must cover owned FIFO backing, not absent names
   // from rounded peak demand. Bound before multiplying: no overflow or new walk.
   // Current/in-flight/GPU ownership and completion checks remain unchanged.
   if (budget <= (uint64_t{4} << 20) && cost)
     desired = std::min<uint64_t>(fifo.size(), desired / cost) * cost;
+  if (allow_new && !critical && budget == (uint64_t{4} << 20) && desired)
+    capacity = smallHotCreditLocked(coherent_seq_id, budget, cost, desired, capacity);
   const uint64_t candidate = std::min(desired, allow_new ? capacity : cache_credit_bytes_);
   const uint64_t grant = cost ? (candidate / cost) * cost : 0;
+  if (small_credit_owner_) dynamicRegistryState().small_credit -= cache_credit_bytes_;
+  small_credit_owner_ = grant && cost <= 4096;
+  if (small_credit_owner_) dynamicRegistryState().small_credit += grant;
   dynamicRegistryState().warm_cache_credit = others + grant;
   cache_credit_bytes_ = grant;
   lease_attempt_epoch_ = coherent_seq_id;
@@ -617,7 +652,7 @@ DynamicBuffer::TrimCompletedForQueue(uint64_t queue_domain, uint64_t coherent_se
     const uint64_t report = dynamicRegistryState().reports.fetch_add(1, std::memory_order_relaxed);
     if (report < 4 || (report & 63) == 0) {
       const auto after = pressure; // Already sampled after the actual releases.
-      ERR("[dynamic-memory-pressure-v1] policy=bounded-hot-v3 credit=constrained-fifo-v1 retention=early-headroom-v1 feedback=post-release-batch-v1 scan=registered-cursor-v2 storage=owner-heap-v1 texture-reclaim=retirement-epoch-v1 metadata=inline-rename-v1 incomplete=bounded-owner-retry-v1 cache-detached=", detached_bytes,
+      ERR("[dynamic-memory-pressure-v1] policy=bounded-hot-v3 credit=constrained-fifo-v1 retention=early-headroom-v1 feedback=post-release-batch-v1 scan=registered-cursor-v2 storage=owner-heap-v1 texture-reclaim=retirement-epoch-v1 metadata=inline-rename-v1 priority=small-hot-v1 incomplete=bounded-owner-retry-v1 cache-detached=", detached_bytes,
           " entries=", detached_count, " coherent=", coherent_seq_id,
           " completed-retirement-epoch=", CompletedRetirementEpoch(),
           " warm-budget=", warm_budget, " available-before=", pressure_before.available,
@@ -665,6 +700,7 @@ def stage_file(path, source):
   std::atomic<bool> has_cached_names_{false};
   std::atomic<bool> lease_pending_{false};
   bool incomplete_pending_ = false; // share the existing flag padding
+  bool small_credit_owner_ = false;
   uint64_t cache_credit_bytes_ = 0;
   uint64_t request_epoch_ = 0, lease_attempt_epoch_ = ~0ull;
   uint64_t request_gap_ = 1, reuse_age_ = 0;
@@ -678,7 +714,9 @@ def stage_file(path, source):
   void noteRequestLocked(uint64_t coherent_seq_id);
   bool hotAtLocked(uint64_t coherent_seq_id) const;
   uint64_t desiredCacheBytesLocked() const;
-  void updateLeaseLocked(uint64_t coherent_seq_id, uint64_t budget, bool critical, bool allow_new);
+  __attribute__((noinline)) uint64_t smallHotCreditLocked(uint64_t coherent_seq_id, uint64_t budget, uint64_t cost,
+                                                        uint64_t desired, uint64_t capacity);
+  __attribute__((noinline)) void updateLeaseLocked(uint64_t coherent_seq_id, uint64_t budget, bool critical, bool allow_new);
   static void EnsureWorkingSetLease(DynamicBuffer *, uint64_t coherent_seq_id, const MemoryPressureSnapshot &);
   void updateCensusLocked(uint64_t coherent_seq_id);
   void recordQueuePushLocked();
@@ -715,6 +753,7 @@ def stage_file(path, source):
       else dynamicRegistryState().head = registry_next_;
       if (registry_next_) registry_next_->registry_prev_ = registry_prev_;
       dynamicRegistryState().warm_cache_credit -= cache_credit_bytes_;
+      if (small_credit_owner_) dynamicRegistryState().small_credit -= cache_credit_bytes_;
       cache_credit_bytes_ = 0;
     }
     if (census_id_ < DYN_CENSUS_SLOTS) {
