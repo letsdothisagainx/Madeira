@@ -20,6 +20,67 @@ def replace_once(text, old, new):
     return text.replace(old, new, 1)
 
 
+# The overwhelming majority of observed renames fit in three entries.
+# Keep the existing unbounded FIFO contract for long command lists.
+RENAME_QUEUE = r'''  // Queue metadata only. Never copy a buffer or shorten its GPU lifetime.
+  // Retain the oldest entries inline, even after a burst overflows. The
+  // ordinary rename path therefore needs no separately allocated deque.
+  class RenameQueue {
+    static constexpr size_t capacity = 3;
+    QueueEntry slots_[capacity]{};
+    std::unique_ptr<std::deque<QueueEntry>> tail_;
+    size_t head_ = 0;
+    size_t count_ = 0;
+
+    QueueEntry &at(size_t index) {
+      return index < capacity ? slots_[(head_ + index) % capacity] : (*tail_)[index - capacity];
+    }
+
+  public:
+    bool empty() const { return !count_; }
+    size_t size() const { return count_; }
+    QueueEntry &front() { return slots_[head_]; }
+    QueueEntry &back() { return at(count_ - 1); }
+
+    __attribute__((noinline)) void push_back(QueueEntry &&entry) {
+      if (count_ < capacity) {
+        at(count_) = std::move(entry);
+      } else {
+        if (!tail_) tail_ = std::make_unique<std::deque<QueueEntry>>();
+        tail_->push_back(std::move(entry));
+      }
+      ++count_;
+    }
+
+    void pop_front() {
+      if (count_ > capacity) {
+        // The vacated slot becomes the newest inline entry. Move the
+        // reference and its completion sequence together, exactly once.
+        front() = std::move(tail_->front());
+        tail_->pop_front();
+      } else {
+        front() = QueueEntry{};
+      }
+      head_ = (head_ + 1) % capacity;
+      // Avoid re-allocating on 3 <-> 4 oscillation. Once drained, even a
+      // formerly deep queue owns no dynamic storage.
+      if (!--count_) tail_.reset();
+    }
+
+    // Census walks run under the existing instance lock in FIFO order.
+    struct Iterator {
+      RenameQueue *queue;
+      size_t index;
+      QueueEntry &operator*() const { return queue->at(index); }
+      bool operator!=(const Iterator &rhs) const { return index != rhs.index; }
+      Iterator &operator++() { ++index; return *this; }
+    };
+    Iterator begin() { return {this, 0}; }
+    Iterator end() { return {this, count_}; }
+  };
+  RenameQueue fifo;'''
+
+
 REGISTRY = r'''
 /* Queue domains are monotonic identities, never recycled addresses: internal
  * D3D11 references may outlive their parent queue. D3D9 stays unregistered.
@@ -556,7 +617,7 @@ DynamicBuffer::TrimCompletedForQueue(uint64_t queue_domain, uint64_t coherent_se
     const uint64_t report = dynamicRegistryState().reports.fetch_add(1, std::memory_order_relaxed);
     if (report < 4 || (report & 63) == 0) {
       const auto after = pressure; // Already sampled after the actual releases.
-      ERR("[dynamic-memory-pressure-v1] policy=bounded-hot-v3 credit=constrained-fifo-v1 retention=early-headroom-v1 feedback=post-release-batch-v1 scan=registered-cursor-v2 storage=owner-heap-v1 texture-reclaim=retirement-epoch-v1 incomplete=bounded-owner-retry-v1 cache-detached=", detached_bytes,
+      ERR("[dynamic-memory-pressure-v1] policy=bounded-hot-v3 credit=constrained-fifo-v1 retention=early-headroom-v1 feedback=post-release-batch-v1 scan=registered-cursor-v2 storage=owner-heap-v1 texture-reclaim=retirement-epoch-v1 metadata=inline-rename-v1 incomplete=bounded-owner-retry-v1 cache-detached=", detached_bytes,
           " entries=", detached_count, " coherent=", coherent_seq_id,
           " completed-retirement-epoch=", CompletedRetirementEpoch(),
           " warm-budget=", warm_budget, " available-before=", pressure_before.available,
@@ -572,6 +633,12 @@ def stage_file(path, source):
     if '[dynamic-memory-pressure-v' in source or 'TrimCompletedForQueue' in source:
         raise ValueError('dynamic memory input is already staged')
     if path == FILES[0]:
+        source = replace_once(source, '#include <deque>', '#include <deque>\n#include <memory>\n#include <utility>')
+        source = replace_once(source, '''  /* ml681: a deque, not a queue, purely so the retained set can be WALKED --
+   * eligible vs ineligible cannot be separated without iterating, and that
+   * distinction is the whole question. FIFO discipline is unchanged
+   * (push_back / pop_front). */
+  std::deque<QueueEntry> fifo;''', RENAME_QUEUE)
         source = replace_once(source, 'class DynamicBuffer {', 'struct MemoryPressureSnapshot;\n\nclass DynamicBuffer {')
         source = replace_once(source,
             '  DynamicBuffer(Buffer *buffer, Flags<BufferAllocationFlag> flags);',

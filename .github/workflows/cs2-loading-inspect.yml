@@ -172,7 +172,9 @@ jobs:
       - name: Fetch only source headers for owned cache fixtures
         run: git submodule update --init --depth 1 dxmt
       - name: Production cache-credit, pressure, completion and ownership checks
-        run: python3 tests/host/check-dxmt-dynamic-memory.py --normal-only
+        run: |
+          python3 tests/host/check-dxmt-rename-queue.py
+          python3 tests/host/check-dxmt-dynamic-memory.py --normal-only
   official-images:
     if: github.event_name != 'workflow_dispatch' || inputs.inspect_official_images
     runs-on: ubuntu-latest
