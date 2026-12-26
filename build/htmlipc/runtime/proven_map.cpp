@@ -323,7 +323,7 @@ extern "C" bool MadeiraRuntimeGetWireMap(const madeira_stream_install::Profile *
     using namespace madeira_stream_install;
     if (!out) return false;
     *out={};
-    if (profile==&december_profile)
+    if (uses_december_map(profile))
         *out={december_entries,sizeof(december_entries)/sizeof(december_entries[0])};
     else if (profile==&legacy_profile || profile==&updated_profile || profile==&reviewed_profile)
         *out={entries,sizeof(entries)/sizeof(entries[0])};

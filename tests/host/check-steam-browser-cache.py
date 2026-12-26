@@ -222,7 +222,8 @@ let oldCoreSHA = "37f5ddbe874362d729b7cd33504943a9d649d845525afae4bcc2af36ab971f
 let updatedCoreSHA = "7afabbd8fae70a1b9831546d4c126ebd74c18796457e3a12fa259f529f7f2266"
 let reviewedCoreSHA = "872c1373defbe853260b5eed5e8b25ab85a680a05b1801cb12e01df7aabb1736"
 let decemberCoreSHA = "48e1c6a1e8e5384186a8c8e43e1b3149cb5a82995425e8caca20a2aff316fb4e"
-let reviewedPins = [oldCoreSHA, updatedCoreSHA, reviewedCoreSHA, decemberCoreSHA]
+let december22CoreSHA = "7e67a057197d076402351e4ab3990fb8e5826cc15acd3f310c127153344fdb63"
+let reviewedPins = [oldCoreSHA, updatedCoreSHA, reviewedCoreSHA, decemberCoreSHA, december22CoreSHA]
 assert(F.officialCompatibleCoreSHA256 == reviewedPins)
 assert(F.official.coreSHA256 == oldCoreSHA && F.official.expectedFiles + 1 == 80)
 // Metadata-only 80-record shape; no placeholder records are materialized into

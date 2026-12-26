@@ -225,6 +225,24 @@ int main(int argc,char **argv){
     std::puts("PASS baseline production installer: original official core arms; updated official core reproduces genuine PinMismatch");
 #else
     CHECK(argc>=2);
+#ifdef MADEIRA_COMPARE_SAME_SIZE
+    // Both files are individually admissible, but Steam must not switch
+    // the mapped image after the provider pins the original file.
+    CHECK(argc==3);
+    for(int i:{1,2}){
+        auto file=read_file(argv[i]),replacement=read_file(argv[3-i]);
+        const auto *expected=si::profile_for_file(file.data(),file.size());
+        const auto *other=si::profile_for_file(replacement.data(),replacement.size());
+        CHECK(file.size()==replacement.size()&&expected&&other&&expected!=other);
+        CHECK(expected->timestamp!=other->timestamp);
+        Context c;Image image(replacement,other);c.image=&image;
+        si::Installer attempt{};
+        CHECK(si::arm(&attempt,config(file,c),api(c)).error==si::Error::None&&attempt.profile==expected);
+        CHECK(install(attempt,image).error==si::Error::WrongImage);
+        CHECK(!c.protects);check_original(*other,image);image.unchanged_text(replacement);
+    }
+    std::puts("PASS same-size cross-profile replacement rejected in both directions before publication");
+#endif
     for(int i=1;i<argc;i++){
         const char *label=argc==2?"provided":argc==3?(i==1?"legacy":"updated"):"verified-profile";
         exercise(read_file(argv[i]),label);

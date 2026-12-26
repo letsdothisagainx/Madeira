@@ -23,6 +23,8 @@ PROFILES = {
         (1_667_224, 'b44797931491de55e98218fbe6181025952d5c7f', 42, True),
     '48e1c6a1e8e5384186a8c8e43e1b3149cb5a82995425e8caca20a2aff316fb4e':
         (1_681_560, '3c4c7aa0c8b2eab3ed71cb418cf8b5e6d3999769', 48, False),
+    '7e67a057197d076402351e4ab3990fb8e5826cc15acd3f310c127153344fdb63':
+        (1_681_560, '00853e6a349e17136ddb3f8ae78ffb6fbc58c985', 48, True),
 }
 
 
@@ -38,6 +40,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--core-file', type=Path, required=True,
                         help='read-only reviewed original chromehtml.dll')
+    parser.add_argument('--prior-core-file', type=Path,
+                        help='Check independent same-size pins against the other reviewed image')
     parser.add_argument('--baseline-revision',
                         help='already present Git revision; no history is fetched')
     args = parser.parse_args()
@@ -50,6 +54,12 @@ def main():
     if core_sha not in PROFILES or PROFILES[core_sha][0] != core.stat().st_size:
         parser.error('supplied bytes do not match the complete reviewed core identity')
     core_bytes, revision, slots, shared_size = PROFILES[core_sha]
+    prior = args.prior_core_file
+    if prior:
+        prior_sha = digest(prior)
+        if (prior_sha not in PROFILES or prior_sha == core_sha or
+                prior.stat().st_size != core_bytes or PROFILES[prior_sha][2] != slots):
+            parser.error('expected another reviewed same-sized core with the same controller width')
     revision = args.baseline_revision or revision
     print(f'Checking sha256={core_sha} bytes={core_bytes} slots={slots} baseline={revision}', flush=True)
     install = ROOT / 'build/htmlipc/stream-install'
@@ -73,8 +83,13 @@ def main():
                        '-fsanitize=address,undefined', '-fno-omit-frame-pointer', '-fno-pie', '-no-pie',
                        '-I' + str(source), '-I' + str(install), str(source / 'installer.cpp'),
                        str(ROOT / 'tests/integration/htmlipc/bridge_profile_fixture.cpp'), '-o', str(binary)]
+            compare = label == 'corrected' and prior is not None
+            if compare:
+                command.insert(1, '-DMADEIRA_COMPARE_SAME_SIZE=1')
             subprocess.run(command, check=True, timeout=120)
-            subprocess.run([str(binary), str(core)], check=True, timeout=90)
+            subprocess.run([str(binary), str(core)] + ([str(prior)] if compare else []), check=True, timeout=90)
+    if prior and digest(prior) != prior_sha:
+        raise AssertionError('prior core changed during validation')
     if core.stat().st_size != core_bytes or digest(core) != core_sha:
         raise AssertionError('read-only supplied core changed during validation')
     print('PASS reviewed supplied core: original production rejection and corrected mapped-file installer, '

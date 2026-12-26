@@ -16,7 +16,7 @@ on:
       - tests/integration/check-steam-wire-evidence.py
       - tools/verify-steam-core-signature.py
       - tests/integration/check-steam-core-signature.py
-      - docs/forensics/STEAM_CORE_20261216_ABI.json
+      - docs/forensics/STEAM_CORE_202612*_*.json
       - tests/host/build-native-log-file-fixture.py
       - tests/host/htmlipc/test_native_log_file.c
       - app/Madeira/SteamBrowserRuntime.swift
@@ -53,7 +53,7 @@ on:
       - tests/integration/check-steam-wire-evidence.py
       - tools/verify-steam-core-signature.py
       - tests/integration/check-steam-core-signature.py
-      - docs/forensics/STEAM_CORE_20261216_ABI.json
+      - docs/forensics/STEAM_CORE_202612*_*.json
       - tests/host/build-native-log-file-fixture.py
       - tests/host/htmlipc/test_native_log_file.c
       - app/Madeira/SteamBrowserRuntime.swift
@@ -130,22 +130,29 @@ jobs:
         run: python3 -m pip install --disable-pip-version-check capstone==5.0.3 protobuf==5.29.5 pefile==2024.8.26 asn1crypto==1.5.1 cryptography==46.0.3
       - name: Exercise production installer against old and updated official core files
         run: python3 tests/integration/check-official-steam-bridge-profiles.py --download-official
-      - name: Retrieve pinned December core and compare the HTMLIPC contract
+      - name: Verify both pinned December updates, signatures, ABI and installer transitions
         run: |
-          mkdir -p inspection
-          python3 tools/inspect-steam-browser-update.py --pinned-december --core-file "$RUNNER_TEMP/chromehtml.dll" --output inspection/steam-browser-update.json
-          python3 tests/integration/check-steam-wire-evidence.py inspection/steam-browser-update.json
-      - name: Verify signed Valve image and timestamp against independent trust roots
-        run: |
-          python3 tools/verify-steam-core-signature.py --core-file "$RUNNER_TEMP/chromehtml.dll" --output inspection/signature.json
-          cmp inspection/signature.json docs/forensics/STEAM_CORE_20261216_AUTHENTICODE.json
-          python3 tests/integration/check-steam-core-signature.py --core-file "$RUNNER_TEMP/chromehtml.dll"
           set -eo pipefail
           sudo apt-get -qq update
           sudo apt-get install -y osslsigncode
-          osslsigncode verify -CAfile /etc/ssl/certs/ca-certificates.crt -TSA-CAfile /etc/ssl/certs/ca-certificates.crt -in "$RUNNER_TEMP/chromehtml.dll" | tee inspection/Authenticode.txt
-      - name: Compare installed and new bridge installers on the December core
-        run: python3 tests/integration/check-provided-steam-bridge-profile.py --core-file "$RUNNER_TEMP/chromehtml.dll"
+          for day in 16 22; do
+            pin=--pinned-december
+            prior=()
+            if [[ "$day" == 22 ]]; then
+              pin=--pinned-december22
+              prior=(--prior-core-file "$RUNNER_TEMP/16/chromehtml.dll")
+            fi
+            dest="$RUNNER_TEMP/$day"
+            mkdir -p "$dest"
+            core="$dest/chromehtml.dll"
+            python3 tools/inspect-steam-browser-update.py "$pin" --core-file "$core" --output "$dest/update.json"
+            python3 tests/integration/check-steam-wire-evidence.py "$dest/update.json"
+            python3 tools/verify-steam-core-signature.py --core-file "$core" --output "$dest/signature.json"
+            cmp "$dest/signature.json" "docs/forensics/STEAM_CORE_202612${day}_AUTHENTICODE.json"
+            python3 tests/integration/check-steam-core-signature.py --core-file "$core"
+            osslsigncode verify -CAfile /etc/ssl/certs/ca-certificates.crt -TSA-CAfile /etc/ssl/certs/ca-certificates.crt -in "$core"
+            python3 tests/integration/check-provided-steam-bridge-profile.py --core-file "$core" "${prior[@]}"
+          done
   browser-cache:
     runs-on: xcode-27
     timeout-minutes: 15
@@ -169,5 +176,6 @@ jobs:
         run: git submodule update --init --depth 1 wine
       - name: Verify upgrade recovery, routed logging and zero-download subsequent reuse
         run: |
-          python3 tools/inspect-steam-browser-update.py --core-only --pinned-december --core-file "$RUNNER_TEMP/chromehtml.dll"
-          python3 tests/integration/check-official-steam-browser-upgrade.py --download-official --core-file "$RUNNER_TEMP/chromehtml.dll"
+          python3 tools/inspect-steam-browser-update.py --core-only --pinned-december --core-file "$RUNNER_TEMP/prior.dll"
+          python3 tools/inspect-steam-browser-update.py --core-only --pinned-december22 --core-file "$RUNNER_TEMP/current.dll"
+          python3 tests/integration/check-official-steam-browser-upgrade.py --download-official --prior-core-file "$RUNNER_TEMP/prior.dll" --core-file "$RUNNER_TEMP/current.dll"

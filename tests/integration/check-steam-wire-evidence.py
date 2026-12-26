@@ -5,7 +5,7 @@ import pathlib, json, runpy, copy
 root=pathlib.Path(__file__).resolve().parents[2]
 m=runpy.run_path(str(root/'tools/inspect-steam-browser-update.py'))
 r=json.loads(pathlib.Path(sys.argv[1]).read_bytes())
-p=m['checked_pins']()
+p=m['checked_pins'](r['manifest']['version'])
 src=(root/'build/htmlipc/runtime/proven_map.cpp').read_text()
 def gate(report,source=src):
  return m['check_december'](report,p,source)
@@ -14,6 +14,13 @@ def reject(label,report,source=src):
  try:gate(report,source)
  except ValueError as ex:print('PASS',label,ex)
  else:raise ValueError('missed '+label)
+for version in m['REVIEWS']:
+    if version == r['manifest']['version']:continue
+    # Same-length cores cannot borrow another update's signed identity.
+    other=m['checked_pins'](version)
+    mixed=copy.deepcopy(r)
+    mixed['current_components'][m['CORE']]=other['components'][m['CORE']]
+    reject('same-size cross-profile swap',mixed)
 for label,keys in [
  ('splash',['wire_sender_evidence','current_helper','review_only_controls','CMsgSplashWindow','cases','67',0,1]),
  ('manifest',['manifest','version']),

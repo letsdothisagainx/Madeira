@@ -14,11 +14,27 @@
     118,
     127
   ],
-  "maintained_source_sha256": "948f53d68c7b55ebeef6c9db2d21e968ca97411c5b8aca12e0a4409f3fa69e37",
+  "maintained_source_sha256": "a2203646644c63fb9fc71cba331650c207cc24a3fd64f467804f40b8395f8acf",
   "december": {
     "core": "48e1c6a1e8e5384186a8c8e43e1b3149cb5a82995425e8caca20a2aff316fb4e",
     "entries": 152,
     "evidence": "docs/forensics/STEAM_CORE_20261216_ABI.json",
+    "outside_ordinary_map": [
+      24,
+      53,
+      54,
+      66,
+      67,
+      79,
+      104,
+      111,
+      129
+    ]
+  },
+  "december22": {
+    "core": "7e67a057197d076402351e4ab3990fb8e5826cc15acd3f310c127153344fdb63",
+    "entries": 152,
+    "evidence": "docs/forensics/STEAM_CORE_20261222_ABI.json",
     "outside_ordinary_map": [
       24,
       53,

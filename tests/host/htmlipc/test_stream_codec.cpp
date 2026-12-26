@@ -232,8 +232,9 @@ static void pinned_profiles(){
     madeira_wire::MapView table{};
     si::Profile copy=si::december_profile;
     for(const auto *profile:{&si::legacy_profile,&si::updated_profile,&si::reviewed_profile,
-                             &si::december_profile,&si::legacy_profile}){
-        const bool december=profile==&si::december_profile;
+                             &si::december_profile,&si::december22_profile,&si::legacy_profile}){
+        const bool december=profile==&si::december_profile || profile==&si::december22_profile;
+        CHECK(si::uses_december_map(profile)==december);
         CHECK(MadeiraRuntimeGetWireMap(profile,&table)&&table.count==152);
         DomainControl domain;domain.december=december;
         Harness h(4096,domain.api(),64,table);
@@ -291,9 +292,12 @@ static void pinned_profiles(){
         }
     }
     CHECK(!MadeiraRuntimeGetWireMap(&copy,&table)&&!table.entries&&!table.count);
+    copy=si::december22_profile;
+    CHECK(!si::uses_december_map(&copy)&&!MadeiraRuntimeGetWireMap(&copy,&table)&&!table.entries&&!table.count);
+    CHECK(!si::uses_december_map(nullptr));
     CHECK(!MadeiraRuntimeGetWireMap(nullptr,&table)&&!table.entries&&!table.count);
     CHECK(!MadeiraRuntimeGetWireMap(&si::december_profile,nullptr));
-    std::puts("Verified all four profiles and bidirectional production browser streams");
+    std::puts("Verified all five profiles and bidirectional production browser streams");
 }
 #endif
 

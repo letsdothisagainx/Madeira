@@ -292,7 +292,7 @@ static Entry *make_entry_locked(install::Installer *i,void *controller,void *to,
     e->input=static_cast<Byte *>(HeapAlloc(heap,0,codec::max_frame));
     e->output=static_cast<Byte *>(HeapAlloc(heap,0,codec::max_frame));
     if(!e->state||!e->input||!e->output){*failure=Error::Allocation;return e;}
-    e->december=i->profile==&install::december_profile;
+    e->december=install::uses_december_map(i->profile);
     codec::Settings settings{e->scope,original.methods,wire_map,
         {e->input,codec::max_frame,e->output,codec::max_frame},
         {e,codec_enter,codec_leave},64,{e,domain_control,domain_register}};

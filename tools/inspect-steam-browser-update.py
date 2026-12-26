@@ -979,7 +979,14 @@ def checkpoint(path, report):
 # Pinned checks use the package references recorded during direct Valve
 # manifest inspection. Never ask today's rolling manifest to supply a past DLL.
 ROOT = Path(__file__).resolve().parents[1]
-DECEMBER_REVIEW = ROOT / 'docs/forensics/STEAM_CORE_20261216_ABI.json'
+# Only these reviewed manifests may supply component pins. A rolling
+# manifest is discovery input and never creates a new approval.
+DECEMBER = '1797451042'
+DECEMBER22 = '1797911173'
+REVIEWS = {
+    DECEMBER: ROOT / 'docs/forensics/STEAM_CORE_20261216_ABI.json',
+    DECEMBER22: ROOT / 'docs/forensics/STEAM_CORE_20261222_ABI.json',
+}
 CORE = 'bin/chromehtml.dll'
 HELPER = 'bin/cef/cef.win64/steamwebhelper.exe'
 
@@ -994,11 +1001,12 @@ def check_component(desc, expected):
             desc['pointer_bits'] == 64, 'component differs from reviewed AMD64 file')
 
 
-def checked_pins():
-    review = json.loads(DECEMBER_REVIEW.read_text())
+def checked_pins(version=DECEMBER):
+    require(version in REVIEWS, 'unreviewed Valve manifest, inspect with --review-only')
+    review = json.loads(REVIEWS[version].read_text())
     manifest = review['manifest']
     require(manifest['source'] == ORIGIN and manifest['file'] == 'steam_client_win64' and
-            manifest['version'] == '1797451042', 'unexpected recorded manifest')
+            manifest['version'] == version, 'unexpected recorded manifest')
     for key in ('bins_win64', 'bins_webhelpers_win64'):
         name, size, sha = manifest['packages'][key]
         require(re.fullmatch(key + r'\.zip\.[0-9a-f]{40}', name) and 0 < size <= 128 << 20 and
@@ -1203,8 +1211,11 @@ def rolling_manifest(temporary):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--output', type=Path)
-    parser.add_argument('--pinned-december', action='store_true',
-                        help='Recheck the reviewed December packages without consulting the rolling manifest')
+    pin = parser.add_mutually_exclusive_group()
+    pin.add_argument('--pinned-december', dest='version', action='store_const', const=DECEMBER,
+                     help='Recheck the December 16 packages instead of the rolling manifest')
+    pin.add_argument('--pinned-december22', dest='version', action='store_const', const=DECEMBER22,
+                     help='Recheck the December 22 packages instead of the rolling manifest')
     parser.add_argument('--core-only', action='store_true',
                         help='Extract only the exact pinned core for a separate integration test')
     parser.add_argument('--core-file', type=Path, help='temporary local copy for offline signature verification')
@@ -1212,17 +1223,17 @@ def main():
                         help='Collect comparison evidence for manual review without declaring an ABI match')
     args = parser.parse_args()
     if args.core_only:
-        if not args.pinned_december or not args.core_file or args.review_only or args.output:
-            parser.error('--core-only requires --pinned-december --core-file FILE and no other modes')
+        if not args.version or not args.core_file or args.review_only or args.output:
+            parser.error('--core-only requires a reviewed package pin and --core-file FILE')
     elif not args.output:
         parser.error('the ABI inspection requires --output FILE')
-    pins = checked_pins()
+    pins = checked_pins(args.version) if args.version else None
     report = {'format': 1, 'mode': 'read-only-public-file-inspection',
               'runtime_readiness': 'unmeasured', 'trust_scope': 'HTTPS Valve manifest plus package SHA-256; no VAC verdict'}
     with tempfile.TemporaryDirectory(prefix='madeira-steam-browser-inspection-') as name:
         temporary = Path(name)
-        report['manifest_source'] = 'recorded December package pins' if args.pinned_december else 'current Valve HTTPS'
-        report['manifest'] = pins['manifest'] if args.pinned_december else rolling_manifest(temporary)
+        report['manifest_source'] = 'recorded December package pins' if pins else 'current Valve HTTPS'
+        report['manifest'] = pins['manifest'] if pins else rolling_manifest(temporary)
         packages = report['manifest']['packages']
         print('Valve manifest', report['manifest'], flush=True)
         if not args.core_only:
@@ -1241,7 +1252,7 @@ def main():
                 selected[member] = data
         require(CORE in selected and (args.core_only or HELPER in selected), 'required current components absent')
         report['current_components'] = {member: PE(data).describe() for member, data in selected.items()}
-        if args.pinned_december:
+        if pins:
             for member in (CORE,) if args.core_only else (CORE, HELPER):
                 check_component(report['current_components'][member], pins['components'][member])
         current = PE(selected[CORE])
@@ -1316,6 +1327,8 @@ def main():
         if args.review_only:
             print('Inspection only. No runtime profile approved. Commands, schemas and controller require review.')
             return
+        if pins is None:
+            pins = checked_pins(report['manifest']['version'])
         report['regression_gates'] = check_december(report, pins, source)
     checkpoint(args.output, report)
     print(report['regression_gates'])

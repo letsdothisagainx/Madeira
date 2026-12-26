@@ -18,13 +18,18 @@ ROOT=Path(__file__).resolve().parents[2]
 parser=argparse.ArgumentParser(description=__doc__)
 parser.add_argument('--download-official',action='store_true')
 parser.add_argument('--core-file',type=Path,help='Verified December Valve core from the official package')
+parser.add_argument('--prior-core-file',type=Path,help='Original December 16 core for a same-length replacement')
 parser.add_argument('--bridge-dir',type=Path,help='Directory with the compiled bridge DLL and its build manifest')
 args=parser.parse_args()
 if args.bridge_dir and not args.core_file:parser.error('--bridge-dir requires --core-file')
 december_hash='48e1c6a1e8e5384186a8c8e43e1b3149cb5a82995425e8caca20a2aff316fb4e'
-if args.core_file:
- assert args.core_file.stat().st_size==1_681_560
- assert hashlib.sha256(args.core_file.read_bytes()).hexdigest()==december_hash
+december22_hash='7e67a057197d076402351e4ab3990fb8e5826cc15acd3f310c127153344fdb63'
+if args.prior_core_file and not args.core_file:parser.error('--prior-core-file requires --core-file')
+current_hash=december22_hash if args.prior_core_file else december_hash
+for component,expected in [(args.prior_core_file,december_hash),(args.core_file,current_hash)]:
+ if component:
+  assert component.stat().st_size==1_681_560
+  assert hashlib.sha256(component.read_bytes()).hexdigest()==expected
 if not args.download_official:parser.error('--download-official required; no implicit network')
 assert os.uname().sysname=='Darwin' and shutil.which('swiftc'),'macOS Swift/CryptoKit required'
 source=(ROOT/'app/Madeira/SteamBrowserRuntime.swift').read_text()
@@ -105,6 +110,17 @@ import CryptoKit
    assert(B.machine(updatedBytes)==0x8664)
    let metadata=final.appendingPathComponent(B.completion)
    let inode=try fm.attributesOfItem(atPath:metadata.path)[.systemFileNumber] as! NSNumber
+   let prior=base.appendingPathComponent("prior.dll")
+   if fm.fileExists(atPath:prior.path) {
+    let priorBytes=try Data(contentsOf:prior)
+    assert(priorBytes.count==updatedBytes.count && priorBytes != updatedBytes)
+    try priorBytes.write(to:core,options:.atomic)
+    calls.removeAll();reports.removeAll()
+    _=try await prepare({_ in fatalError("prior signed update attempted a cache download")})
+    assert(try SteamBrowserRuntime.hash(core)=="PRIOR_HASH")
+    assert(reports.contains{$0.contains("phase=reuse") && $0.contains("action=verified records=80")})
+    assert(calls.isEmpty)
+   }
    _=try core.resourceValues(forKeys:[.fileSizeKey])
    try updatedBytes.write(to:core,options:.atomic)
    assert(try B.compatibleCoreSHA256(core,steamRoot:steam,recipe:B.official,digest:SteamBrowserRuntime.hash)==expected)
@@ -235,13 +251,14 @@ import CryptoKit
  }
 }
 '''
-main=main.replace('assert(try ','assert(try! ').replace('DECEMBER_HASH',december_hash)
+main=main.replace('assert(try ','assert(try! ').replace('DECEMBER_HASH',current_hash).replace('PRIOR_HASH',december_hash)
 with tempfile.TemporaryDirectory(prefix='madeira-official-upgrade-') as folder:
  p=Path(folder)
  for name,_,_ in packages:os.link(cache/name,p/name)
  (p/'core.dll').write_bytes(core_bytes)
  if args.core_file:
   shutil.copyfile(args.core_file,p/'current.dll')
+  if args.prior_core_file:shutil.copyfile(args.prior_core_file,p/'prior.dll')
   bridge=p/'Resources/arm64ec-windows'
   bridge.mkdir(parents=True)
   dll='madeira-htmlipc-bridge.dll'

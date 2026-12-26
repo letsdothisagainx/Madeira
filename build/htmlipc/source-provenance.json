@@ -28,14 +28,16 @@
     "Cache v2 includes exact official I386 SDL3 required before helper MasterServer initialization; original AMD64 Steam SDL3 stays untouched.",
     "Per-core immutable profile selection retains whole-file SHA pins, exact mapped-image comparison and runtime owner checks; generated packages declare every reviewed file identity and must embed all linked pins.",
     "The supplied November 13 core is independently Authenticode-verified offline and has a separately reviewed exact profile. Its executable section and examined HTMLIPC contract match the preceding updated core; changed read-only bytes are not normalized away.",
-    "December 16 Valve update. Separate stream and controller coordinates and a profile-specific HTMLIPC command table selected after whole-file verification. Original I386 cache unchanged."
+    "December 16 Valve update. Separate stream and controller coordinates and a profile-specific HTMLIPC command table selected after whole-file verification. Original I386 cache unchanged.",
+    "Valve 1797911173 uses the December 152-pair map and local controller semantics after independent file and ABI verification."
   ],
   "commonInstallerPolicy": "copy latest root-reviewed common source on every generation; no source pin/protection relaxation",
   "compatibleCoreSHA256": [
     "37f5ddbe874362d729b7cd33504943a9d649d845525afae4bcc2af36ab971f4b",
     "7afabbd8fae70a1b9831546d4c126ebd74c18796457e3a12fa259f529f7f2266",
     "872c1373defbe853260b5eed5e8b25ab85a680a05b1801cb12e01df7aabb1736",
-    "48e1c6a1e8e5384186a8c8e43e1b3149cb5a82995425e8caca20a2aff316fb4e"
+    "48e1c6a1e8e5384186a8c8e43e1b3149cb5a82995425e8caca20a2aff316fb4e",
+    "7e67a057197d076402351e4ab3990fb8e5826cc15acd3f310c127153344fdb63"
   ],
   "coreSHA256Meaning": "legacy I386 browser/cache contract baseline, not the exclusive supported current-core hash or a security trust verdict",
   "reviewedCoreEvidence": {
@@ -52,6 +54,13 @@
       "authenticode": "docs/forensics/STEAM_CORE_20261216_AUTHENTICODE.json",
       "abi": "docs/forensics/STEAM_CORE_20261216_ABI.json",
       "scope": "Signed Valve 1797451042 AMD64 component. Reviewed wire subset only. Device startup unverified."
+    },
+    "7e67a057197d076402351e4ab3990fb8e5826cc15acd3f310c127153344fdb63": {
+      "bytes": 1681560,
+      "timestamp": "0x6b29a1f9",
+      "authenticode": "docs/forensics/STEAM_CORE_20261222_AUTHENTICODE.json",
+      "abi": "docs/forensics/STEAM_CORE_20261222_ABI.json",
+      "scope": "Signed Valve 1797911173 AMD64 component. Static bridge compatibility. Live Steam startup requires a device test."
     }
   }
 }

@@ -75,7 +75,9 @@ enum SteamBrowserRuntimeFiles {
         // complete stream/controller ABI and unchanged executable section.
         "872c1373defbe853260b5eed5e8b25ab85a680a05b1801cb12e01df7aabb1736",
         // Valve steam_client_win64 1797451042, December HTMLIPC command table.
-        "48e1c6a1e8e5384186a8c8e43e1b3149cb5a82995425e8caca20a2aff316fb4e"
+        "48e1c6a1e8e5384186a8c8e43e1b3149cb5a82995425e8caca20a2aff316fb4e",
+        // Valve 1797911173 has the same length and December wire contract.
+        "7e67a057197d076402351e4ab3990fb8e5826cc15acd3f310c127153344fdb63"
     ]
     static let ownerName = ".madeira-browser-owner-v1"
     static let ownerBytes = Data("org.madeira.SteamBrowserRuntime/v1\n".utf8)

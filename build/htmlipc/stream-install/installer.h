@@ -74,6 +74,12 @@ extern const Profile legacy_profile;
 extern const Profile updated_profile;
 extern const Profile reviewed_profile;
 extern const Profile december_profile;
+extern const Profile december22_profile;
+/* Share the command map and local controller semantics only for exact
+ * installer records. Neither size nor a caller-supplied copy selects them. */
+inline bool uses_december_map(const Profile *profile){
+    return profile==&december_profile || profile==&december22_profile;
+}
 const Profile *profile_for_size(Size);
 /* Full hash plus PE metadata validation, not merely a header/size lookup. */
 const Profile *profile_for_file(const U8 *,Size);
