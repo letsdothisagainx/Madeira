@@ -125,7 +125,10 @@ jobs:
           fi
           python3 tests/host/check-ci-component-keys.py
       - name: Select process-local CS2 features and emit actual ARM64 TSO instructions
-        run: python3 tests/host/check-cs2-tso-profile.py
+        run: |
+          python3 tests/host/check-cs2-tso-profile.py
+          python3 tests/host/check-fex-pair-order.py
+          python3 tests/host/check-fex-ordered-vector.py
       - name: Normal recovery scope, live Mach snapshot, and checked writable stores
         run: python3 tests/host/check-recovery-hold.py ${{ runner.os == 'macOS' && '--require-darwin' || '' }}
       - name: Check exact-thread bounds without fault experiments

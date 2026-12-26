@@ -401,7 +401,7 @@ jobs:
       # Cache objects, never skip the shared staging/configure/build/package gates.
       - uses: actions/cache@v4
         with:
-          key: plan19-${{ steps.sdk.outputs.key }}-fex-pe-${{ steps.pins.outputs.fex }}-${{ hashFiles('build/fex-compat/**', 'build/ntdll-unix/fex_code_buffer_abi.h', 'build/fex-wow64/build.sh', 'build/fex-arm64ec/build.sh', 'tools/build/stage-fex-compat.py', 'tools/build/build-fex-pe-compat.sh', 'tools/build/build-fex-wow64-compat.sh', 'tools/build/build-fex-arm64ec-compat.sh', 'tools/build/setup-llvm-mingw.sh', 'tools/check-io-abi-package.py', 'tools/check-fex-subfloor-atomics.py', 'tools/check-fex-callret-package.py', 'tools/check-fex-lookup-package.py') }}
+          key: plan19-${{ steps.sdk.outputs.key }}-fex-pe-${{ steps.pins.outputs.fex }}-${{ hashFiles('build/fex-compat/**', 'build/ntdll-unix/fex_code_buffer_abi.h', 'build/fex-wow64/build.sh', 'build/fex-arm64ec/build.sh', 'tools/build/stage-fex-compat.py', 'tools/build/build-fex-pe-compat.sh', 'tools/build/build-fex-wow64-compat.sh', 'tools/build/build-fex-arm64ec-compat.sh', 'tools/build/setup-llvm-mingw.sh', 'tools/check-io-abi-package.py', 'tools/check-fex-subfloor-atomics.py', 'tools/check-fex-callret-package.py', 'tools/check-fex-lookup-package.py', 'tools/check-fex-pair-order-package.py') }}
           path: |
             FEX/build-wow64
             FEX/build-arm64ec
@@ -508,6 +508,7 @@ jobs:
           python3 tools/check-cs2-gamepad-package.py --ipa scm-ipa/Madeira.ipa --report "$RUNNER_TEMP/cs2-gamepad.json"
           python3 tools/check-pool-warmer-package.py --ipa scm-ipa/Madeira.ipa --report "$RUNNER_TEMP/pool-warmer.json"
           python3 tools/check-fex-wow-return-package.py --ipa scm-ipa/Madeira.ipa
+          python3 tools/check-fex-pair-order-package.py --ipa scm-ipa/Madeira.ipa
           python3 tools/check-small-buffer-code.py scm-ipa/Payload/Madeira.app/Madeira.debug.dylib
           python3 tools/check-private-commit-code.py --ipa scm-ipa/Madeira.ipa
           python3 tools/check-churn-backfill-code.py --ipa scm-ipa/Madeira.ipa

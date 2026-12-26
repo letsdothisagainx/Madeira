@@ -21,6 +21,7 @@ FILES = ('Source/Windows/Common/CallRetStack.h', 'Source/Windows/WOW64/Module.cp
          'FEXCore/Source/Interface/Core/CPUBackend.cpp',
          'FEXCore/Source/Interface/Core/CPUBackend.h',
          'FEXCore/Source/Interface/Core/JIT/JIT.cpp',
+         'FEXCore/Source/Interface/Core/JIT/MemoryOps.cpp',
          'FEXCore/Source/Interface/Core/LookupCache.cpp',
          'FEXCore/Source/Interface/Core/LookupCache.h',
          'FEXCore/Source/Interface/Context/Context.h',
@@ -37,7 +38,7 @@ PATCHES = ('thread-init.patch', 'guest-write.patch', 'compiler-startup.patch', '
            'subfloor-domain.patch', 'native-diagnostics.patch', 'native-tracker-storage.patch',
            'code-buffer-guard.patch', 'transition-writer.patch', 'wow-syscall-writer.patch',
            'shufps-broadcast.patch', 'code-sweep-retry.patch', 'cs2-tso-profile.patch', 'alias-registration.patch', 'scratch-pressure.patch', 'pressure-reuse.patch', 'callret-demand-zero.patch', 'lookup-demand-zero.patch',
-           'wow-callback-return.patch')
+           'wow-callback-return.patch', 'cs2-pair-order.patch')
 ARM64EC_FILES = ('Source/Windows/ARM64EC/Module.cpp', 'Source/Windows/ARM64EC/libarm64ecfex_ios.def',
                  'Source/Windows/ARM64EC/IosJitAlias.cpp', 'Source/Windows/ARM64EC/CMakeLists.txt',
                  'Source/Windows/ARM64EC/Module.S')

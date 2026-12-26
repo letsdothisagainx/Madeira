@@ -11,8 +11,11 @@ MANIFEST='arm64ec-windows/madeira-lookup-init.json'
 POLICY=b'[lookup-init-v1] policy=fresh-anon-no-scan-v1 mode=l1-only initializer-payload-read=0'
 CPP='FEXCore/Source/Interface/Core/LookupCache.cpp'
 HEADER='FEXCore/Source/Interface/Core/LookupCache.h'
-SOURCES=(CPP,HEADER,'FEXCore/include/FEXCore/Utils/AllocatorHooks.h','Source/Windows/WOW64/Module.cpp','FEXCore/Source/Interface/Core/JIT/BranchOps.cpp')
-INPUTS=('build/fex-compat/wow-callback-return.patch','build/fex-compat/lookup-demand-zero.patch','tools/build/stage-fex-compat.py','tools/build/build-fex-pe-compat.sh','tools/check-fex-lookup-package.py','FEX/Source/Windows/Common/WinAPI/Alloc.cpp','build/ntdll-unix/virtual_ios.c')
+SOURCES=(CPP,HEADER,'FEXCore/Source/Interface/Core/Core.cpp','FEXCore/Source/Interface/Context/Context.h',
+         'Source/Windows/ARM64EC/Module.cpp','FEXCore/Source/Interface/Core/JIT/MemoryOps.cpp',
+         'FEXCore/include/FEXCore/Utils/AllocatorHooks.h','Source/Windows/WOW64/Module.cpp','FEXCore/Source/Interface/Core/JIT/BranchOps.cpp')
+INPUTS=('build/fex-compat/cs2-pair-order.patch','tools/check-fex-pair-order-package.py',
+        'build/fex-compat/wow-callback-return.patch','build/fex-compat/lookup-demand-zero.patch','tools/build/stage-fex-compat.py','tools/build/build-fex-pe-compat.sh','tools/check-fex-lookup-package.py','FEX/Source/Windows/Common/WinAPI/Alloc.cpp','build/ntdll-unix/virtual_ios.c')
 def digest(data):return hashlib.sha256(data).hexdigest()
 def pe_functions(data, wanted=()):
     pe=struct.unpack_from('<I',data,60)[0];assert data[pe:pe+4]==b'PE\0\0'
@@ -29,14 +32,21 @@ def pe_functions(data, wanted=()):
             off=strings+struct.unpack_from('<I',name,4)[0];assert strings<=off<strings+length;end=data.find(b'\0',off,strings+length);assert end>=0;name=data[off:end]
         else:name=name.rstrip(b'\0')
         value,section,typ,_,aux=struct.unpack_from('<IhHBB',data,at+8)
-        if typ==32 and 0<section<=len(sec):entries.append((name.lstrip(b'#'),value,section))
+        if typ==32 and 0<section<=len(sec):entries.append((name,value,section))
         i+=1+aux
-    result={}
-    for name,value,section in entries:
+    result={};aliases={}
+    for raw_name,value,section in entries:
+        name=raw_name.removeprefix(b'#')
         if wanted:
-            if name not in wanted: continue
+            if not (wanted(name) if callable(wanted) else name in wanted):continue
             key=name
-            assert key not in result, 'ambiguous executable COFF function'
+            # ARM64EC can emit two symbols for a single definition. Depending
+            # on LLD, one or both carry the # prefix. Reject different bodies.
+            if key in result:
+                prev=aliases.pop(key,None)
+                assert struct.unpack_from('<H',data,pe+4)[0] in (0x8664,0xa641) and prev and prev[1:]==(section,value) and b'#'+name in (raw_name,prev[0]), 'ambiguous executable COFF function'
+                continue
+            aliases[key]=(raw_name,section,value)
         elif b'MadeiraInitializeLookup' in name:key='initializer'
         elif b'LookupCacheC2E' in name:key='constructor'
         else:continue

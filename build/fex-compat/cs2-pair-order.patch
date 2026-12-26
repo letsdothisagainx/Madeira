@@ -1,0 +1,167 @@
+--- a/Source/Windows/ARM64EC/Module.cpp
++++ b/Source/Windows/ARM64EC/Module.cpp
+@@ -76,6 +76,7 @@
+  * this TU triggered "misaligned ldr/str offset" link errors). The
+  * BTCpu64IosAddAliasMapping export is populated by Wine ntdll-unix when
+  * PE images are copied into the JIT pool. */
++extern "C" void MadeiraEnablePairOrdering(FEXCore::Context::Context* Client);
+ extern "C" uint64_t IosJitTranslate(uint64_t Addr);
+ extern "C" uint64_t IosJitReverseTranslate(uint64_t Addr);
+ extern "C" uint64_t IosSubfloorToReal(uint64_t Addr);   // ml951
+@@ -1173,6 +1174,10 @@
+ #endif
+     CTX = FEXCore::Context::Context::CreateNewContext(HostFeatures);
+ #ifdef FEX_IOS_HOST
++    if (MadeiraCS2TSO && CTX) {
++      MadeiraEnablePairOrdering(CTX.get());
++      LogMan::Msg::IFmt("[cs2-order-v1] policy=locked-pair-tso-v1 scope=translation-unit");
++    }
+     /* ExitFunctionECJit (Module.S) leaves out ExitFunctionEC's FPCR test, so it is used only without AFP,
+      * when FEX never sets FPCR.NEP or FPCR.AH. MADEIRA_FEX_EC_EXIT_LEAN=0 keeps ExitFunctionEC. */
+     const char* LeanOpt = getenv("MADEIRA_FEX_EC_EXIT_LEAN");
+--- a/FEXCore/Source/Interface/Context/Context.h
++++ b/FEXCore/Source/Interface/Context/Context.h
+@@ -439,6 +439,12 @@
+     return AtomicTSOEmulationEnabled;
+   }
+ 
++#if defined(FEX_IOS_HOST) && defined(ARCHITECTURE_arm64ec)
++  // Set once before InitCore. No compiler thread writes this option.
++  void EnableMadeiraPairOrdering() { MadeiraPairOrdering = true; }
++  bool MadeiraPairOrderingEnabled() const;
++#endif
++
+   // If atomic-based TSO emulation is enabled for vector operations.
+   bool IsVectorAtomicTSOEnabled() const {
+     return VectorAtomicTSOEmulationEnabled;
+@@ -495,6 +501,9 @@
+   bool VectorAtomicTSOEmulationEnabled = false;
+   bool MemcpyAtomicTSOEmulationEnabled = false;
+ 
++#if defined(FEX_IOS_HOST) && defined(ARCHITECTURE_arm64ec)
++  bool MadeiraPairOrdering = false;
++#endif
+   bool ExitOnHLT = false;
+   FEX_CONFIG_OPT(AppFilename, APP_FILENAME);
+ 
+--- a/FEXCore/Source/Interface/Core/Core.cpp
++++ b/FEXCore/Source/Interface/Core/Core.cpp
+@@ -917,6 +917,41 @@
+ extern "C" void FEX_MadeiraIRCapClear();
+ extern "C" uint64_t FEX_MadeiraIRCapCurrentRIP();
+ 
++#if defined(FEX_IOS_HOST) && defined(ARCHITECTURE_arm64ec)
++extern "C" __attribute__((noinline)) void MadeiraEnablePairOrdering(Context* Client) {
++  static_cast<ContextImpl*>(Client)->EnableMadeiraPairOrdering();
++}
++
++__attribute__((noinline)) bool ContextImpl::MadeiraPairOrderingEnabled() const {
++  return MadeiraPairOrdering && IsAtomicTSOEnabled();
++}
++
++// A pointer and its generation may be sampled in predecessor blocks before
++// validation and the locked update. Scan the decoder's bounded unit once,
++// before emitting any IR. Never read guest memory or follow branch targets.
++static __attribute__((noinline)) bool MadeiraHasLockedPair(const Frontend::Decoder::DecodedBlockInformation& Unit) {
++  constexpr auto Mask = X86Tables::DecodeFlags::FLAG_LOCK | X86Tables::DecodeFlags::FLAG_REX_WIDENING;
++  if (!Unit.Is64BitMode) return false;
++  for (const auto& Block : Unit.Blocks) {
++    for (uint64_t Index = 0; Index < Block.NumInstructions; ++Index) {
++      const auto& Inst = Block.DecodedInstructions[Index];
++      if ((Inst.Flags & Mask) == Mask && Inst.TableInfo &&
++          Inst.TableInfo->OpcodeDispatcher.OpDispatch == &IR::OpDispatchBuilder::CMPXCHGPairOp) {
++        return true;
++      }
++    }
++  }
++  return false;
++}
++
++// The volatile table is not a dependency graph. An unlisted shared read
++// feeding a listed operation must not be weakened in a locked-pair unit.
++// The normal address classifier still excludes stack and non-temporal accesses.
++static __attribute__((noinline)) IR::ForceTSOMode MadeiraPairForceTSO(bool OrderedUnit, bool Listed) {
++  return OrderedUnit || Listed ? IR::ForceTSOMode::ForceEnabled : IR::ForceTSOMode::ForceDisabled;
++}
++#endif
++
+ ContextImpl::GenerateIRResult
+ ContextImpl::GenerateIR(FEXCore::Core::InternalThreadState* Thread, uint64_t GuestRIP, bool ExtendedDebugInfo, uint64_t MaxInst) {
+   FEXCORE_PROFILE_SCOPED("GenerateIR");
+@@ -949,6 +984,10 @@
+   }
+ 
+   Thread->OpDispatcher->ResetWorkingList();
++#if defined(FEX_IOS_HOST) && defined(ARCHITECTURE_arm64ec)
++  // A custom IR handler runs before the per-instruction loop.
++  Thread->OpDispatcher->SetForceTSO(IR::ForceTSOMode::NoOverride);
++#endif
+ 
+   uint64_t TotalInstructions {0};
+   uint64_t TotalInstructionsLength {0};
+@@ -983,6 +1022,9 @@
+ 
+     auto BlockInfo = Thread->FrontendDecoder->GetDecodedBlockInfo();
+     auto CodeBlocks = &BlockInfo->Blocks;
++#if defined(FEX_IOS_HOST) && defined(ARCHITECTURE_arm64ec)
++    const bool OrderedPairUnit = MadeiraPairOrderingEnabled() && MadeiraHasLockedPair(*BlockInfo);
++#endif
+ 
+     /* perf-silenced GenerateIR Blocks log */
+ 
+@@ -1025,7 +1067,8 @@
+       bool BlockInForceTSOValidRange = false;
+       auto InstForceTSOIt = ForceTSOInstructions.end();
+       if (ForceTSOValidRanges.Contains({Block.Entry, Block.Entry + Block.Size})) {
+-        if (auto It = ForceTSOInstructions.lower_bound(Block.Entry); *It < Block.Entry + Block.Size) {
++        if (auto It = ForceTSOInstructions.lower_bound(Block.Entry);
++            It != ForceTSOInstructions.end() && *It < Block.Entry + Block.Size) {
+           InstForceTSOIt = It;
+           BlockInForceTSOValidRange = true;
+         }
+@@ -1126,12 +1169,17 @@
+           Thread->OpDispatcher->ResetHandledLock();
+           Thread->OpDispatcher->ResetDecodeFailure();
+           IR::ForceTSOMode ForceTSO = IR::ForceTSOMode::NoOverride;
++#if defined(FEX_IOS_HOST) && defined(ARCHITECTURE_arm64ec)
++          if (OrderedPairUnit || BlockInForceTSOValidRange) {
++            ForceTSO = MadeiraPairForceTSO(OrderedPairUnit, InstForceTSOIt != ForceTSOInstructions.end() && *InstForceTSOIt == InstAddress);
++#else
+           if (BlockInForceTSOValidRange) {
+             if (InstForceTSOIt != ForceTSOInstructions.end() && *InstForceTSOIt == InstAddress) {
+               ForceTSO = IR::ForceTSOMode::ForceEnabled;
+             } else {
+               ForceTSO = IR::ForceTSOMode::ForceDisabled;
+             }
++#endif
+           } else if (DecodedInfo->Flags & X86Tables::DecodeFlags::FLAG_FORCE_TSO) {
+             ForceTSO = IR::ForceTSOMode::ForceEnabled;
+           }
+--- a/FEXCore/Source/Interface/Core/JIT/MemoryOps.cpp
++++ b/FEXCore/Source/Interface/Core/JIT/MemoryOps.cpp
+@@ -999,7 +999,12 @@
+     }
+     default: LOGMAN_MSG_A_FMT("Unhandled LoadMemTSO size: {}", OpSize); break;
+     }
++    // Explicit TSO IR can require ordering even with the vector default off.
++#if defined(FEX_IOS_HOST) && defined(ARCHITECTURE_arm64ec)
++    if (CTX->IsVectorAtomicTSOEnabled() || CTX->MadeiraPairOrderingEnabled()) {
++#else
+     if (CTX->IsVectorAtomicTSOEnabled()) {
++#endif
+       // Half-barrier.
+       dmb(ARMEmitter::BarrierScope::ISHLD);
+     }
+@@ -2122,7 +2127,12 @@
+       }
+     }
+   } else {
++    // Explicit TSO IR can require ordering even with the vector default off.
++#if defined(FEX_IOS_HOST) && defined(ARCHITECTURE_arm64ec)
++    if (CTX->IsVectorAtomicTSOEnabled() || CTX->MadeiraPairOrderingEnabled()) {
++#else
+     if (CTX->IsVectorAtomicTSOEnabled()) {
++#endif
+       // Half-Barrier.
+       dmb(ARMEmitter::BarrierScope::ISH);
+     }
