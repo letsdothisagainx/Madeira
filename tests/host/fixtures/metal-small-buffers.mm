@@ -125,6 +125,173 @@ static void capacity(id<MTLDevice> d){
  for(auto b:buffers)[b release];[ap drain];wait_pool(0,true);REQUIRE(mdsb_snapshot().live==0&&mdsb_snapshot().capacity==0);
  puts("PASS real Metal strict capacity/lease cap, fragmented fallback, rollback and complete empty-slab teardown");
 }
+
+// Pin 32 MiB of live, occupied placements in both programs. Every later
+// allocation goes through the unchanged local bridge including its standalone
+// fallback. These are distinct buffers, never offsets into a shared MTLBuffer.
+static constexpr unsigned base_count=8192,late_count=512,slot_bytes=4096;
+using BufferSet=std::vector<id<MTLBuffer>>;
+static BufferSet populate_base(id<MTLDevice> d){
+ BufferSet pins;
+ pins.reserve(base_count);
+ for(unsigned i=0;i<base_count;++i){
+  auto b=create(d,slot_bytes,true);
+  REQUIRE(b.heap);
+  pattern(b,0x40000+i);
+  pins.push_back(b);
+ }
+ auto s=mdsb_snapshot();
+ REQUIRE(s.live==base_count&&s.occupied==33554432&&s.capacity==s.occupied);
+ return pins;
+}
+
+#ifdef MDSB_SPILL_SLABS
+static void spill_contracts(id<MTLDevice> d,id<MTLCommandQueue> q){
+ NSAutoreleasePool* pool=[[NSAutoreleasePool alloc]init];
+ auto pins=populate_base(d);
+ auto s=mdsb_snapshot();
+ // The extension cannot rescue unsupported geometry, a rejected growth
+ // receipt, or allocation failure. Failed attempts own no slots or credits.
+ REQUIRE(!mdsb_spill_class(4095,4096,256)&&!mdsb_spill_class(4096,4352,256));
+ REQUIRE(!mdsb_spill_class(4096,4096,8192));
+ REQUIRE(!mdsb_new_buffer(d,2048,0)&&!mdsb_new_buffer(d,4095,0));
+ unsigned receipts=credit_begin.load();
+ deny_growth=true;
+ auto standalone=create(d,slot_bytes,true);
+ REQUIRE(!standalone.heap&&credit_begin==receipts);
+ [standalone release];
+ deny_growth=false;
+ for(BOOL child:{NO,YES}){
+  id device=[[MDSBFailDevice alloc]initWithDevice:d child:child];
+  REQUIRE(!mdsb_new_buffer((id<MTLDevice>)device,slot_bytes,0));
+  [device release];
+ }
+ auto after=mdsb_snapshot();
+ REQUIRE(after.rollback==s.rollback+3&&after.capacity==s.capacity&&after.occupied==s.occupied);
+ REQUIRE(!after.pending&&!after.spill_live&&credit_begin==receipts+2&&credit_begin==credit_end);
+ // A changed process lease must not inherit a free slot. Existing compatible
+ // placements need no additional slab-growth credit even during a denial.
+ auto first=create(d,slot_bytes,true);
+ REQUIRE(first.heap&&mdsb_snapshot().spill_live==1);
+ REQUIRE(!mdsb_new_buffer(d,2048,0));
+ test_lease=2;
+ auto other=create(d,slot_bytes,true);
+ REQUIRE(other.heap&&first.heap!=other.heap);
+ test_lease=1;
+ [other release];
+ wait_pool(base_count+1);
+ receipts=credit_begin.load();
+ deny_growth=true;
+ auto neighbor=create(d,slot_bytes,true);
+ deny_growth=false;
+ REQUIRE(neighbor.heap==first.heap&&neighbor.heapOffset!=first.heapOffset&&credit_begin==receipts);
+ pattern(neighbor,0xafe5);
+ pattern(first,0xdead);
+ auto offset=first.heapOffset;
+ [first release];
+ wait_pool(base_count+1);
+ first=create(d,slot_bytes,true);
+ REQUIRE(first.heap==neighbor.heap&&first.heapOffset==offset);
+ for(unsigned i=0;i<slot_bytes;++i)REQUIRE(((unsigned char*)first.contents)[i]==0);
+ verify_gpu(q,neighbor,0xafe5);
+ BufferSet spill{first,neighbor};
+ for(unsigned i=2;i<1024;++i){
+  auto b=create(d,slot_bytes,true);
+  REQUIRE(b.heap);
+  spill.push_back(b);
+ }
+ auto full=mdsb_snapshot();
+ REQUIRE(full.spill_live==1024&&full.live==base_count+1024&&full.capacity==37748736&&full.occupied==full.capacity);
+ auto excess=create(d,slot_bytes,true);
+ REQUIRE(!excess.heap&&mdsb_snapshot().capacity==full.capacity);
+ [excess release];
+ for(auto b:spill)[b release];
+ wait_pool(base_count);
+ REQUIRE(!mdsb_snapshot().spill_live&&mdsb_snapshot().capacity==33554432);
+ for(auto b:pins)[b release];
+ [pool drain];
+ wait_pool(0,true);
+ REQUIRE(!mdsb_snapshot().stale&&!mdsb_snapshot().pending&&credit_begin==credit_end);
+ puts("PASS dense 4 KiB spill eligibility, lease isolation, credit and creation rollback, poisoned reuse, hard 36 MiB bound and teardown");
+}
+#endif
+
+static void saturated(id<MTLDevice> d,id<MTLCommandQueue> q){
+#ifdef MDSB_SPILL_SLABS
+ constexpr bool spill=true;
+#else
+ constexpr bool spill=false;
+#endif
+ const char* variant=spill?"candidate":"baseline";
+ using clock=std::chrono::steady_clock;
+ auto elapsed=[](clock::time_point start){
+  return std::chrono::duration_cast<std::chrono::nanoseconds>(clock::now()-start).count();
+ };
+ auto output=[d newBufferWithLength:late_count*slot_bytes options:MTLResourceStorageModeShared];
+ REQUIRE(output&&output.contents);
+ memset(output.contents,0,output.length);
+ Sample base=sample(d);
+ NSAutoreleasePool* session=[[NSAutoreleasePool alloc]init];
+ auto pins=populate_base(d);
+ verify_gpu(q,pins.front(),0x40000);
+ verify_gpu(q,pins.back(),0x40000+base_count-1);
+ const unsigned receipts=credit_begin.load();
+ BufferSet late(late_count,nil);
+ std::array<uint32_t,late_count> values{};
+ Sample peak{};
+ auto begin=clock::now();
+ // Keep three neighbors per four alive across rounds. Replace each fourth
+ // only after verified GPU readback and draining the frame's native objects.
+ for(unsigned frame=0;frame<=4;++frame){
+  NSAutoreleasePool* pool=[[NSAutoreleasePool alloc]init];
+  if(frame){
+   for(unsigned i=frame-1;i<late_count;i+=4){
+    auto old=late[i];
+    late[i]=nil;
+    [old release];
+   }
+   if(spill)wait_pool(base_count+late_count-late_count/4);
+  }
+  for(unsigned i=0;i<late_count;i++){
+   if(late[i])continue;
+   auto b=create(d,slot_bytes,true);
+   REQUIRE((b.heap!=nil)==spill);
+   for(unsigned k=0;k<slot_bytes;k++)REQUIRE(((unsigned char*)b.contents)[k]==0);
+   values[i]=0x80000+late_count*frame+i;
+   pattern(b,values[i]);
+   late[i]=b;
+  }
+  id<MTLCommandBuffer> work=[q commandBuffer];
+  id<MTLBlitCommandEncoder> blit=[work blitCommandEncoder];
+  for(unsigned i=0;i<late_count;i++)
+   [blit copyFromBuffer:late[i] sourceOffset:0 toBuffer:output destinationOffset:i*slot_bytes size:slot_bytes];
+  [blit endEncoding];
+  finish(work);
+  for(unsigned i=0;i<late_count;i++){
+   check(late[i].contents,slot_bytes,values[i]);
+   check((char*)output.contents+i*slot_bytes,slot_bytes,values[i]);
+  }
+  [pool drain];
+  wait_pool(base_count+(spill?late_count:0));
+  REQUIRE(credit_begin==receipts+(spill?late_count/4:0)&&credit_begin==credit_end);
+  auto now=sample(d);
+  if(!frame){
+   print(variant,"gpu-completed",now,base,elapsed(begin));
+   begin=clock::now();
+  }else if(now.footprint>peak.footprint)peak=now;
+ }
+ print(variant,"churn-peak",peak,base,elapsed(begin));
+ for(unsigned i=0;i<base_count;i++)check(pins[i].contents,slot_bytes,0x40000+i);
+ begin=clock::now();
+ for(auto b:late)[b release];
+ for(auto b:pins)[b release];
+ [session drain];
+ wait_pool(0,true);
+ REQUIRE(!mdsb_snapshot().pending&&!mdsb_snapshot().stale&&credit_begin==credit_end);
+ print(variant,"fully-released",sample(d),base,elapsed(begin));
+ [output release];
+}
+
 static void measure(id<MTLDevice> d,id<MTLCommandQueue> q,bool pooled){
  const char* variant=pooled?"candidate":"baseline";NSAutoreleasePool* ap=[[NSAutoreleasePool alloc]init];
  // Identical populated output exists in both variants, before the baseline.
@@ -158,5 +325,15 @@ static void measure(id<MTLDevice> d,id<MTLCommandQueue> q,bool pooled){
 }
 int main(int argc,char**argv){NSAutoreleasePool* root=[[NSAutoreleasePool alloc]init];try{REQUIRE(argc==2);id<MTLDevice> d=MTLCreateSystemDefaultDevice();REQUIRE(d&&d.hasUnifiedMemory);printf("DEVICE %s unified=%d\n",d.name.UTF8String,(int)d.hasUnifiedMemory);id<MTLCommandQueue> q=[d newCommandQueue];REQUIRE(q);
  for(size_t n:{size_t(256),size_t(4096),size_t(8192),size_t(32768),size_t(65568)}){auto sa=[d heapBufferSizeAndAlignWithLength:n options:MTLResourceHazardTrackingModeTracked];auto b=[d newBufferWithLength:n options:0];pattern(b,12);verify_gpu(q,b,12);printf("GEOMETRY length=%zu standalone=%zu heap-size=%zu alignment=%zu\n",n,b.allocatedSize,sa.size,sa.align);[b release];}
- contracts(d,q);if(!strcmp(argv[1],"capacity")){capacity(d);[q release];[d release];[root drain];return 0;}bool pooled=!strcmp(argv[1],"candidate");measure(d,q,pooled);[q release];[d release];[root drain];return 0;
+ if(!strcmp(argv[1],"saturated"))saturated(d,q);
+ else{
+  contracts(d,q);
+  if(!strcmp(argv[1],"capacity")){
+   capacity(d);
+#ifdef MDSB_SPILL_SLABS
+   spill_contracts(d,q);
+#endif
+  }else measure(d,q,!strcmp(argv[1],"candidate"));
+ }
+ [q release];[d release];[root drain];return 0;
  }catch(const std::exception& e){fprintf(stderr,"FAIL %s\n",e.what());[root drain];return 1;}}

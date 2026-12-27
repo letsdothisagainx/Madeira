@@ -11,20 +11,22 @@
 // Native local-only policy. No PE pointer/ABI or existing buffer changes.
 #define MDSB_SLAB_BYTES 16384u
 #define MDSB_UNIT 256u
-#define MDSB_SLABS 2048u
+#define MDSB_BASE_SLABS 2048u
+#define MDSB_SPILL_SLABS 256u
+#define MDSB_SLABS (MDSB_BASE_SLABS + MDSB_SPILL_SLABS)
 #define MDSB_LEASES 16384u
 #define MDSB_MAX_LENGTH 4096u
 static int md_small_buffer_identity(void **, uint64_t *);
 static uint64_t md_small_buffer_begin(void *, uint64_t, size_t);
 static void md_small_buffer_end(uint64_t);
 struct mdsb_slab {id<MTLHeap> heap;id<MTLDevice> device;void *owner;uint64_t lease,generation,bits;unsigned used,state;MTLResourceOptions options;};
-struct mdsb_statistics {uint64_t capacity,occupied,logical,live,peak_capacity,peak_live,created,reused,fallback,rollback,denied,stale,pending,slabs;};
+struct mdsb_statistics {uint64_t capacity,occupied,logical,live,peak_capacity,peak_live,created,reused,fallback,rollback,denied,stale,pending,slabs,spill_live,spill_peak,spill_created;};
 static struct mdsb_slab mdsb_slabs[MDSB_SLABS];
 static struct mdsb_statistics mdsb_stats;
 static pthread_mutex_t mdsb_lock=PTHREAD_MUTEX_INITIALIZER;
 static uint64_t mdsb_generation;
 static char mdsb_association;
-static const volatile char mdsb_contract[]="[small-buffer-heap-v1] policy=placement-lease-v1 slab=16384 cap=33554432 max-length=4096 empty-reserve=0";
+static const volatile char mdsb_contract[]="[small-buffer-heap-v1] policy=placement-lease-v1 slab=16384 base=33554432 cap=37748736 max-length=4096 empty-reserve=0 spill=dense-4k-v1";
 static void mdsb_retire(unsigned,uint64_t,uint64_t,unsigned,size_t);
 @interface MadeiraSmallBufferLease : NSObject {
 @public unsigned slot,units;uint64_t generation,mask;size_t logical;BOOL armed;
@@ -42,6 +44,7 @@ __attribute__((noinline)) static void mdsb_retire(unsigned slot,uint64_t generat
  if(slot>=MDSB_SLABS || mdsb_slabs[slot].generation!=generation || (mdsb_slabs[slot].bits&mask)!=mask){++mdsb_stats.stale;pthread_mutex_unlock(&mdsb_lock);return;}
  struct mdsb_slab *s=&mdsb_slabs[slot];s->bits&=~mask;s->used-=units;
  mdsb_stats.occupied-=units*MDSB_UNIT;mdsb_stats.logical-=logical;--mdsb_stats.live;
+ if(slot>=MDSB_BASE_SLABS)--mdsb_stats.spill_live;
  if(!s->used){if(s->state==1)--mdsb_stats.pending;else --mdsb_stats.slabs;release_heap=s->heap;memset(s,0,sizeof(*s));mdsb_stats.capacity-=MDSB_SLAB_BYTES;}
  pthread_mutex_unlock(&mdsb_lock);
  // Metal releases and association callbacks can reenter allocation. Never
@@ -63,6 +66,25 @@ static int mdsb_options(MTLResourceOptions input,MTLResourceOptions *effective) 
  // Standalone default hazard tracking is tracked; make the heap default explicit.
  *effective=(input&~MTLResourceHazardTrackingModeMask)|(hazard?hazard:MTLResourceHazardTrackingModeTracked);return 1;
 }
+// The extra slots are exclusively for exact four-per-slab placements.
+// A fragment, incompatible alignment or size rounding must never open one.
+static int mdsb_spill_class(size_t length, size_t bytes, size_t alignment) {
+ return length == 4096 && bytes == 4096 && alignment <= 4096;
+}
+
+// Called under mdsb_lock after searching for an existing compatible hole.
+// Only a densely packed pool can open spill slabs. Retired base slots
+// stay available to all original sizes. Pending slabs already count toward
+// capacity, so concurrent requests cannot all take the same remaining room.
+// A drop in density stops growth, never reuse or native lease retirement.
+__attribute__((noinline)) static unsigned mdsb_growth_limit(size_t length, size_t bytes, size_t alignment) {
+ if (!mdsb_spill_class(length, bytes, alignment) ||
+     mdsb_stats.capacity < MDSB_BASE_SLABS * MDSB_SLAB_BYTES ||
+     mdsb_stats.occupied < mdsb_stats.capacity - mdsb_stats.capacity / 16)
+  return MDSB_BASE_SLABS;
+ return MDSB_SLABS;
+}
+
 __attribute__((noinline)) static id<MTLBuffer> mdsb_new_buffer(id<MTLDevice> device,size_t length,MTLResourceOptions options) {
  (void)mdsb_contract[0];void *owner=NULL;uint64_t lease=0;MTLResourceOptions effective;
  if(!length||length>MDSB_MAX_LENGTH||!mdsb_options(options,&effective)||![device hasUnifiedMemory]||!md_small_buffer_identity(&owner,&lease))return nil;
@@ -74,7 +96,8 @@ __attribute__((noinline)) static id<MTLBuffer> mdsb_new_buffer(id<MTLDevice> dev
  id<MTLHeap> heap=nil;unsigned selected=MDSB_SLABS,start=0;BOOL growing=NO;
  pthread_mutex_lock(&mdsb_lock);
  if(mdsb_stats.live<MDSB_LEASES){
-  for(unsigned i=0;i<MDSB_SLABS;i++){
+  unsigned search=mdsb_stats.spill_live && mdsb_spill_class(length,bytes,sa.align) ? MDSB_SLABS : MDSB_BASE_SLABS;
+  for(unsigned i=0;i<search;i++){
    struct mdsb_slab *s=&mdsb_slabs[i];if(s->state!=2||s->device!=device||s->owner!=owner||s->lease!=lease||s->options!=effective||s->used+units>64)continue;
    for(unsigned at=0;at<=64-units;at++){
     if(((size_t)at*MDSB_UNIT)&(sa.align-1))continue;
@@ -83,7 +106,8 @@ __attribute__((noinline)) static id<MTLBuffer> mdsb_new_buffer(id<MTLDevice> dev
    }if(selected<MDSB_SLABS)break;
   }
   if(selected==MDSB_SLABS && mdsb_generation!=UINT64_MAX){
-   for(unsigned i=0;i<MDSB_SLABS;i++)if(!mdsb_slabs[i].state){selected=i;growing=YES;struct mdsb_slab *s=&mdsb_slabs[i];s->state=1;++mdsb_stats.pending;s->device=device;s->owner=owner;s->lease=lease;s->options=effective;s->generation=++mdsb_generation;mdsb_stats.capacity+=MDSB_SLAB_BYTES;break;}
+   unsigned limit=mdsb_growth_limit(length,bytes,sa.align);
+   for(unsigned i=0;i<limit;i++)if(!mdsb_slabs[i].state){selected=i;growing=YES;struct mdsb_slab *s=&mdsb_slabs[i];s->state=1;++mdsb_stats.pending;s->device=device;s->owner=owner;s->lease=lease;s->options=effective;s->generation=++mdsb_generation;mdsb_stats.capacity+=MDSB_SLAB_BYTES;break;}
   }
  }
  if(selected<MDSB_SLABS){
@@ -91,6 +115,9 @@ __attribute__((noinline)) static id<MTLBuffer> mdsb_new_buffer(id<MTLDevice> dev
   s->bits|=ticket->mask;s->used+=units;mdsb_stats.occupied+=bytes;mdsb_stats.logical+=length;++mdsb_stats.live;
   if(mdsb_stats.capacity>mdsb_stats.peak_capacity)mdsb_stats.peak_capacity=mdsb_stats.capacity;
   if(mdsb_stats.live>mdsb_stats.peak_live)mdsb_stats.peak_live=mdsb_stats.live;
+  if(selected>=MDSB_BASE_SLABS){
+   if(++mdsb_stats.spill_live>mdsb_stats.spill_peak)mdsb_stats.spill_peak=mdsb_stats.spill_live;
+  }
   if(!growing)++mdsb_stats.reused;
  }else ++mdsb_stats.denied;
  pthread_mutex_unlock(&mdsb_lock);
@@ -114,7 +141,13 @@ __attribute__((noinline)) static id<MTLBuffer> mdsb_new_buffer(id<MTLDevice> dev
     [seed release];
    }else {[heap release];heap=nil;}
   }
-  if(heap){pthread_mutex_lock(&mdsb_lock);mdsb_slabs[selected].heap=[heap retain];mdsb_slabs[selected].state=2;--mdsb_stats.pending;++mdsb_stats.slabs;++mdsb_stats.created;pthread_mutex_unlock(&mdsb_lock);}
+  if(heap){
+   pthread_mutex_lock(&mdsb_lock);
+   mdsb_slabs[selected].heap=[heap retain];mdsb_slabs[selected].state=2;
+   --mdsb_stats.pending;++mdsb_stats.slabs;++mdsb_stats.created;
+   if(selected>=MDSB_BASE_SLABS)++mdsb_stats.spill_created;
+   pthread_mutex_unlock(&mdsb_lock);
+  }
  }
  id<MTLBuffer> buffer=heap?[heap newBufferWithLength:length options:effective offset:(size_t)start*MDSB_UNIT]:nil;
  if(buffer&&[buffer contents]&&[buffer length]==length){
@@ -128,6 +161,6 @@ static void mdsb_report(void) {
  static uint64_t last;struct timespec t;clock_gettime(CLOCK_MONOTONIC,&t);
  pthread_mutex_lock(&mdsb_lock);if((uint64_t)t.tv_sec<last+5){pthread_mutex_unlock(&mdsb_lock);return;}last=t.tv_sec;struct mdsb_statistics s=mdsb_stats;pthread_mutex_unlock(&mdsb_lock);
  void *owner=NULL;uint64_t lease=0;int identity=md_small_buffer_identity(&owner,&lease);
- fprintf(stderr,"[small-buffer-heap-v1] policy=placement-lease-v1 live=%llu logical=%llu occupied=%llu capacity=%llu peak-capacity=%llu peak-live=%llu slabs-created=%llu reused=%llu denied=%llu rollback=%llu stale=%llu empty-reserve=0 metadata-fixed=%zu allocator-overhead=unmeasured scope=host pending-slabs=%llu live-slabs=%llu caller-owner=%p caller-lease=%llu identity=%d\n",(unsigned long long)s.live,(unsigned long long)s.logical,(unsigned long long)s.occupied,(unsigned long long)s.capacity,(unsigned long long)s.peak_capacity,(unsigned long long)s.peak_live,(unsigned long long)s.created,(unsigned long long)s.reused,(unsigned long long)s.denied,(unsigned long long)s.rollback,(unsigned long long)s.stale,sizeof(mdsb_slabs),(unsigned long long)s.pending,(unsigned long long)s.slabs,owner,(unsigned long long)lease,identity);
+ fprintf(stderr,"[small-buffer-heap-v1] policy=placement-lease-v1 live=%llu logical=%llu occupied=%llu capacity=%llu peak-capacity=%llu peak-live=%llu slabs-created=%llu reused=%llu denied=%llu rollback=%llu stale=%llu empty-reserve=0 metadata-fixed=%zu allocator-overhead=unmeasured scope=host pending-slabs=%llu live-slabs=%llu caller-owner=%p caller-lease=%llu identity=%d spill=dense-4k-v1 spill-slabs-created=%llu spill-placements-live=%llu spill-placements-peak=%llu\n",(unsigned long long)s.live,(unsigned long long)s.logical,(unsigned long long)s.occupied,(unsigned long long)s.capacity,(unsigned long long)s.peak_capacity,(unsigned long long)s.peak_live,(unsigned long long)s.created,(unsigned long long)s.reused,(unsigned long long)s.denied,(unsigned long long)s.rollback,(unsigned long long)s.stale,sizeof(mdsb_slabs),(unsigned long long)s.pending,(unsigned long long)s.slabs,owner,(unsigned long long)lease,identity,(unsigned long long)s.spill_created,(unsigned long long)s.spill_live,(unsigned long long)s.spill_peak);
 }
 #endif

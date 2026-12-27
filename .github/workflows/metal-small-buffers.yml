@@ -13,6 +13,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: git submodule update --init --depth 1 dxmt
+      - name: Fetch the installed Metal allocator for the paired saturation test
+        run: git fetch --no-tags --depth=1 origin d2deaebb5d21a533ac853c6702cab93d302f7093
       - name: Real populated Metal baseline and candidate, native lifetime and concurrent retirement
         run: python3 tests/host/check-metal-small-buffers.py --output metal-small-buffers
       - name: Real Metal contiguous cube-array upload and genuine completion
