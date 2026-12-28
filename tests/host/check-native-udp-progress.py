@@ -46,7 +46,10 @@ static int measured_option(int fd,int level,int option,void *value,socklen_t *si
 }
 static int measured_clock(clockid_t clock,struct timespec *time){
  assert(!held&&clock==CLOCK_MONOTONIC);atomic_fetch_add(&clock_calls,1);if(controlled_clock_failure){errno=EINVAL;return -1;}
- int ret=clock_gettime(clock,time);errno=EIO;return ret;
+ int ret=clock_gettime(clock,time);
+ /* A valid observation time can contain all five digits of our test port. */
+ if(!ret && clock_calls==1){time->tv_sec=27;time->tv_nsec=0;}
+ errno=EIO;return ret;
 }
 static int measured_lock(pthread_mutex_t *mutex){atomic_fetch_add(&lock_calls,1);int ret=pthread_mutex_lock(mutex);assert(!ret);++held;errno=EDOM;return ret;}
 static int measured_unlock(pthread_mutex_t *mutex){assert(held);--held;int ret=pthread_mutex_unlock(mutex);errno=EPERM;return ret;}
@@ -89,7 +92,16 @@ int main(void){
  assert(logs==2&&clock_calls==2&&lock_calls==2);assert(strstr(records[0],"direction=send")&&strstr(records[1],"direction=recv"));
  assert(strstr(records[1],"afd-status=80000005")&&strstr(records[0],"clock=monotonic time-valid=1"));
  assert(strstr(records[0],"first-owner-direction=1 paired=0")&&strstr(records[0],"native-bytes=32"));
- assert(!strstr(records[0],"8.8.8.8")&&!strstr(records[0],"27000")&&strstr(records[0],"endpoints=omitted payload=omitted"));
+ /* Check the entire record, including the exact synthetic timestamp.
+  * Any extra address, port or payload field must fail. */
+ char expected[512];
+ const char *protocol = strstr(records[0]," protocol=unmeasured ") ? "unmeasured" : "17";
+ int written=snprintf(expected,sizeof expected,
+    "[udp-native-progress-v1] pid=0064 tid=0068 direction=send first-owner-direction=1 paired=0 "
+    "fd=%d family-native=%u socktype=dgram protocol=%s native-bytes=32 afd-status=00000000 flags=0 "
+    "clock=monotonic time-valid=1 observed-ns=27000000000 endpoints=omitted payload=omitted\n",
+    actual_fd,(unsigned)AF_INET,protocol);
+ assert(written>0&&(size_t)written<sizeof expected&&!strcmp(records[0],expected));
  unsigned opts=option_calls,clocks=clock_calls,locks=lock_calls;
  for(unsigned i=0;i<100000;++i){checkpoint(1,0);checkpoint(0,0);}
  ios_socket_datagram_progress(actual_fd,NULL,0,32,0,1);ios_socket_datagram_progress(actual_fd,NULL,0,32,0,0);

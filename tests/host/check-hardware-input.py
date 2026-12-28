@@ -346,7 +346,12 @@ print("SWIFT-OK")
 with tempfile.TemporaryDirectory(prefix='madeira-hwinput-') as tmp:
     tmp = Path(tmp)
     src, exe = tmp / 'main.swift', tmp / 'check'
-    switch_source = source.split('// MARK: switches', 1)[1].split('/// Whether pointer lock can do anything', 1)[0]
+    # Stop at the end of flag() so comments and platform properties cannot
+    # silently extend this cross-platform extract into the UIKit device layer.
+    start = source.index('// MARK: switches') + len('// MARK: switches')
+    flag = source.index('    private static func flag(', start)
+    end = source.index('\n    }', flag) + len('\n    }')
+    switch_source = source[start:end]
     bridge = re.search(r'@_cdecl\("winios_mouse_routing_enabled"\)\nfunc winiosMouseRoutingEnabled\(\) -> Int32 \{[^\n]+\}', source).group(0)
     driver_source = (root / 'build/win32u-unix/driver_ios.c').read_text()
     predicates = '\n'.join(re.search(r'static int ' + name + r'\(void\)\n\{.*?\n\}', driver_source, re.S).group(0)

@@ -102,6 +102,8 @@ final class DirectCursorOverlay {
     func render(visible: Bool, x: Int, y: Int) { self.visible = visible }
 }
 struct Cursor {
+    static let phoneRouting = true
+    var pointerLocked = false
     var baseFocused = true, mouseConnected = false, mouseFocused = false
     var mouseInUse = true, directCursorLive = true
     var cursorState = (shown: 1, x: 0, y: 0)
@@ -168,6 +170,10 @@ func checkCS2Controller() {
     assert(cursor.visible())
     cursor.baseFocused = false; assert(!cursor.visible())
     cursor.baseFocused = true; cursor.mouseConnected = true; assert(!cursor.visible())
+    cursor.mouseFocused = true; assert(cursor.visible())
+    cursor.pointerLocked = true; assert(!cursor.visible())
+    cursor.pointerLocked = false; assert(cursor.visible())
+    cursor.mouseFocused = false
     cursor.mouseConnected = false; cursor.cursorState.shown = 0; assert(!cursor.visible())
 
     let ls = pad.leftThumbstick, rs = pad.rightThumbstick
