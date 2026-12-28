@@ -48,8 +48,8 @@ import ObjectiveC
 // button-ups are posted); a key or button pressed while the program did not
 // have focus stays away from it until it is released.
 //
-// MOUSE: GCMouse delivers raw HID deltas (iPad, and iPhone with
-// AssistiveTouch). Where GCMouse enumerates a mouse but never reports, the same
+// MOUSE: GCMouse delivers raw HID deltas on iPad and iPhone.
+// Where GCMouse enumerates a mouse but never reports, the same
 // input arrives as UIKit indirect-pointer events (hover, pointer drag, scroll,
 // and button "touches"; needs UIApplicationSupportsIndirectInputEvents in
 // Info.plist); `PointerFallback` feeds it into the same path. How motion
@@ -488,7 +488,7 @@ enum GCMouseWheel {
     }
 }
 
-/// AssistiveTouch (the only pointer path iPhone has) turns a mouse CLICK into
+/// AssistiveTouch can turn a mouse CLICK into
 /// a synthesised `.direct` touch at its cursor. That touch has no contact patch
 /// (`majorRadius` at or near zero, where a fingertip measures roughly 10-30
 /// points) and lands within milliseconds of the GCMouse button transition for
@@ -698,10 +698,14 @@ final class HardwareInput: ObservableObject {
         return defaultOn ? value != "0" : value == "1"
     }
 
-    /// Whether pointer lock can do anything on this device. `prefersPointerLocked`
-    /// is an iPad mechanism; iPhone's on-screen cursor belongs to AssistiveTouch
-    /// and ignores it. No API reports this, so the idiom is the detection.
-    static var pointerLockAvailable: Bool { lockEnabled && UIDevice.current.userInterfaceIdiom != .phone }
+    // A phone can keep routing HID deltas even without a UIKit lock state.
+    // Keep the legacy routing switch and the iPad lock path independent.
+    static var phoneRouting: Bool { mouseRoutingEnabled && UIDevice.current.userInterfaceIdiom == .phone }
+    static var pointerLockAvailable: Bool { lockEnabled && (phoneRouting || UIDevice.current.userInterfaceIdiom != .phone) }
+
+    var canCapturePointer: Bool {
+        Self.pointerLockAvailable && (!Self.phoneRouting || (mouseConnected && mousePath == .gcmouse && gcDeltaSeen))
+    }
 
     /// The desktop session (explorer on a virtual desktop). Read per use: the
     /// app sets MADEIRA_DESKTOP for each launch.
@@ -725,8 +729,8 @@ final class HardwareInput: ObservableObject {
 
     @Published private(set) var keyboardConnected = false
     @Published private(set) var mouseConnected = false
-    /// The iOS system pointer is hidden and pinned, and GCMouse deltas keep
-    /// arriving at the screen edges. See `PointerLock`.
+    /// Madeira owns relative mouse input. The scene separately reports
+    /// whether iOS also granted system pointer containment. See `PointerLock`.
     @Published private(set) var pointerLocked = false
     /// iPhone: a mouse enumerated but nothing came out of it in 10 s. Raised
     /// once per session, dismissable, cleared the instant a delta lands.
@@ -849,7 +853,7 @@ final class HardwareInput: ObservableObject {
     private var touchFilter = TouchSequenceFilter<ObjectIdentifier>()
     private var surfaceButtonTraceCount = 0
     private var surfaceMotionNoted = false
-    private var phoneLockNoted = false
+    private var phoneCaptureReports = 0
     private var hintArmed = false
     private var ticker: Timer?
     private var tickKeys = 0
@@ -1006,12 +1010,34 @@ final class HardwareInput: ObservableObject {
         } while refreshAgain
     }
 
+    // A hidden Wine cursor or explicit Relative mode gives the foreground
+    // game ownership of raw mouse motion. A hover exit at the screen edge
+    // and a game reading only raw deltas are both normal during mouse-look.
+    // Neither says that the game lost focus. UIKit-only motion still needs
+    // its on-screen pointer and must never enter this path.
+    @inline(never)
+    private func phoneMouseCapture(focused: Bool) -> Bool {
+        guard focused, canCapturePointer else { return false }
+        if pointerLocked && !lockedByUs { return true }
+        guard Self.autoLockEnabled, !autoLockSuppressed else { return false }
+        return InputSettings.shared.relative
+            || (Self.directCursorEnabled && cursorState.reports != 0 && cursorState.shown == 0)
+    }
+
+    @inline(never)
     private func evaluateFocus(_ why: String) {
         installTouchObserver()
         let base = computeBaseFocus()
         let keyboard = base && !typingElsewhere()
+        // Resolve phone capture before hover gating. Otherwise an exit can
+        // publish a blocked route to the HID queue and release a held button.
+        if Self.phoneRouting {
+            let capture = phoneMouseCapture(focused: keyboard)
+            if capture != pointerLocked { setPointerLocked(capture, byUs: true, why: why) }
+        }
         let over = hoverSeen ? pointerOver : clickFocus.onGame
-        let mouse = base && (!Self.focusEnabled || pointerLocked || over || !gameButtons.isEmpty)
+        let mouse = (Self.phoneRouting ? keyboard : base)
+            && (!Self.focusEnabled || pointerLocked || over || !gameButtons.isEmpty)
         // Publish the initial false state too. The native bridge cannot infer
         // it from this Swift property's unchanged default value.
         winios_input_context(4,base ? 0 : 1)
@@ -1172,7 +1198,7 @@ final class HardwareInput: ObservableObject {
             for command in keysPosted.update(wanted).down { winios_post_key(command, 1) }
             deferredCommands.removeAll()
         }
-        if pressed, keyboardFocused, Self.pointerLockAvailable,
+        if pressed, keyboardFocused, canCapturePointer,
            HardwareKeyMap.isPointerLockChord(vk, held: keys.physical) {
             keys.block(vk)
             syncKeys()
@@ -1338,6 +1364,14 @@ final class HardwareInput: ObservableObject {
             attachedMice.removeAll()
             motionLock.lock(); gcDeltaLive = false; motionLock.unlock()
             if mousePath == .gcmouse { mousePath = .none; log("mouse path: none") }
+            if Self.phoneRouting {
+                autoLockSuppressed = false
+                // A replacement phone mouse starts with click focus. A hover
+                // exit from the disconnected device must not gate its input.
+                hoverSeen = false
+                pointerOver = false
+                clickFocus = ClickFocus()
+            }
             setPointerLocked(false, byUs: false, why: "mouse disconnected")
             setMouseInUse(false)
         }
@@ -1567,7 +1601,7 @@ final class HardwareInput: ObservableObject {
         if pressed {
             setMouseInUse(true)
             refreshFocus("button")
-            if !baseFocused {
+            if !baseFocused || (Self.phoneRouting && !keyboardFocused) {
                 // nothing: the program does not have focus
             } else if !Self.focusEnabled || pointerLocked || hoverSeen {
                 if mouseFocused { gameButtons.insert(b) }
@@ -1597,7 +1631,7 @@ final class HardwareInput: ObservableObject {
     /// iPhone: the tap that carries this press has had its chance to arrive.
     private func resolvePendingButton(_ b: MouseButton) {
         guard let p = pendingButtons.removeValue(forKey: b) else { return }
-        let toGame = baseFocused
+        let toGame = baseFocused && (!Self.phoneRouting || keyboardFocused)
             && (clickFocus.route(buttonAt: p.at, now: CACurrentMediaTime()) ?? clickFocus.onGame)
         guard toGame else { return }
         gameButtons.insert(b)
@@ -1632,7 +1666,8 @@ final class HardwareInput: ObservableObject {
     // MARK: - route, drawn cursor and automatic lock
 
     private var cursorShownForRoute: Bool {
-        PointerPolicy.cursorShown(desktop: Self.desktopMode, directEnabled: Self.directCursorEnabled,
+        if Self.phoneRouting && pointerLocked { return false }
+        return PointerPolicy.cursorShown(desktop: Self.desktopMode, directEnabled: Self.directCursorEnabled,
                                   reports: cursorState.reports, shown: cursorState.shown != 0,
                                   routingEnabled: Self.mouseRoutingEnabled, relative: InputSettings.shared.relative)
     }
@@ -1701,11 +1736,13 @@ final class HardwareInput: ObservableObject {
         let stickFocus = baseFocused && !mouseConnected && GamepadInput.shared.keyboardMouseOn
             && PadStickMouse.shared.controllerConnected
         let visible = mouseInUse && (mouseFocused || stickFocus) && cursorState.shown != 0
+            && !(Self.phoneRouting && pointerLocked)
         let pos = lastAbsolute ?? (x: cursorState.x, y: cursorState.y)
         DirectCursorOverlay.shared.render(visible: visible, x: pos.x, y: pos.y)
     }
 
     private func updateAutoLock() {
+        guard !Self.phoneRouting else { return } // evaluated with focus, before routing
         guard Self.autoLockEnabled, (Self.mouseRoutingEnabled ? Self.directCursorEnabled : directCursorLive),
               Self.pointerLockAvailable, mousePath == .gcmouse else {
             if pointerLocked && lockedByUs { setPointerLocked(false, byUs: true, why: "automatic lock unavailable") }
@@ -1963,7 +2000,7 @@ final class HardwareInput: ObservableObject {
     /// off until the program's cursor next changes visibility.
     func togglePointerLock(why: String = "toggle") {
         if pointerLocked {
-            if lockedByUs { autoLockSuppressed = true }
+            if lockedByUs || Self.phoneRouting { autoLockSuppressed = true }
             setPointerLocked(false, byUs: false, why: why)
         } else {
             setPointerLocked(true, byUs: false, why: why)
@@ -1971,17 +2008,7 @@ final class HardwareInput: ObservableObject {
     }
 
     private func setPointerLocked(_ on: Bool, byUs: Bool, why: String) {
-        var want = on && mouseConnected && Self.lockEnabled
-        // iPhone has no system pointer to lock (see `pointerLockAvailable`).
-        // Nothing is lost: GCMouse deltas are raw HID reports and keep arriving
-        // while the AssistiveTouch cursor sits against a screen edge.
-        if want, !Self.pointerLockAvailable {
-            if !phoneLockNoted {
-                phoneLockNoted = true
-                log("pointer lock: unavailable on iPhone (AssistiveTouch pointer)")
-            }
-            want = false
-        }
+        var want = on && mouseConnected && canCapturePointer
         // Locking while UIKit carries the mouse would END it: the lock stops
         // UIKit pointer delivery, and this device has no GCMouse stream.
         if want, mousePath == .uikit {
@@ -1992,7 +2019,14 @@ final class HardwareInput: ObservableObject {
         pointerLocked = want
         lockedByUs = want && byUs
         PointerLock.refresh()
-        log("pointer lock \(want ? "ON" : "OFF") (\(why)) path=\(mousePath.rawValue)")
+        if Self.phoneRouting {
+            if phoneCaptureReports < 24 {
+                phoneCaptureReports += 1
+                log("phone capture=relative-hid-v1 active=\(want) automatic=\(lockedByUs) reason=\(why)")
+            }
+        } else {
+            log("pointer lock \(want ? "ON" : "OFF") (\(why)) path=\(mousePath.rawValue)")
+        }
         refreshFocus("pointer lock")
     }
 
@@ -2609,7 +2643,7 @@ struct HardwareInputSettings: View {
                             .font(.system(size: 12, design: .monospaced))
                             .foregroundColor(.secondary)
                             .frame(width: 38, alignment: .trailing)
-                        if HardwareInput.pointerLockAvailable { lockButton }
+                        if hw.canCapturePointer { lockButton }
                     }
                 }
                 if open && pad.controllerConnected {
@@ -2647,11 +2681,10 @@ struct HardwareInputSettings: View {
         .accessibilityLabel(hw.pointerLocked ? "Unlock pointer (Ctrl+Alt+P)" : "Lock pointer (Ctrl+Alt+P)")
     }
 
-    /// The one thing the app cannot do for the user: on iPhone every pointer
-    /// device is routed through AssistiveTouch.
+    /// Offer a fallback when iOS enumerates a mouse without delivering motion.
     private var hint: some View {
         HStack(alignment: .top, spacing: 8) {
-            Text("Mouse detected. iPhone needs AssistiveTouch: "
+            Text("Mouse detected. If it won’t move, try "
                  + "Settings > Accessibility > Touch > AssistiveTouch > On, then Devices")
                 .font(.system(size: 12))
                 .foregroundColor(.secondary)

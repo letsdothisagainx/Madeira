@@ -286,6 +286,12 @@ jobs:
           echo "MADEIRA_PLANNED_IPA=${{ steps.sdk.outputs.ipa }}" >> "$GITHUB_ENV"
       - name: Ensure real cryptographic regression provider
         run: brew list openssl@3 >/dev/null 2>&1 || brew install openssl@3
+      - name: Replay iPhone mouse capture and keyboard routing
+        run: |
+          git fetch --no-tags --depth=1 origin d8547c719396ddf7c50cd3eaae30e03572affe85
+          python3 tests/host/check-phone-mouse-capture.py
+          python3 tests/host/check-pointer-capture.py
+          python3 tests/host/check-nav-keys.py
       - name: Check embedded signal ownership and Dock packaging
         env:
           CC: clang
@@ -506,6 +512,7 @@ jobs:
           python3 tools/check-dxmt-fifo-package.py --ipa scm-ipa/Madeira.ipa
           python3 tools/check-dxmt-shader-storage-package.py --ipa scm-ipa/Madeira.ipa
           python3 tools/check-cs2-gamepad-package.py --ipa scm-ipa/Madeira.ipa --report "$RUNNER_TEMP/cs2-gamepad.json"
+          python3 tools/check-mouse-capture-package.py --ipa scm-ipa/Madeira.ipa --report "$RUNNER_TEMP/mouse-capture-package.json"
           python3 tools/check-pool-warmer-package.py --ipa scm-ipa/Madeira.ipa --report "$RUNNER_TEMP/pool-warmer.json"
           python3 tools/check-fex-wow-return-package.py --ipa scm-ipa/Madeira.ipa
           python3 tools/check-fex-pair-order-package.py --ipa scm-ipa/Madeira.ipa

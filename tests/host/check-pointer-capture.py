@@ -43,6 +43,7 @@ final class HardwareInput {
     static var autoLockEnabled = true
     static var directCursorEnabled = true
     static var pointerLockAvailable = true
+    static var phoneRouting = false
     static var desktopMode = false
     static let moveFlag: UInt32 = 1
     static let absoluteFlag: UInt32 = 0x8000

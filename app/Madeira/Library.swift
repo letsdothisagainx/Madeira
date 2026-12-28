@@ -5026,6 +5026,10 @@ struct LibraryPointerSettings: View {
         Text(input.touchMode ? "Tap the screen to position and click. Hold and move to drag. Two fingers: right click or scroll."
              : (input.relative ? "Drag to send relative mouse movement for mouse-look. Tap to click." : "Drag the pointer like a trackpad. Tap to click."))
             .font(.caption).foregroundStyle(.secondary)
+        if HardwareInput.phoneRouting && HardwareInput.lockEnabled {
+            Text("A hardware mouse controls the camera while the game hides its cursor. Choose Relative to keep capture when the game shows a cursor. Ctrl+Alt+P toggles capture. iOS may still show its pointer.")
+                .font(.caption).foregroundStyle(.secondary)
+        }
         LabeledContent("Touch sensitivity") {
             Slider(value: input.relative ? $input.sensRel : $input.sensAbs, in: 0.1...8)
         }

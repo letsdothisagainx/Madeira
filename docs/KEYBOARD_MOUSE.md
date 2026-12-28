@@ -74,7 +74,7 @@ first responder. Upstream's developer layout has none.
 
 Two paths carry the mouse; whichever delivers a delta first wins and is logged:
 
-- **GCMouse** (iPad; iPhone with AssistiveTouch): raw HID deltas on a dedicated
+- **GCMouse** (iPad and iPhone): raw HID deltas on a dedicated
   high-priority queue.
 - **UIKit indirect pointer** (a pointer that GameController enumerates but that
   never reports): hover, pointer drag and scroll recognisers on the game view,
@@ -129,8 +129,8 @@ games polling held state can miss that pulse. AssistiveTouch can consume the
 primary button while secondary buttons still reach GameController (also
 documented for [Citrix's generic mouse input](https://docs.citrix.com/en-us/citrix-workspace-app-for-ios/configure/peripheral-devices.html)).
 
-**iPhone:** pointer devices are routed only through AssistiveTouch (Settings >
-Accessibility > Touch > AssistiveTouch > On, then Devices). If a mouse is
+**iPhone** — If movement is missing after pairing, try Settings >
+Accessibility > Touch > AssistiveTouch > On, then Devices. If a mouse is
 enumerated but reports nothing for 10 s, the app shows this path once. With
 AssistiveTouch, a click also arrives as a synthesised finger touch at the
 AssistiveTouch cursor, which would snap the program's cursor there. While the
@@ -152,12 +152,12 @@ read from `madeira.cfg` when the app starts (restart after changing them):
   game view. With the switch, an enabled interaction's drivers are attached to
   its view after UIKit's own update, as on iPad.
 - `env.MADEIRA_PHONE_IPAD_IDIOM = 1`: the app runs with the iPad interface
-  idiom, so the pointer-lock request is made at all (Madeira's own screens use
+  idiom (Madeira's own screens use
   iPad layouts). Whether iOS grants the lock on iPhone is what it tests: the
   `[hwinput] system pointer lock` line reports `actual`.
 
-Neither changes where iOS sends the mouse: with AssistiveTouch off an iPhone
-still delivers nothing. `[hwinput] phone pointer: phone=1 ipad-idiom=… hover=…`
+Neither experiment is required for relative capture.
+`[hwinput] phone pointer: phone=1 ipad-idiom=… hover=…`
 says what was applied (`applied`/`installed`, `not taken`, `unavailable`).
 
 ## Cursor
@@ -181,13 +181,34 @@ cursor:
     and after a finger touches the game view, until the mouse moves again;
   - until a program has reported a cursor, none is drawn.
 
+## Mouse capture on iPhone
+
+Move the mouse once so Madeira can verify that it receives raw GCMouse
+deltas. In the foreground game, hiding the guest cursor captures raw movement
+and mouse buttons. Moving beyond the game view, dragging over an edge and
+long gaps in cursor reports all keep the same relative route. Showing the
+guest cursor returns control to the usual hover or click focus rules.
+
+Choose **Relative** in the pointer settings to keep capture even with a visible
+guest cursor. **Ctrl+Alt+P** toggles capture. Opening the Madeira menu,
+switching apps, editing a native text field or disconnecting releases capture
+and held input. Automatic capture resumes when the game is focused and the
+same conditions apply. A manual release suppresses automatic capture until
+the guest cursor changes visibility or the mouse disconnects.
+
+The first 24 transitions log `phone capture=relative-hid-v1`. This describes
+Madeira's input routing. Only `actual=1` in the separate system pointer lock
+log confirms that iOS confined its pointer. The OS or AssistiveTouch cursor
+can remain visible. UIKit-only mice retain ordinary screen position routing
+and can still stop at an edge.
+
 ## Pointer lock (iPad)
 
 Pointer lock hides and pins the iPadOS pointer, so GCMouse deltas keep
 arriving at the screen edges and the pointer cannot wander onto the app's own
 buttons. iPadOS honours it only while Madeira is full screen, and only on the
 GCMouse path (on the UIKit path locking would stop pointer delivery, so it is
-refused). iPhone has no lockable pointer and shows no lock control.
+refused).
 The game root and app-owned overlay roots request the same preference without
 forwarding it to SwiftUI child controllers. New hosting classes are installed
 as roots change. The `[hwinput] system pointer lock` line reports both
@@ -235,7 +256,7 @@ twice. XInput keeps receiving the stick either way.
 In the developer layout, open the pointer panel (the cursor button). Below the
 key row it then shows, for attached devices only:
 
-- the mouse sensitivity slider and, on iPad, the pointer lock button;
+- the mouse sensitivity slider and the capture button for supported mice,
 - the **Right stick controls mouse** toggle when a controller is connected.
 
 The values are stored in `Documents/madeira-input.json` with the other pointer
@@ -283,6 +304,9 @@ new cursor image (`[winios] cursor set`), as in the desktop session.
 ```sh
 python3 tests/host/check-hardware-input.py      # needs swiftc, cc and the wine submodule (or WINE_SRC)
 python3 tests/host/check-nav-keys.py
+python3 tests/host/check-pointer-capture.py
+# The paired regression also needs the installed d8547c71 commit in the checkout.
+python3 tests/host/check-phone-mouse-capture.py
 ```
 
 `check-hardware-input.py` compiles the pure part of `HardwareInput.swift` (key
