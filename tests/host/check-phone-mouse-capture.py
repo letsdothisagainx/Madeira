@@ -41,6 +41,9 @@ def production(source, baseline):
 
 
 SHELL = r"""
+#if canImport(CoreGraphics)
+import CoreGraphics
+#endif
 typealias CFTimeInterval = Double
 enum Clock { static var now = 100.0 }
 func CACurrentMediaTime() -> Double { Clock.now }
@@ -135,7 +138,7 @@ final class HardwareInput {
 
 TESTS = r"""
 func hover(_ h: HardwareInput, _ inside: Bool) {
-    h.pointerHovered(at: .zero, in: UIView(), inside: inside)
+    h.pointerHovered(at: CGPoint(x: 0, y: 0), in: UIView(), inside: inside)
 }
 func chord(_ h: HardwareInput) {
     let codes = [0xe0, 0xe2, 0x13] // Left Ctrl, Left Alt, P

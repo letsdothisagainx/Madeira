@@ -18,6 +18,9 @@ def member(declaration):
 
 fixture = r'''
 import Foundation
+#if canImport(CoreGraphics)
+import CoreGraphics
+#endif
 
 enum Clock { static var now = 100.0 }
 func CACurrentMediaTime() -> Double { Clock.now }
